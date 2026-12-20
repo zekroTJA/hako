@@ -33,6 +33,9 @@ The app binary is also Rune's tooling CLI (`./target/debug/hako --help` lists ev
 - `--settle` settles layout before capturing.
 - `--realtime` paces frames to the wall clock and runs `on_ready`. Use it when background work
   (git) must actually finish.
+- `--tree OUT.json` (same options, replacing `--snap`) writes the element tree instead of a
+  PNG. Use it for things a screenshot can't show. For example, the mouse cursor appears as
+  `"cursor": "pointer"` / `"text"` on elements and as the window's current cursor.
 - Use a tall viewport (e.g. `1180x1600`) to see content further down a note, such as the
   "linked mentions" cards. Scripts can't scroll reliably.
 - `shots/` is gitignored. Keep test PNGs and scripts there.

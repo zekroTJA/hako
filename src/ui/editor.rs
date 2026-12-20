@@ -281,8 +281,9 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> El {
         .line_fills(d.fills.clone());
     let (mut spans, mut concealed) = (d.spans.clone(), d.concealed.clone());
     let mut replaced = if raw { Vec::new() } else { d.replaced.clone() };
-    if s.ctrl_held {
-        follow_cue(e, &d, raw, t, &mut spans, &mut concealed, &mut replaced);
+    if s.ctrl_held && follow_cue(e, &d, raw, t, &mut spans, &mut concealed, &mut replaced) {
+        // Ctrl+click will follow it: show the hand, like a link anywhere else.
+        input = input.cursor(rune::Cursor::Pointer);
     }
     input = input.decorations(spans);
     if raw {
@@ -298,7 +299,8 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> El {
 }
 
 /// While Ctrl is held over a link: tint its label with the accent and show an open-link arrow
-/// just left of it, so it's clear that clicking now follows it.
+/// just left of it, so it's clear that clicking now follows it. True when a link is under the
+/// pointer.
 fn follow_cue(
     e: &Editor,
     d: &live::Decor,
@@ -307,9 +309,9 @@ fn follow_cue(
     spans: &mut Vec<Span>,
     concealed: &mut Vec<std::ops::Range<usize>>,
     replaced: &mut Vec<(std::ops::Range<usize>, String)>,
-) {
-    let Some(at) = e.hover else { return };
-    let Some(link) = d.links.iter().find(|l| l.kind != live::LinkKind::Task && l.range.start <= at && at < l.range.end) else { return };
+) -> bool {
+    let Some(at) = e.hover else { return false };
+    let Some(link) = d.links.iter().find(|l| l.kind != live::LinkKind::Task && l.range.start <= at && at < l.range.end) else { return false };
     let r = link.range.clone();
     const ARROW: &str = "↗\u{2009}";
     // The hidden opening `[[` / `[` becomes the arrow, outside the tinted label.
@@ -323,7 +325,7 @@ fn follow_cue(
         }
         // Bare URLs and raw mode have no hidden opening: draw the arrow before the first character.
         None => {
-            let Some(ch) = e.body.text[r.start..].chars().next() else { return };
+            let Some(ch) = e.body.text[r.start..].chars().next() else { return false };
             let end = r.start + ch.len_utf8();
             replaced.retain(|(x, _)| x.end <= r.start || x.start >= end);
             replaced.push((r.start..end, format!("{ARROW}{ch}")));
@@ -331,6 +333,7 @@ fn follow_cue(
         }
     };
     spans.push(Span::new(label_start, r.end).bg(t.accent.alpha(0.18), 2.0));
+    true
 }
 
 fn embed_widget(s: &App, e: &Editor, t: &Theme, w: &Widget, n: usize, width: f32) -> El {
