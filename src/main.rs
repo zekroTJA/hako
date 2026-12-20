@@ -10,6 +10,7 @@ mod demo;
 mod git;
 mod history;
 mod links;
+mod lists;
 mod live;
 mod note;
 mod search;
@@ -63,6 +64,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return false;
+    }
+    // Tab in a list item indents it; taken here, before focus navigation can claim it.
+    if ev.key == Key::Tab && matches!(s.overlay, Overlay::None) && ui::editor::list_key(s, ev, tx) {
+        return true;
     }
     if !m.cmd {
         return false;

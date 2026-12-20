@@ -93,6 +93,8 @@ Each event type:
   `{"t": 1, "type": "key", "name": "Enter"}` presses a key. For a shortcut, add `"cmd": true`
   (Ctrl on Windows), e.g. `{"type": "key", "name": "k", "cmd": true}`.
   - Keys go to the element that has focus, so focus it with a `tap` first.
+  - A `type` event types one character per frame, so it takes a while. Leave about a second
+    after typing a phrase before the next event, or later keys land in the middle of the text.
   - The full parser is `F:\dev\_vendor\rune\crates\rune-devtools\src\tooling\script.rs`.
 - `file-dialog` answers the next native open-file or open-folder dialog with `paths`. The
   "Open folder…" buttons are tested this way, since the real dialog can't appear headlessly.

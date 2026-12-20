@@ -526,6 +526,9 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Enter && ev.mods.cmd {
         return s.activate_at_caret(tx);
     }
+    if list_key(s, ev, tx) {
+        return true;
+    }
     // Typing `[[` closes the brackets for you.
     if let Key::Text(t) = &ev.key
         && t == "["
@@ -541,6 +544,35 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     false
+}
+
+/// Lists in the focused note body: Enter starts the next item, Tab nests an item and Shift+Tab
+/// moves it back out (Shift+Enter still breaks the line inside an item). Also called from the
+/// window's key capture, because a real Tab would otherwise be taken for focus navigation
+/// before the editor sees it.
+pub fn list_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || !matches!(ev.key, Key::Enter | Key::Tab) {
+        return false;
+    }
+    let Some(e) = &mut s.editor else { return false };
+    // Enter and Tab pick from the `[[` popup while it's open.
+    if !e.body.focused || e.complete.as_ref().is_some_and(|c| !c.hits.is_empty() || !c.query.is_empty()) {
+        return false;
+    }
+    let (a, b) = e.body.range();
+    let change = match ev.key {
+        Key::Enter if !ev.mods.shift && a == b => crate::lists::enter(&e.body.text, a),
+        Key::Tab => crate::lists::indent(&e.body.text, (e.body.anchor, e.body.focus), ev.mods.shift),
+        _ => None,
+    };
+    let Some(c) = change else { return false };
+    if !c.range.is_empty() || !c.insert.is_empty() {
+        e.body.set_selection(c.range.start, c.range.end);
+        e.body.insert(&c.insert);
+        e.body.set_selection(c.sel.0, c.sel.1);
+        s.body_changed(tx);
+    }
+    true
 }
 
 fn complete_popup(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
