@@ -199,16 +199,13 @@ impl App {
         self.flush();
         let Some(i) = self.spaces[ai].ws.index_of(rel) else { return };
         match self.spaces[ai].ws.move_note(i, folder) {
-            Ok((i, touched)) => {
+            // The sidebar shows the result; no confirmation needed.
+            Ok((i, _)) => {
                 let new_rel = self.spaces[ai].ws.notes[i].rel.clone();
                 if self.editor.as_ref().is_some_and(|e| e.rel == rel) {
                     self.open_note(&new_rel, tx);
                 }
                 self.schedule_commit(ai);
-                let others = touched.len().saturating_sub(1);
-                let dest = if folder.is_empty() { "the top level".to_owned() } else { folder.to_owned() };
-                let links = if others > 0 { format!(", links updated in {others}") } else { String::new() };
-                self.toast(format!("Moved to {dest}{links}"), false);
             }
             Err(e) => self.toast(format!("Couldn't move: {e}"), true),
         }
