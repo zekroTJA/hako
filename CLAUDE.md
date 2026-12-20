@@ -1,0 +1,126 @@
+# Hako
+
+A markdown notes app in Rust on the Rune UI framework (`github.com/anomalyco/rune`, pinned by
+`rev` in `Cargo.toml`). A local copy of Rune's source is at `F:\dev\_vendor\rune`. Grep it for
+APIs: the `rune-el` crate holds the element builders and handlers.
+
+Platform: Windows. There is no Python; use the Bash tool (Git Bash) or PowerShell, and the
+Edit tool for code changes.
+
+## Checking work
+
+1. `cargo build -q` (warnings about unused code are expected).
+2. `cargo test -q` runs the unit tests in `src/live.rs`, `src/workspace.rs`, etc.
+3. Check UI changes headlessly: render a PNG and look at it with the Read tool.
+
+## Headless snapshots
+
+The app binary is also Rune's tooling CLI (`./target/debug/hako --help` lists every flag):
+
+```sh
+./target/debug/hako --snap shots/x.png --scene demo --size 1180x760 --settle \
+    [--script shots/x.json] [--at 1.5]
+```
+
+- `--snap OUT.png` renders offscreen with no window, then exits.
+- `--scene NAME` starts from a named scene, listed below.
+- `--size WxH` sets the viewport in **points**. The PNG is rendered at scale 2, so a 1180x760
+  viewport gives a 2360x1520 image. To turn a pixel position in the PNG into script
+  coordinates, divide by 2. If the Read tool says it shows the image downscaled, first multiply
+  by the factor it gives to get original-image pixels.
+- `--at SECONDS` is the virtual capture time. Use it after a script, e.g. 0.5 s past the last
+  event.
+- `--settle` settles layout before capturing.
+- `--realtime` paces frames to the wall clock and runs `on_ready`. Use it when background work
+  (git) must actually finish.
+- Use a tall viewport (e.g. `1180x1600`) to see content further down a note, such as the
+  "linked mentions" cards. Scripts can't scroll reliably.
+- `shots/` is gitignored. Keep test PNGs and scripts there.
+
+### Scenes (`src/demo.rs`)
+
+Every scene except `welcome` rebuilds a sample workspace at `%TEMP%/hako-demo/Personal`. It
+holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, and opens
+"Welcome to Hako". Scenes set `persist = false`, so the user's real config
+(`%APPDATA%/hako/config.json`) is never touched.
+
+| scene | state |
+|---|---|
+| `demo` | sample workspace, light theme |
+| `dark` | same in dark theme |
+| `editing` | caret placed in the body |
+| `raw` | raw markdown editor |
+| `search` | search overlay with a fuzzy query |
+| `graph` | graph view |
+| `settings` | settings dialog |
+| `add` | add-workspace dialog (clone tab) |
+| `welcome` | no workspaces (welcome screen) |
+| `two` | three workspaces in the rail |
+| `complete` | `[[` link autocomplete popup open |
+
+Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
+
+### Input scripts (`--script FILE.json`)
+
+A script is a JSON array of timestamped events (`t` in seconds). Coordinates are in points.
+Elements can be targeted by their `.key("...")`:
+
+```json
+[
+  {"t": 0.3, "type": "move", "x": 730, "y": 312},
+  {"t": 0.4, "modifier": "ControlLeft", "down": true, "mods": "ctrl"},
+  {"t": 0.5, "type": "tap", "x": 730, "y": 312},
+  {"t": 0.6, "type": "tap", "key": "bl-notes/ideas.md"},
+  {"t": 0.7, "type": "double-click", "x": 150, "y": 640},
+  {"t": 0.8, "type": "drag", "key": "some-key", "dx": 0, "dy": 480, "dur": 0.6},
+  {"t": 0.9, "modifier": "ControlLeft", "down": false, "mods": ""},
+  {"t": 1.0, "type": "file-dialog", "paths": ["C:/Users/.../AppData/Local/Temp/some-folder"]}
+]
+```
+
+Each event type:
+
+- `tap`, `double-click`, `move`, `down`, `up` and `drag` take either `"key"` or `"x"`/`"y"`.
+  A `drag` also takes `"to": "key"` or `"dx"`/`"dy"`, plus `"dur"`.
+- `modifier` holds or releases Ctrl, Shift or Alt (`ControlLeft`, `ShiftLeft`, `AltLeft`, …).
+  `"mods"` gives the flags held *after* the change. Use it for Ctrl+click and Ctrl+hover
+  tests; `"ctrl"` also sets the `cmd` flag on Windows.
+- Typing: `{"t": 1, "type": "type", "text": "hello"}` types the text, and
+  `{"t": 1, "type": "key", "name": "Enter"}` presses a key. For a shortcut, add `"cmd": true`
+  (Ctrl on Windows), e.g. `{"type": "key", "name": "k", "cmd": true}`.
+  - Keys go to the element that has focus, so focus it with a `tap` first.
+  - The full parser is `F:\dev\_vendor\rune\crates\rune-devtools\src\tooling\script.rs`.
+- `file-dialog` answers the next native open-file or open-folder dialog with `paths`. The
+  "Open folder…" buttons are tested this way, since the real dialog can't appear headlessly.
+
+Useful element keys:
+
+- `note-body` is the editor.
+- `bl-<rel path>` is a linked-mention card.
+- `sb-scroll` is the sidebar body.
+- `welcome-open` and `add-open` are the "Open folder" buttons.
+
+Find others by searching `src/ui` for `.key(`.
+
+To find coordinates for a click, take a plain snapshot first, read where the target is drawn,
+and divide by 2.
+
+### Gotchas
+
+- A `--snap` run ends the process at `--at`, which kills git worker threads that are still
+  running. Don't conclude that commits fail from a short snapshot; use `--realtime` and a
+  later `--at`, or check the repo with `git -C %TEMP%/hako-demo/Personal log`.
+- The live-preview styling is cached on `Editor::decor`. Anything that changes it must be part
+  of the hash in `ui/editor.rs::decor`, or be applied afterwards, as `follow_cue` does.
+- Some things can't be verified headlessly: native dialogs, the real window, and the OS's
+  drag and drop of files. Say so when reporting.
+- Test workspaces made outside the demo scenes (e.g. a folder in `%TEMP%`) should be deleted
+  afterwards.
+
+## Conventions
+
+- Commit only when asked. Commits end with
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Keep the UI minimal; avoid toasts for routine success (errors still toast).
+- Links in notes and linked-mention cards open on **Ctrl+click** only; plain clicks edit.
+  Checkboxes toggle on a plain click.
