@@ -260,25 +260,77 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> El {
         .spellcheck(!raw)
         .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.body))
         .on_input_change(|s: &mut App, tx: &mut Tx| s.body_changed(tx))
-        .on_input_selection(|s: &mut App, tx: &mut Tx| {
-            if tx.mods().cmd && tx.press_point().is_some() {
-                s.activate_at_caret(tx);
-                return;
-            }
-            s.update_complete();
-        })
+        .on_input_selection(|s: &mut App, _: &mut Tx| s.update_complete())
         .on_input_key(body_key)
-        .decorations(d.spans.clone())
+        .on_hover_offset(|s: &mut App, at: Option<usize>, _: &mut Tx| {
+            if let Some(e) = &mut s.editor {
+                e.hover = at;
+            }
+        })
+        .on_input_press(|s: &mut App, p: &rune::InputPress, tx: &mut Tx| {
+            // Ctrl+click follows a link; a plain click on a checkbox ticks it. Anything else
+            // places the caret as usual.
+            let m = p.mods();
+            if p.clicks() != 1 || m.shift || m.alt {
+                return false;
+            }
+            let Some(at) = p.glyph_offset() else { return false };
+            if m.cmd { s.activate_at(at, tx) } else { s.click_task(at, tx) }
+        })
         .strikes(d.strikes.clone())
         .line_fills(d.fills.clone());
-    if !raw {
-        input = input.conceal(d.concealed.clone()).replace_ranges(d.replaced.clone());
+    let (mut spans, mut concealed) = (d.spans.clone(), d.concealed.clone());
+    let mut replaced = if raw { Vec::new() } else { d.replaced.clone() };
+    if s.ctrl_held {
+        follow_cue(e, &d, raw, t, &mut spans, &mut concealed, &mut replaced);
+    }
+    input = input.decorations(spans);
+    if raw {
+        input = input.replace_ranges(replaced);
+    } else {
+        input = input.conceal(concealed).replace_ranges(replaced);
         for (n, emb) in d.embeds.iter().enumerate() {
             let w = embed_widget(s, e, t, &emb.widget, n, width.max(200.0));
             input = input.line_widget_auto(emb.at, w);
         }
     }
     input
+}
+
+/// While Ctrl is held over a link: tint its label with the accent and show an open-link arrow
+/// just left of it, so it's clear that clicking now follows it.
+fn follow_cue(
+    e: &Editor,
+    d: &live::Decor,
+    raw: bool,
+    t: &Theme,
+    spans: &mut Vec<Span>,
+    concealed: &mut Vec<std::ops::Range<usize>>,
+    replaced: &mut Vec<(std::ops::Range<usize>, String)>,
+) {
+    let Some(at) = e.hover else { return };
+    let Some(link) = d.links.iter().find(|l| l.kind != live::LinkKind::Task && l.range.start <= at && at < l.range.end) else { return };
+    let r = link.range.clone();
+    const ARROW: &str = "↗\u{2009}";
+    // The hidden opening `[[` / `[` becomes the arrow, outside the tinted label.
+    let opening = (!raw).then(|| concealed.iter().position(|c| c.start == r.start)).flatten();
+    let label_start = match opening {
+        Some(i) => {
+            let c = concealed.remove(i);
+            spans.push(Span::new(c.start, c.end).color(t.accent));
+            replaced.push((c.clone(), ARROW.into()));
+            c.end
+        }
+        // Bare URLs and raw mode have no hidden opening: draw the arrow before the first character.
+        None => {
+            let Some(ch) = e.body.text[r.start..].chars().next() else { return };
+            let end = r.start + ch.len_utf8();
+            replaced.retain(|(x, _)| x.end <= r.start || x.start >= end);
+            replaced.push((r.start..end, format!("{ARROW}{ch}")));
+            r.start
+        }
+    };
+    spans.push(Span::new(label_start, r.end).bg(t.accent.alpha(0.18), 2.0));
 }
 
 fn embed_widget(s: &App, e: &Editor, t: &Theme, w: &Widget, n: usize, width: f32) -> El {
@@ -470,7 +522,12 @@ fn backlinks(s: &App, e: &Editor, t: &Theme) -> El {
             .hover_fill(t.hover)
             .focusable(true)
             .child(text(n.title.clone()).font(t.ui_medium()).color(t.text))
-            .on_press(move |s: &mut App, tx: &mut Tx| s.open_note(&rel, tx));
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                // Ctrl+click follows a backlink; Enter on the focused card (no pointer) does too.
+                if tx.mods().cmd || tx.press_point().is_none() {
+                    s.open_note(&rel, tx);
+                }
+            });
         if !context.is_empty() {
             let spans = link_spans(&context, t);
             card = card.child(text(context).font(TextStyle::new(12.5, 420.0).lh(18.0)).color(t.muted).spans(spans).max_lines(2).wrap());

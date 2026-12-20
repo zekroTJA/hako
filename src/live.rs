@@ -50,6 +50,9 @@ pub enum LinkKind {
 pub struct LinkHit {
     pub range: Range<usize>,
     pub kind: LinkKind,
+    /// Shown as a finished link or checkbox (syntax hidden, caret elsewhere): a plain click
+    /// follows it. Otherwise the user is editing it and clicks place the caret.
+    pub rendered: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -191,7 +194,7 @@ pub fn decorate(text: &str, sel: Option<(usize, usize)>, raw: bool, st: &Style, 
             }
             Event::TaskListMarker(checked) => {
                 let hidden = !cx.reveal_lines(&r);
-                cx.d.links.push(LinkHit { range: r.clone(), kind: LinkKind::Task });
+                cx.d.links.push(LinkHit { range: r.clone(), kind: LinkKind::Task, rendered: hidden && !raw });
                 cx.d.spans.push(Span::new(r.start, r.end).mono().color(if checked { st.accent } else { st.muted }));
                 if hidden && !raw {
                     cx.d.replaced.push((r.clone(), if checked { "☑".into() } else { "☐".into() }));
@@ -371,7 +374,8 @@ fn link(cx: &mut Ctx, r: Range<usize>, url: String) {
     } else {
         return;
     }
-    cx.d.links.push(LinkHit { range: r, kind: LinkKind::Url(url) });
+    let rendered = !cx.raw && !cx.reveal(&r);
+    cx.d.links.push(LinkHit { range: r, kind: LinkKind::Url(url), rendered });
 }
 
 /// The index of the `]` closing a link label starting at `src[0] == '['`.
@@ -428,7 +432,7 @@ fn wiki(cx: &mut Ctx, code: &[Range<usize>], resolves: &dyn Fn(&str) -> bool) {
         } else {
             cx.d.spans.push(Span::new(inner.start, inner.end).color(color).underline(color.alpha(0.35)));
         }
-        cx.d.links.push(LinkHit { range: l.range.clone(), kind: LinkKind::Wiki(l.target.clone()) });
+        cx.d.links.push(LinkHit { range: l.range.clone(), kind: LinkKind::Wiki(l.target.clone()), rendered: hidden && !cx.raw });
     }
 }
 
@@ -453,7 +457,8 @@ fn bare_urls(cx: &mut Ctx, code: &[Range<usize>]) {
         let url = rest[..len].trim_end_matches(['.', ',', ';', ':', '!', '?', '"', '\'']);
         let end = start + url.len();
         cx.d.spans.push(Span::new(start, end).color(cx.st.accent).underline(cx.st.accent.alpha(0.4)));
-        cx.d.links.push(LinkHit { range: start..end, kind: LinkKind::Url(url.to_owned()) });
+        let rendered = !cx.raw && !cx.reveal(&(start..end));
+        cx.d.links.push(LinkHit { range: start..end, kind: LinkKind::Url(url.to_owned()), rendered });
         from = end;
     }
 }

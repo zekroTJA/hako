@@ -115,6 +115,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+fn on_mods(s: &mut App, m: rune::Mods, _: &mut Tx) {
+    s.ctrl_held = m.cmd;
+}
+
 fn on_close(s: &mut App, _: &mut Tx) {
     s.shutdown();
 }
@@ -133,5 +137,5 @@ fn main() {
         min_size: Some((640.0, 420.0)),
         ..AppSpec::new("Hako", (1180.0, 760.0), init, ui::view)
     };
-    rune::App::new(spec).color_scheme(scheme).on_key_capture(on_key).on_close(on_close).on_quit(on_close).run();
+    rune::App::new(spec).color_scheme(scheme).on_key_capture(on_key).on_modifiers(on_mods).on_close(on_close).on_quit(on_close).run();
 }

@@ -68,15 +68,30 @@ impl App {
     /// Ctrl/Cmd-click or Ctrl/Cmd-Enter in the editor: follow the link or toggle the task under
     /// the caret.
     pub fn activate_at_caret(&mut self, tx: &mut Tx) -> bool {
+        let Some(at) = self.editor.as_ref().map(|e| e.body.focus) else { return false };
+        self.activate_at(at, tx)
+    }
+
+    /// A plain click on a rendered checkbox (`at` is the byte of the glyph clicked) toggles it.
+    /// Links only follow on Ctrl+click, so a plain click anywhere else places the caret.
+    pub fn click_task(&mut self, at: usize, tx: &mut Tx) -> bool {
+        let task = self.editor.as_ref().is_some_and(|e| {
+            e.decor.borrow().as_ref().is_some_and(|(_, d)| {
+                d.links.iter().any(|l| l.range.start <= at && at < l.range.end && l.rendered && l.kind == LinkKind::Task)
+            })
+        });
+        task && self.activate_at(at, tx)
+    }
+
+    pub fn activate_at(&mut self, at: usize, tx: &mut Tx) -> bool {
         let Some(e) = &self.editor else { return false };
-        let at = e.body.focus;
         let hit = e.decor.borrow().as_ref().and_then(|(_, d)| d.link_at(at).cloned());
         let hit = hit.or_else(|| {
             // No cached styling yet: wiki links are still findable.
             crate::links::wiki_links(&e.body.text)
                 .into_iter()
                 .find(|l| l.range.start <= at && at <= l.range.end)
-                .map(|l| crate::live::LinkHit { range: l.range, kind: LinkKind::Wiki(l.target) })
+                .map(|l| crate::live::LinkHit { range: l.range, kind: LinkKind::Wiki(l.target), rendered: false })
         });
         match hit.map(|h| (h.range, h.kind)) {
             Some((_, LinkKind::Wiki(t))) => {

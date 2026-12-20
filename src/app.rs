@@ -79,6 +79,8 @@ pub struct Editor {
     pub complete: Option<Complete>,
     /// Embedded media urls and the files they resolve to.
     pub embeds: HashMap<String, Option<PathBuf>>,
+    /// The body byte under the pointer, if any.
+    pub hover: Option<usize>,
 }
 
 impl Editor {
@@ -97,6 +99,7 @@ impl Editor {
             decor: RefCell::new(None),
             complete: None,
             embeds: HashMap::new(),
+            hover: None,
         }
     }
 }
@@ -191,6 +194,8 @@ pub struct App {
     /// The folder a note dragged in the sidebar would land in ("" is the top
     /// level), and when the drag arrived there (to spring collapsed folders open).
     pub tree_drop: Option<(String, f64)>,
+    /// Ctrl (Cmd on macOS) is held: the link under the pointer shows that it can be followed.
+    pub ctrl_held: bool,
     /// Errors met while opening workspaces at launch, shown once.
     pub startup_errors: Vec<String>,
     pub started: bool,
@@ -218,6 +223,7 @@ impl App {
             clock: 0.0,
             drop_hover: false,
             tree_drop: None,
+            ctrl_held: false,
             startup_errors: Vec::new(),
             started: false,
         };
