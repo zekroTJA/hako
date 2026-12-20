@@ -266,7 +266,8 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
         let open = sp.expanded.contains(f);
         let name = f.rsplit('/').next().unwrap_or(f).to_owned();
         let (f1, f2) = (f.clone(), f.clone());
-        let target = s.tree_drop.as_ref().is_some_and(|(d, _)| d == f);
+        // A drop target, or a folder just revealed from the breadcrumb.
+        let target = s.tree_drop.as_ref().is_some_and(|(d, _)| d == f) || s.folder_flash.as_ref().is_some_and(|(d, _)| d == f);
         let folder_row = row()
             .key(format!("folder:{f}"))
             .role("treeitem")

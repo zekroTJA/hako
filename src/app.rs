@@ -21,6 +21,8 @@ pub const SAVE_DELAY: f64 = 0.8;
 pub const TITLE_DELAY: f64 = 2.5;
 /// How long a dragged note hovers over a collapsed folder before it opens.
 const SPRING_OPEN: f64 = 0.7;
+/// How long a folder revealed from the breadcrumb stays highlighted in the sidebar.
+const FOLDER_FLASH: f64 = 1.2;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GitState {
@@ -194,6 +196,8 @@ pub struct App {
     /// The folder a note dragged in the sidebar would land in ("" is the top
     /// level), and when the drag arrived there (to spring collapsed folders open).
     pub tree_drop: Option<(String, f64)>,
+    /// A folder revealed from the breadcrumb, highlighted in the sidebar until the given clock.
+    pub folder_flash: Option<(String, f64)>,
     /// Ctrl (Cmd on macOS) is held: the link under the pointer shows that it can be followed.
     pub ctrl_held: bool,
     /// Errors met while opening workspaces at launch, shown once.
@@ -223,6 +227,7 @@ impl App {
             clock: 0.0,
             drop_hover: false,
             tree_drop: None,
+            folder_flash: None,
             ctrl_held: false,
             startup_errors: Vec::new(),
             started: false,
@@ -344,6 +349,24 @@ impl App {
             }
         }
         self.update_title(tx);
+        self.save_config();
+    }
+
+    /// Breadcrumb click: opens `folder` (and its parents) in the sidebar, scrolls to it and
+    /// briefly highlights it.
+    pub fn reveal_folder(&mut self, folder: &str, tx: &mut Tx) {
+        self.cfg.sidebar_open = true;
+        if let Some(sp) = self.space_mut() {
+            let mut acc = String::new();
+            for part in folder.split('/').filter(|p| !p.is_empty()) {
+                acc = crate::workspace::join_rel(&acc, part);
+                sp.expanded.insert(acc.clone());
+            }
+        }
+        let until = tx.clock() + FOLDER_FLASH;
+        self.folder_flash = Some((folder.to_owned(), until));
+        tx.wake_at(until);
+        tx.scroll_center_unless_visible_in("sb-scroll", format!("folder:{folder}"));
         self.save_config();
     }
 
@@ -519,6 +542,14 @@ impl App {
                 changed = true;
             } else {
                 tx.wake_at(t.until);
+            }
+        }
+        if let Some((_, until)) = &self.folder_flash {
+            if clock >= *until {
+                self.folder_flash = None;
+                changed = true;
+            } else {
+                tx.wake_at(*until);
             }
         }
         if let Some((folder, since)) = self.tree_drop.clone()

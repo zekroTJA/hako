@@ -72,15 +72,38 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
     pane
 }
 
+/// The note's folder path; each segment reveals that folder in the sidebar.
+fn crumbs(s: &App, t: &Theme) -> El {
+    let mut list = row().key("crumbs").ml(6.0).gap(2.0).items_center().min_w(0.0);
+    let Some(e) = &s.editor else { return list };
+    let folder = crate::workspace::parent_of(&e.rel);
+    let mut acc = String::new();
+    for (i, part) in folder.split('/').filter(|p| !p.is_empty()).enumerate() {
+        acc = crate::workspace::join_rel(&acc, part);
+        if i > 0 {
+            list = list.child(text("›").font(t.small()).color(t.faint).px(2.0));
+        }
+        let path = acc.clone();
+        list = list.child(
+            row()
+                .key(format!("crumb:{acc}"))
+                .role("button")
+                .label(format!("Show {part} in the sidebar"))
+                .h(24.0)
+                .px(6.0)
+                .items_center()
+                .radius(6.0)
+                .hover_fill(t.hover)
+                .focusable(true)
+                .cursor(rune::Cursor::Pointer)
+                .child(text(part.to_owned()).font(t.small()).color(t.faint).truncate())
+                .on_press(move |s: &mut App, tx: &mut Tx| s.reveal_folder(&path, tx)),
+        );
+    }
+    list
+}
+
 fn top_bar(s: &App, t: &Theme) -> El {
-    let crumbs = s
-        .editor
-        .as_ref()
-        .map(|e| {
-            let folder = crate::workspace::parent_of(&e.rel);
-            if folder.is_empty() { String::new() } else { folder.replace('/', "  ›  ") }
-        })
-        .unwrap_or_default();
     let raw = s.cfg.raw_editor;
     row()
         .key("topbar")
@@ -92,7 +115,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
             s.cfg.sidebar_open = !s.cfg.sidebar_open;
             s.save_config();
         }))
-        .child(text(crumbs).font(t.small()).color(t.faint).ml(6.0).truncate())
+        .child(crumbs(s, t))
         .child(spacer())
         .child(save_dot(s, t))
         .child(icon_btn(
