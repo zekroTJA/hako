@@ -4,6 +4,7 @@
 pub mod dialogs;
 pub mod editor;
 pub mod graph;
+pub mod history;
 pub mod icons;
 pub mod search;
 
@@ -32,6 +33,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             Main::Graph => graph::pane(s, &t, cx),
         };
         root = root.child(main);
+        if s.cfg.history_open && s.main == Main::Editor && s.editor.is_some() {
+            root = root.child(history::panel(s, &t));
+        }
     }
     if let Some(o) = overlay(s, &t, cx) {
         root = root.child(o);

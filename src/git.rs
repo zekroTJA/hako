@@ -18,6 +18,23 @@ pub enum Job {
     Clone { url: String, dest: PathBuf },
     /// Read the remote url and last commit.
     Inspect { root: PathBuf },
+    /// List the commits that changed note `rel`, following renames.
+    History { root: PathBuf, rel: String },
+    /// Read note `rel` as it was at commit `hash`, where it was stored at `path`.
+    Show { root: PathBuf, rel: String, hash: String, path: String },
+    /// Commit anything pending, write `content` to `rel` and commit that as `message`.
+    Restore { root: PathBuf, rel: String, content: String, message: String },
+}
+
+/// One commit in a note's history.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Revision {
+    pub hash: String,
+    /// Commit time, seconds since the Unix epoch.
+    pub time: u64,
+    pub subject: String,
+    /// Where the note was stored in that commit (it may have been renamed since).
+    pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,13 +45,19 @@ pub enum Outcome {
     RemoteSet { root: PathBuf, url: String },
     Cloned { dest: PathBuf },
     Inspected { root: PathBuf, remote: Option<String>, last: Option<String>, dirty: bool },
+    History { root: PathBuf, rel: String, revs: Vec<Revision> },
+    Version { root: PathBuf, rel: String, hash: String, content: String },
+    Restored { root: PathBuf, rel: String, summary: Option<String> },
     Failed { root: PathBuf, job: &'static str, error: String },
 }
 
 impl Job {
     fn root(&self) -> &Path {
         match self {
-            Job::Ensure { root } | Job::Commit { root, .. } | Job::Sync { root } | Job::SetRemote { root, .. } | Job::Inspect { root } => root,
+            Job::Ensure { root } | Job::Commit { root, .. } | Job::Sync { root } | Job::SetRemote { root, .. } | Job::Inspect { root }
+            | Job::History { root, .. }
+            | Job::Show { root, .. }
+            | Job::Restore { root, .. } => root,
             Job::Clone { dest, .. } => dest,
         }
     }
@@ -47,6 +70,9 @@ impl Job {
             Job::SetRemote { .. } => "remote",
             Job::Clone { .. } => "clone",
             Job::Inspect { .. } => "inspect",
+            Job::History { .. } => "history",
+            Job::Show { .. } => "show",
+            Job::Restore { .. } => "restore",
         }
     }
 }
@@ -118,6 +144,18 @@ fn run(job: &Job) -> Result<Outcome, String> {
             let last = if repo { last_commit(root) } else { None };
             let dirty = repo && !status(root).unwrap_or_default().is_empty();
             Ok(Outcome::Inspected { root: root.clone(), remote, last, dirty })
+        }
+        Job::History { root, rel } => Ok(Outcome::History { root: root.clone(), rel: rel.clone(), revs: history(root, rel)? }),
+        Job::Show { root, rel, hash, path } => {
+            Ok(Outcome::Version { root: root.clone(), rel: rel.clone(), hash: hash.clone(), content: show(root, hash, path)? })
+        }
+        Job::Restore { root, rel, content, message } => {
+            ensure_repo(root)?;
+            // Keep the version being replaced in history first.
+            commit_all(root, "")?;
+            std::fs::write(root.join(rel), content).map_err(|e| e.to_string())?;
+            let summary = commit_all(root, message)?;
+            Ok(Outcome::Restored { root: root.clone(), rel: rel.clone(), summary })
         }
     }
 }
@@ -391,6 +429,38 @@ mod tests {
     }
 
     #[test]
+    fn parses_file_log_across_a_rename() {
+        let out = "\u{1e}aaa\u{1f}1700000100\u{1f}Rename to b\n\nnotes/b.md\n\u{1e}bbb\u{1f}1700000000\u{1f}Start notes\n\nnotes/a.md\n";
+        let revs = parse_log(out);
+        assert_eq!(revs.len(), 2);
+        assert_eq!((revs[0].hash.as_str(), revs[0].time, revs[0].path.as_str()), ("aaa", 1_700_000_100, "notes/b.md"));
+        assert_eq!((revs[1].subject.as_str(), revs[1].path.as_str()), ("Start notes", "notes/a.md"));
+    }
+
+    #[test]
+    fn history_follows_renames_and_shows_old_versions() {
+        if !git_available() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("hako-history-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        ensure_repo(&root).unwrap();
+        let base = "a line that stays the same\n".repeat(8);
+        std::fs::write(root.join("a.md"), &base).unwrap();
+        commit_all(&root, "first").unwrap();
+        std::fs::rename(root.join("a.md"), root.join("b.md")).unwrap();
+        std::fs::write(root.join("b.md"), format!("{base}two\n")).unwrap();
+        commit_all(&root, "second").unwrap();
+        let revs = history(&root, "b.md").unwrap();
+        assert_eq!(revs.iter().map(|r| r.subject.as_str()).collect::<Vec<_>>(), ["second", "first"]);
+        assert_eq!(revs[1].path, "a.md");
+        assert_eq!(show(&root, &revs[1].hash, &revs[1].path).unwrap().replace("\r\n", "\n"), base);
+        assert!(history(&root, "never.md").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn commits_and_syncs_with_a_local_remote() {
         if !git_available() {
             return;
@@ -424,5 +494,43 @@ mod tests {
         assert_eq!(repo_name("git@github.com:me/notes.git"), "notes");
         assert_eq!(repo_name("https://example.com/a/b-c/"), "b-c");
         assert_eq!(auto_message(&["a.md".into(), "b.md".into(), "c.md".into()]), "Update a.md, b.md and 1 more");
+    }
+}
+
+/// The commits that changed `rel`, newest first, following it across renames. Empty when the
+/// folder isn't a repository yet or the note was never committed.
+pub fn history(root: &Path, rel: &str) -> Result<Vec<Revision>, String> {
+    if !is_repo(root) || !has_commits(root) {
+        return Ok(Vec::new());
+    }
+    let mut c = git(root);
+    c.args(["-c", "core.quotepath=off", "log", "--follow", "--format=%x1e%H%x1f%ct%x1f%s", "--name-only", "--", rel]);
+    Ok(parse_log(&ok(c)?))
+}
+
+/// Parses `git log --format=%x1e%H%x1f%ct%x1f%s --name-only` output.
+fn parse_log(out: &str) -> Vec<Revision> {
+    out.split('\u{1e}')
+        .filter_map(|rec| {
+            let mut lines = rec.lines().map(str::trim).filter(|l| !l.is_empty());
+            let mut head = lines.next()?.split('\u{1f}');
+            let hash = head.next()?.to_owned();
+            let time = head.next()?.parse().ok()?;
+            let subject = head.next().unwrap_or("").to_owned();
+            let path = lines.next()?.to_owned();
+            Some(Revision { hash, time, subject, path })
+        })
+        .collect()
+}
+
+/// The contents of `path` at commit `hash`.
+pub fn show(root: &Path, hash: &str, path: &str) -> Result<String, String> {
+    let mut c = git(root);
+    c.args(["show", &format!("{hash}:{path}")]);
+    let out = output(c)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(first_lines(&String::from_utf8_lossy(&out.stderr)))
     }
 }

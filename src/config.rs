@@ -49,6 +49,8 @@ pub struct Config {
     pub raw_editor: bool,
     pub sidebar_open: bool,
     pub sidebar_width: f32,
+    /// The version history panel is shown beside the editor.
+    pub history_open: bool,
     /// Every workspace known to the switcher, in order.
     pub workspaces: Vec<WorkspaceConfig>,
     /// Paths of workspaces open in the switcher at last quit; reopened on launch.
@@ -68,6 +70,7 @@ impl Default for Config {
             raw_editor: false,
             sidebar_open: true,
             sidebar_width: 248.0,
+            history_open: false,
             workspaces: Vec::new(),
             open: Vec::new(),
             active: None,

@@ -60,6 +60,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `welcome` | no workspaces (welcome screen) |
 | `two` | three workspaces in the rail |
 | `complete` | `[[` link autocomplete popup open |
+| `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
 
@@ -102,6 +103,8 @@ Useful element keys:
 - `bl-<rel path>` is a linked-mention card.
 - `sb-scroll` is the sidebar body.
 - `welcome-open` and `add-open` are the "Open folder" buttons.
+- `toggle-history` opens the history panel; `rev-current` and `rev-<first 10 hash chars>` are its
+  entries; `history-restore` and `history-back` are the preview banner's buttons.
 
 Find others by searching `src/ui` for `.key(`.
 

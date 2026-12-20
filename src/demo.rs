@@ -60,7 +60,44 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         }
         s.update_complete();
     }),
+    ("history", history),
 ];
+
+/// "Garden Budget" with three committed versions and the history panel open.
+fn history(s: &mut App) {
+    demo(s, false);
+    let root = dir("Personal");
+    let now = crate::note::now_secs();
+    let budget = |rows: &str| format!("| Item | Cost |\n|------|-----:|\n{rows}\nBack to [[Garden Planning]].\n");
+    let git = |args: &[&str], at: u64| {
+        let date = format!("@{at} +0000");
+        let _ = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(["-c", "user.name=Hako", "-c", "user.email=hako@localhost"])
+            .args(args)
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date)
+            .output();
+    };
+    let _ = fs::remove_dir_all(root.join(".git"));
+    git(&["init", "-q", "-b", "main"], now);
+    let versions = [
+        (5 * 86_400, &["garden"][..], "| Seeds | 24 |\n", "Start notes"),
+        (2 * 86_400, &["garden"][..], "| Seeds | 24 |\n| Soil | 60 |\n", "Update projects/garden-budget.md"),
+        (3 * 3600, &["garden", "tools"][..], "| Seeds | 24 |\n| Soil | 60 |\n| Tools | 35 |\n", "Update projects/garden-budget.md"),
+    ];
+    for (age, tags, rows, message) in versions {
+        write(&root, "projects/garden-budget.md", "Garden Budget", tags, &budget(rows));
+        git(&["add", "-A"], now - age);
+        git(&["commit", "-q", "-m", message], now - age);
+    }
+    // Pick the files up as they are now.
+    let i = s.active.unwrap_or(0);
+    let _ = s.spaces[i].ws.rescan();
+    s.spaces[i].current = Some("projects/garden-budget.md".to_owned());
+    s.activate(i, None);
+    s.cfg.history_open = true;
+}
 
 fn dir(name: &str) -> PathBuf {
     std::env::temp_dir().join("hako-demo").join(name)

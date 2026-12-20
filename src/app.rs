@@ -167,6 +167,25 @@ pub struct SettingsUi {
     pub delay: TextEdit,
 }
 
+/// The version history panel: the open note's commits and the one being previewed.
+#[derive(Default)]
+pub struct HistoryUi {
+    /// The workspace root and note the list below belongs to.
+    pub of: Option<(PathBuf, String)>,
+    pub revs: Vec<git::Revision>,
+    /// A history request is in flight.
+    pub loading: bool,
+    /// The list needs reading again (a commit landed).
+    pub stale: bool,
+    pub error: Option<String>,
+    /// The commit picked in the list; `None` is the current version.
+    pub selected: Option<String>,
+    /// The picked version, read-only, once loaded.
+    pub preview: Option<Editor>,
+    /// A restore is running on the git worker.
+    pub restoring: bool,
+}
+
 pub struct Toast {
     pub text: String,
     pub error: bool,
@@ -187,6 +206,9 @@ pub struct App {
     pub settings: SettingsUi,
     pub graph: Graph,
     pub git: Option<git::Worker>,
+    /// A second git worker for reads (history, old versions), so a slow sync doesn't hold them up.
+    pub git_read: Option<git::Worker>,
+    pub history: HistoryUi,
     pub images: Option<ImageCache>,
     pub media: HashMap<PathBuf, Media>,
     pub waker: Option<Waker>,
@@ -220,6 +242,8 @@ impl App {
             settings: SettingsUi { remote: TextEdit::new(""), accent: TextEdit::new(""), delay: TextEdit::new("") },
             graph: Graph::default(),
             git: None,
+            git_read: None,
+            history: HistoryUi::default(),
             images: None,
             media: HashMap::new(),
             waker: None,
@@ -477,7 +501,7 @@ impl App {
         }
     }
 
-    fn auto_sync(&self, space: usize) -> bool {
+    pub fn auto_sync(&self, space: usize) -> bool {
         let sp = &self.spaces[space];
         sp.git.remote.is_some() && self.cfg.workspace(&sp.ws.root).is_none_or(|w| w.auto_sync)
     }
@@ -494,6 +518,7 @@ impl App {
             }
         }
         changed |= self.drain_git(tx);
+        changed |= self.poll_history();
         // Debounced saves.
         let (save_due, title_due, title_focused_now) = match &self.editor {
             Some(e) => (e.save_due, e.title_due, e.title.focused),
@@ -576,8 +601,7 @@ impl App {
     }
 
     fn drain_git(&mut self, tx: &mut Tx) -> bool {
-        let Some(g) = &self.git else { return false };
-        let outcomes: Vec<Outcome> = g.outcomes.try_iter().collect();
+        let outcomes: Vec<Outcome> = [&self.git, &self.git_read].into_iter().flatten().flat_map(|g| g.outcomes.try_iter()).collect();
         if outcomes.is_empty() {
             return false;
         }
@@ -625,6 +649,7 @@ impl App {
                     sp.git.dirty = still_dirty;
                     if let Some(s) = summary {
                         sp.git.last = Some(format!("just now · {s}"));
+                        self.history.stale = true;
                         if self.auto_sync(i) {
                             self.sync_now(i);
                         }
@@ -642,6 +667,7 @@ impl App {
                         (false, false) => "Up to date".to_owned(),
                     });
                     if pulled {
+                        self.history.stale = true;
                         self.reload_space(i, tx);
                     }
                 }
@@ -667,7 +693,21 @@ impl App {
                     Err(e) => self.add.error = Some(e.to_string()),
                 }
             }
+            Outcome::History { root, rel, revs } => self.history_loaded(&root, &rel, Ok(revs)),
+            Outcome::Version { root, rel, hash, content } => self.version_loaded(&root, &rel, &hash, &content),
+            Outcome::Restored { root, rel, summary } => {
+                busy_done(self, &root);
+                self.restored(&root, &rel, summary, tx);
+            }
             Outcome::Failed { root, job, error } => {
+                if job == "history" || job == "show" {
+                    // Shown in the history panel, not as a toast.
+                    self.history_failed(&root, error);
+                    return;
+                }
+                if job == "restore" {
+                    self.history.restoring = false;
+                }
                 if job == "clone" {
                     self.add.busy = false;
                     self.add.error = Some(error);
@@ -683,6 +723,7 @@ impl App {
                     "sync" => "Sync failed",
                     "commit" => "Commit failed",
                     "remote" => "Couldn't set remote",
+                    "restore" => "Couldn't restore",
                     _ => "Git error",
                 };
                 self.toast(format!("{label}: {error}"), true);
@@ -728,25 +769,34 @@ impl App {
     pub fn refresh_embeds(&mut self) {
         let Some(ai) = self.active else { return };
         let Some(e) = &mut self.editor else { return };
-        let ws = &self.spaces[ai].ws;
-        let urls: Vec<String> = crate::links::md_links(&e.body.text)
-            .into_iter()
-            .filter(|l| l.image && !crate::links::is_external(&l.url))
-            .map(|l| l.url)
-            .collect();
-        e.embeds.retain(|u, _| urls.contains(u));
-        for u in urls {
-            if !e.embeds.contains_key(&u) {
-                let p = ws.resolve_url(&e.rel, &u);
-                e.embeds.insert(u, p);
-            }
+        resolve_embeds(&self.spaces[ai].ws, e);
+    }
+}
+
+/// Records which files `e`'s media embeds point at.
+pub fn resolve_embeds(ws: &Workspace, e: &mut Editor) {
+    let urls: Vec<String> = crate::links::md_links(&e.body.text)
+        .into_iter()
+        .filter(|l| l.image && !crate::links::is_external(&l.url))
+        .map(|l| l.url)
+        .collect();
+    e.embeds.retain(|u, _| urls.contains(u));
+    for u in urls {
+        if !e.embeds.contains_key(&u) {
+            let p = ws.resolve_url(&e.rel, &u);
+            e.embeds.insert(u, p);
         }
     }
+}
 
-    /// Decodes media the open note embeds that isn't loaded yet.
+impl App {
+    /// Decodes media the open note (or the old version previewed) embeds that isn't loaded yet.
     fn load_media(&mut self) -> bool {
         let Some(e) = &self.editor else { return false };
-        let wanted: Vec<PathBuf> = e.embeds.values().flatten().filter(|p| !self.media.contains_key(*p)).cloned().collect();
+        let shown = [Some(e), self.history.preview.as_ref()];
+        let mut wanted: Vec<PathBuf> =
+            shown.iter().flatten().flat_map(|e| e.embeds.values().flatten()).filter(|p| !self.media.contains_key(*p)).cloned().collect();
+        wanted.dedup();
         if wanted.is_empty() {
             return false;
         }
@@ -768,7 +818,7 @@ impl App {
         }
         // Keep memory bounded: forget media no open note uses once there's a lot of it.
         if self.media.len() > 64 {
-            let keep: Vec<PathBuf> = e.embeds.values().flatten().cloned().collect();
+            let keep: Vec<PathBuf> = shown.iter().flatten().flat_map(|e| e.embeds.values().flatten()).cloned().collect();
             self.media.retain(|p, _| keep.contains(p));
         }
         true

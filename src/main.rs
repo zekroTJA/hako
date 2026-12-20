@@ -8,6 +8,7 @@ mod app;
 mod config;
 mod demo;
 mod git;
+mod history;
 mod links;
 mod live;
 mod note;
@@ -29,6 +30,8 @@ fn setup(s: &mut App, waker: Waker) {
     s.images = Some(ImageCache::new(waker.clone()));
     let w = waker.clone();
     s.git = Some(git::Worker::new(move || w()));
+    let w = waker.clone();
+    s.git_read = Some(git::Worker::new(move || w()));
     s.waker = Some(waker);
     // Make sure every open workspace is a repository and learn about its remote.
     if let Some(g) = &s.git {
@@ -53,6 +56,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if s.main == app::Main::Graph {
             s.toggle_graph();
+            return true;
+        }
+        if s.history.selected.is_some() {
+            s.close_preview();
             return true;
         }
         return false;
@@ -86,6 +93,9 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.is_command('n') {
         s.new_note(None, tx);
+        true
+    } else if ev.is_command('h') {
+        s.toggle_history();
         true
     } else if ev.is_command('g') {
         s.toggle_graph();

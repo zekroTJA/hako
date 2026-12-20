@@ -26,7 +26,11 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
             .child(crate::ui::button(t, "empty-new", "New note", true, |s: &mut App, tx| s.new_note(None, tx)));
         return col().key("main").grow(1.0).h_full().min_w(0.0).child(top).child(empty);
     };
-    let column = col()
+    // An old version picked in the history panel shows read-only in place of the note.
+    let preview = s.preview();
+    let ro = preview.is_some();
+    let shown = preview.unwrap_or(e);
+    let mut column = col()
         .key("column")
         .w_full()
         .max_w(COLUMN)
@@ -34,24 +38,29 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .pt(28.0)
         .pb(160.0)
         .gap(0.0)
-        .child(title_field(e, t))
-        .child(tags_row(e, t))
-        .child(body(s, e, t, cx))
-        .child(backlinks(s, e, t));
-    let scroller = col()
-        .key("note-scroll")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .items_center()
-        .child(column)
-        .scroll(ScrollSpec::default())
-        .on_drop_files(|s: &mut App, paths, tx: &mut Tx| {
-            s.drop_hover = false;
-            s.drop_files(paths, tx);
-        })
-        .on_drop_hover(|s: &mut App, over, _| s.drop_hover = over);
-    let mut pane = col().key("main").grow(1.0).h_full().min_w(0.0).child(top).child(scroller);
+        .child(title_field(shown, t, ro))
+        .child(tags_row(shown, t, ro))
+        .child(body(s, shown, t, cx, ro));
+    if !ro {
+        column = column.child(backlinks(s, e, t));
+    }
+    let mut scroller = col().key("note-scroll").w_full().grow(1.0).min_h(0.0).items_center().child(column).scroll(ScrollSpec::default());
+    if !ro {
+        scroller = scroller
+            .on_drop_files(|s: &mut App, paths, tx: &mut Tx| {
+                s.drop_hover = false;
+                s.drop_files(paths, tx);
+            })
+            .on_drop_hover(|s: &mut App, over, _| s.drop_hover = over);
+    }
+    let mut pane = col().key("main").grow(1.0).h_full().min_w(0.0).child(top);
+    if let Some(b) = version_banner(s, t) {
+        pane = pane.child(b);
+    }
+    pane = pane.child(scroller);
+    if ro {
+        return pane;
+    }
     if s.drop_hover {
         pane = pane.child(
             col()
@@ -70,6 +79,47 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         pane = pane.child(popup);
     }
     pane
+}
+
+/// Above an old version picked in the history panel: which one it is, and the way back or to
+/// restore it.
+fn version_banner(s: &App, t: &Theme) -> Option<El> {
+    if !s.cfg.history_open {
+        return None;
+    }
+    let rev = s.selected_rev()?;
+    let when = crate::history::ago(rev.time, crate::note::now_secs());
+    let status = if s.history.restoring {
+        "Restoring…"
+    } else if s.preview().is_none() {
+        "Loading…"
+    } else {
+        "Read-only"
+    };
+    let mut bar = row()
+        .key("version-banner")
+        .h(48.0)
+        .px(16.0)
+        .gap(8.0)
+        .items_center()
+        .fill(t.accent.alpha(0.08))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.accent.alpha(0.18))
+        .child(icon(&icons::HISTORY, 15.0).color(t.accent))
+        .child(text(format!("Version from {when}")).font(t.ui_medium()).color(t.text).help(crate::history::stamp(rev.time)))
+        .child(text(status).font(t.small()).color(t.faint))
+        .child(spacer())
+        .child(crate::ui::button(t, "history-back", "Back to current", false, |s: &mut App, tx: &mut Tx| {
+            // The button goes away with the banner; don't let focus fall to the title.
+            tx.blur();
+            s.close_preview();
+        }));
+    if s.preview().is_some() && !s.history.restoring {
+        bar = bar.child(crate::ui::button(t, "history-restore", "Restore this version", true, |s: &mut App, tx: &mut Tx| {
+            tx.blur();
+            s.restore_version();
+        }));
+    }
+    Some(bar)
 }
 
 /// The note's folder path; each segment reveals that folder in the sidebar.
@@ -130,6 +180,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
             },
         ))
         .child(icon_btn(t, "open-graph", &icons::GRAPH, "Graph (Ctrl+G)", s.main == crate::app::Main::Graph, |s: &mut App, _| s.toggle_graph()))
+        .child(icon_btn(t, "toggle-history", &icons::HISTORY, "Version history (Ctrl+H)", s.cfg.history_open, |s: &mut App, _| s.toggle_history()))
 }
 
 fn save_dot(s: &App, t: &Theme) -> El {
@@ -142,7 +193,10 @@ fn save_dot(s: &App, t: &Theme) -> El {
         .help(if dirty { "Saving…" } else { "Saved" })
 }
 
-fn title_field(e: &Editor, t: &Theme) -> El {
+fn title_field(e: &Editor, t: &Theme, ro: bool) -> El {
+    if ro {
+        return text(e.title.text.clone()).key("note-title").font(t.title()).color(t.text).w_full().truncate().selectable(true);
+    }
     text_input(&e.title, t.title())
         .key("note-title")
         .label("Title")
@@ -160,22 +214,26 @@ fn title_field(e: &Editor, t: &Theme) -> El {
         })
 }
 
-fn tags_row(e: &Editor, t: &Theme) -> El {
+fn tags_row(e: &Editor, t: &Theme, ro: bool) -> El {
     let mut r = row().key("tags").flex_wrap().gap(6.0).items_center().mt(6.0).mb(18.0).min_h(26.0);
     r = r.child(icon(&icons::TAG, 13.0).color(t.faint).mr(2.0));
     for (i, tag) in e.tags.iter().enumerate() {
+        let chip = row()
+            .key(format!("chip-{tag}"))
+            .h(22.0)
+            .pl(8.0)
+            .pr(if ro { 8.0 } else { 3.0 })
+            .gap(2.0)
+            .items_center()
+            .radius(11.0)
+            .fill(t.accent.alpha(0.12))
+            .child(text(tag.clone()).font(t.small()).color(t.accent.mix(t.text, 0.25)));
+        if ro {
+            r = r.child(chip);
+            continue;
+        }
         r = r.child(
-            row()
-                .key(format!("chip-{tag}"))
-                .h(22.0)
-                .pl(8.0)
-                .pr(3.0)
-                .gap(2.0)
-                .items_center()
-                .radius(11.0)
-                .fill(t.accent.alpha(0.12))
-                .child(text(tag.clone()).font(t.small()).color(t.accent.mix(t.text, 0.25)))
-                .child(
+            chip.child(
                     row()
                         .key(format!("chip-x-{tag}"))
                         .role("button")
@@ -195,6 +253,9 @@ fn tags_row(e: &Editor, t: &Theme) -> El {
                         }),
                 ),
         );
+    }
+    if ro {
+        return if e.tags.is_empty() { r.child(text("No tags").font(t.small()).color(t.faint)) } else { r };
     }
     r.child(
         text_input(&e.tag_input, t.small())
@@ -266,7 +327,9 @@ fn decor(s: &App, e: &Editor, t: &Theme) -> Rc<Decor> {
     d
 }
 
-fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> El {
+/// The note's text with live preview styling. `ro` shows it read-only (an old version from the
+/// history panel): selectable, but nothing to type into or click through.
+fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
     let raw = s.cfg.raw_editor;
     let d = decor(s, e, t);
     let style = if raw { t.mono } else { t.body };
@@ -279,8 +342,21 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> El {
         .return_inserts_newline(true)
         .color(t.text)
         .caret(t.accent, t.selected)
-        .placeholder("Start writing…  Type [[ to link a note, or drop an image here.", t.faint)
-        .spellcheck(!raw)
+        .placeholder(if ro { "This version was empty." } else { "Start writing…  Type [[ to link a note, or drop an image here." }, t.faint)
+        .spellcheck(!raw && !ro)
+        .strikes(d.strikes.clone())
+        .line_fills(d.fills.clone());
+    if ro {
+        input = input.selectable(true).decorations(d.spans.clone()).replace_ranges(if raw { Vec::new() } else { d.replaced.clone() });
+        if !raw {
+            input = input.conceal(d.concealed.clone());
+            for (n, emb) in d.embeds.iter().enumerate() {
+                input = input.line_widget_auto(emb.at, embed_widget(s, e, t, &emb.widget, n, width.max(200.0)));
+            }
+        }
+        return input;
+    }
+    input = input
         .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.body))
         .on_input_change(|s: &mut App, tx: &mut Tx| s.body_changed(tx))
         .on_input_selection(|s: &mut App, _: &mut Tx| s.update_complete())
@@ -299,9 +375,7 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> El {
             }
             let Some(at) = p.glyph_offset() else { return false };
             if m.cmd { s.activate_at(at, tx) } else { s.click_task(at, tx) }
-        })
-        .strikes(d.strikes.clone())
-        .line_fills(d.fills.clone());
+        });
     let (mut spans, mut concealed) = (d.spans.clone(), d.concealed.clone());
     let mut replaced = if raw { Vec::new() } else { d.replaced.clone() };
     if s.ctrl_held && follow_cue(e, &d, raw, t, &mut spans, &mut concealed, &mut replaced) {
