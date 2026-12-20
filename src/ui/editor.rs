@@ -524,13 +524,10 @@ fn backlinks(s: &App, e: &Editor, t: &Theme) -> El {
             .radius(8.0)
             .hover_fill(t.hover)
             .focusable(true)
+            .cursor(rune::Cursor::Pointer)
             .child(text(n.title.clone()).font(t.ui_medium()).color(t.text))
-            .on_press(move |s: &mut App, tx: &mut Tx| {
-                // Ctrl+click follows a backlink; Enter on the focused card (no pointer) does too.
-                if tx.mods().cmd || tx.press_point().is_none() {
-                    s.open_note(&rel, tx);
-                }
-            });
+            // The card is not editable, so a plain click (or Enter when focused) opens the note.
+            .on_press(move |s: &mut App, tx: &mut Tx| s.open_note(&rel, tx));
         if !context.is_empty() {
             let spans = link_spans(&context, t);
             card = card.child(text(context).font(TextStyle::new(12.5, 420.0).lh(18.0)).color(t.muted).spans(spans).max_lines(2).wrap());

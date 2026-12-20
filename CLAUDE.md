@@ -125,5 +125,5 @@ and divide by 2.
 - Commit only when asked. Commits end with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Keep the UI minimal; avoid toasts for routine success (errors still toast).
-- Links in notes and linked-mention cards open on **Ctrl+click** only; plain clicks edit.
-  Checkboxes toggle on a plain click.
+- Links in notes open on **Ctrl+click** only; plain clicks edit. Linked-mention cards aren't
+  editable, so they open on a plain click. Checkboxes toggle on a plain click.
