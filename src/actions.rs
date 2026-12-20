@@ -456,11 +456,11 @@ impl App {
 
     /// A workspace from an existing folder chosen in the system dialog.
     pub fn pick_folder(&mut self, tx: &mut Tx) {
-        let opts = FileDialogOptions::default();
-        tx.open_folder(opts, |s: &mut App, result, tx: &mut Tx| {
-            if let Ok(Some(path)) = result {
-                s.add_space(&path, tx);
-            }
+        let opts = FileDialogOptions { title: "Open a folder as a workspace".into(), ..Default::default() };
+        tx.open_folder(opts, |s: &mut App, result, tx: &mut Tx| match result {
+            Ok(Some(path)) => s.add_space(&path, tx),
+            Ok(None) => {}
+            Err(e) => s.toast(format!("Couldn't open the folder dialog: {e}"), true),
         });
     }
 
