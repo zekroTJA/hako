@@ -1,0 +1,147 @@
+//! Named scenes for headless snapshots (`--scene demo`): a sample workspace in a temp folder.
+
+use std::fs;
+use std::path::PathBuf;
+
+use crate::app::{AddMode, App, Main, Overlay};
+use crate::config::{Config, ThemeMode};
+
+pub const SCENES: &[(&str, fn(&mut App))] = &[
+    ("demo", |s| demo(s, false)),
+    ("dark", |s| {
+        demo(s, false);
+        s.cfg.theme = ThemeMode::Dark;
+    }),
+    ("editing", |s| {
+        demo(s, false);
+        if let Some(e) = &mut s.editor {
+            let at = e.body.text.find("plain markdown").unwrap_or(0) + 3;
+            e.body.set_caret(at);
+            e.body.focused = true;
+        }
+    }),
+    ("raw", |s| {
+        demo(s, false);
+        s.cfg.raw_editor = true;
+    }),
+    ("search", |s| {
+        demo(s, false);
+        s.search.query = rune::TextEdit::new("gardn");
+        s.search.query.focused = true;
+        s.run_search();
+        s.overlay = Overlay::Search;
+    }),
+    ("graph", |s| {
+        demo(s, false);
+        s.main = Main::Graph;
+    }),
+    ("settings", |s| {
+        demo(s, false);
+        s.open_settings();
+    }),
+    ("add", |s| {
+        demo(s, false);
+        s.overlay = Overlay::Add { mode: AddMode::Clone };
+    }),
+    ("welcome", |s| {
+        s.persist = false;
+        s.spaces.clear();
+        s.active = None;
+        s.editor = None;
+    }),
+    ("two", |s| demo(s, true)),
+    ("complete", |s| {
+        demo(s, false);
+        if let Some(e) = &mut s.editor {
+            let end = e.body.text.find('\n').unwrap_or(e.body.text.len());
+            e.body.set_caret(end);
+            e.body.insert("\nSee also [[gar");
+            e.body.focused = true;
+        }
+        s.update_complete();
+    }),
+];
+
+fn dir(name: &str) -> PathBuf {
+    std::env::temp_dir().join("hako-demo").join(name)
+}
+
+fn write(root: &PathBuf, rel: &str, title: &str, tags: &[&str], body: &str) {
+    let mut n = crate::note::NoteFile::new(title);
+    n.meta.tags = tags.iter().map(|t| (*t).to_owned()).collect();
+    n.meta.created = "2026-12-01T09:00:00Z".into();
+    n.meta.updated = "2026-12-18T17:30:00Z".into();
+    n.body = body.to_owned();
+    let p = root.join(rel);
+    if let Some(d) = p.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let _ = fs::write(p, n.serialize());
+}
+
+const DIAGRAM: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 640 240">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8f7ff5"/><stop offset="1" stop-color="#4fb3a9"/></linearGradient></defs>
+<rect width="640" height="240" rx="18" fill="url(#g)"/>
+<g fill="none" stroke="#fff" stroke-width="3" stroke-opacity="0.85"><path d="M120 120 L320 70 L520 130 L320 180 Z"/><path d="M320 70 L320 180"/></g>
+<g fill="#fff"><circle cx="120" cy="120" r="16"/><circle cx="320" cy="70" r="20"/><circle cx="520" cy="130" r="14"/><circle cx="320" cy="180" r="12"/></g>
+</svg>"##;
+
+fn populate(root: &PathBuf) {
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::create_dir_all(root.join(".assets"));
+    let _ = fs::write(root.join(".assets/garden-map.svg"), DIAGRAM);
+    write(
+        root,
+        "welcome-to-hako.md",
+        "Welcome to Hako",
+        &["start", "guide"],
+        "Hako keeps your notes as **plain markdown** files in a folder, with a title and tags in front \
+matter, and every change *quietly committed* to git.\n\n## Linking\n\nType `[[` to link another note, like \
+[[Garden Planning]] or [[Reading List|what I'm reading]]. Links follow notes when they're renamed or moved.\n\n\
+> Write first, organise later. The graph shows how ideas connect.\n\n## Today\n\n- [x] Sketch the garden beds\n\
+- [ ] Order seeds from the list in [[Garden Planning]]\n- [ ] Read two chapters\n\n![Garden map](.assets/garden-map.svg)\n\n\
+```rust\nfn main() {\n    let notes = vec![\"ideas\", \"plans\"];\n    println!(\"{} notes\", notes.len());\n}\n```\n\n\
+See https://example.com for more.\n",
+    );
+    write(
+        root,
+        "projects/garden-planning.md",
+        "Garden Planning",
+        &["garden", "projects"],
+        "# Beds\n\nThree raised beds along the south fence. Tomatoes in the middle, basil around them.\n\n\
+- Bed one: tomatoes, basil\n- Bed two: beans, [[Companion Planting]]\n- Bed three: herbs\n\nBudget lives in [[Garden Budget]].\n",
+    );
+    write(root, "projects/garden-budget.md", "Garden Budget", &["garden"], "| Item | Cost |\n|------|-----:|\n| Seeds | 24 |\n| Soil | 60 |\n\nBack to [[Garden Planning]].\n");
+    write(root, "notes/companion-planting.md", "Companion Planting", &["garden", "reference"], "Basil next to tomatoes keeps pests away. See [[Garden Planning]].\n");
+    write(root, "notes/reading-list.md", "Reading List", &["books"], "- *The Overstory*\n- *Braiding Sweetgrass* — ties into [[Companion Planting]]\n");
+    write(root, "notes/ideas.md", "Ideas", &[], "Small things worth trying. Linked from [[Welcome to Hako]].\n");
+    write(root, "journal/2026-12-18.md", "18 December", &["journal"], "Planned the beds today. [[Garden Planning]] is shaping up.\n");
+}
+
+fn demo(s: &mut App, two: bool) {
+    s.persist = false;
+    s.cfg = Config { theme: ThemeMode::Light, ..Config::default() };
+    s.spaces.clear();
+    s.active = None;
+    s.editor = None;
+    let root = dir("Personal");
+    populate(&root);
+    let i = s.open_space(&root).expect("demo workspace");
+    for f in ["projects", "notes"] {
+        s.spaces[i].expanded.insert(f.to_owned());
+    }
+    s.spaces[i].current = Some("welcome-to-hako.md".to_owned());
+    if two {
+        let w = dir("Work");
+        let _ = fs::remove_dir_all(&w);
+        let _ = fs::create_dir_all(&w);
+        write(&w, "standup.md", "Standup", &["work"], "Notes from the morning standup.\n");
+        let _ = s.open_space(&w);
+        let r = dir("Research");
+        let _ = fs::remove_dir_all(&r);
+        let _ = fs::create_dir_all(&r);
+        write(&r, "papers.md", "Papers", &[], "Reading queue.\n");
+        let _ = s.open_space(&r);
+    }
+    s.activate(i, None);
+}

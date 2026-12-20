@@ -1,0 +1,343 @@
+//! Dialogs: settings, adding a workspace, confirmations and one-line prompts.
+
+use rune::{El, TextEdit, Tx, col, el, row, spacer, text, text_input};
+use rune_kit::{SegmentedControl, Switch};
+
+use crate::app::{AddMode, App, Confirm, Overlay, PromptKind};
+use crate::config::{ACCENTS, Config, ThemeMode};
+use crate::theme::Theme;
+use crate::ui::{button, card, path_label};
+
+fn field(t: &Theme, key: &str, label: &str, edit: &TextEdit, placeholder: &str, lens: fn(&mut App) -> &mut TextEdit) -> El {
+    text_input(edit, t.ui())
+        .key(key)
+        .label(label)
+        .w_full()
+        .single_line()
+        .px(10.0)
+        .py(7.0)
+        .radius(8.0)
+        .fill(t.code_bg)
+        .border(1.0, t.border)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .placeholder(placeholder, t.faint)
+        .on_edit(move |s: &mut App| lens(s))
+}
+
+fn section(t: &Theme, title: &str) -> El {
+    text(title.to_uppercase()).font(t.caps()).color(t.faint).mt(18.0).mb(4.0)
+}
+
+fn setting(t: &Theme, title: &str, detail: &str, control: El) -> El {
+    row()
+        .w_full()
+        .py(8.0)
+        .gap(16.0)
+        .items_center()
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text(title.to_owned()).font(t.ui_medium()).color(t.text))
+                .child(text(detail.to_owned()).font(t.small()).color(t.muted).wrap()),
+        )
+        .child(control)
+}
+
+fn header(t: &Theme, title: &str) -> El {
+    row()
+        .w_full()
+        .items_center()
+        .child(text(title.to_owned()).font(rune::TextStyle::new(17.0, 650.0)).color(t.text))
+        .child(spacer())
+        .child(crate::ui::icon_btn(t, "dialog-close", &crate::ui::icons::CLOSE, "Close (Esc)", false, |s: &mut App, _| s.overlay = Overlay::None))
+}
+
+pub fn settings(s: &App, t: &Theme) -> El {
+    let k = &t.kit;
+    let theme_idx = match s.cfg.theme {
+        ThemeMode::System => 0,
+        ThemeMode::Light => 1,
+        ThemeMode::Dark => 2,
+    };
+    let theme = SegmentedControl::new(&["System", "Light", "Dark"], Some(theme_idx))
+        .key("theme-mode")
+        .label("Theme")
+        .on_pick(|s: &mut App, i: usize, tx: &mut Tx| {
+            s.cfg.theme = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark][i];
+            tx.set_color_scheme(match s.cfg.theme {
+                ThemeMode::System => rune::ColorScheme::System,
+                ThemeMode::Light => rune::ColorScheme::Light,
+                ThemeMode::Dark => rune::ColorScheme::Dark,
+            });
+            s.save_config();
+        })
+        .build(k);
+    let mut swatches = row().key("accents").gap(7.0).items_center();
+    for (name, hex) in ACCENTS {
+        let color = rune::color::hex(hex).expect("valid");
+        let on = s.cfg.accent.eq_ignore_ascii_case(hex);
+        swatches = swatches.child(
+            el().key(format!("accent-{name}"))
+                .role("radio")
+                .label(name)
+                .help(name)
+                .checked(on)
+                .size(22.0, 22.0)
+                .radius(11.0)
+                .fill(color)
+                .outline(2.0, 2.0, if on { color } else { color.alpha(0.0) })
+                .focusable(true)
+                .on_press(move |s: &mut App| {
+                    s.cfg.accent = hex.to_owned();
+                    s.settings.accent = TextEdit::new(hex);
+                    s.save_config();
+                }),
+        );
+    }
+    let custom = text_input(&s.settings.accent, t.mono)
+        .key("accent-hex")
+        .label("Custom accent colour")
+        .w(86.0)
+        .single_line()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(t.code_bg)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .on_edit(|s: &mut App| &mut s.settings.accent)
+        .on_input_change(|s: &mut App, _| {
+            let v = s.settings.accent.text.trim().to_owned();
+            let v = if v.starts_with('#') { v } else { format!("#{v}") };
+            if crate::config::parse_hex(&v).is_some() {
+                s.cfg.accent = v;
+                s.save_config();
+            }
+        });
+    let auto_commit = Switch::new(s.cfg.auto_commit)
+        .key("auto-commit")
+        .label("Commit automatically")
+        .hide_label()
+        .on_toggle(|s: &mut App| {
+            s.cfg.auto_commit = !s.cfg.auto_commit;
+            if !s.cfg.auto_commit {
+                for sp in &mut s.spaces {
+                    sp.commit_due = None;
+                }
+            }
+            s.save_config();
+        })
+        .build(k);
+    let delay = text_input(&s.settings.delay, t.ui())
+        .key("commit-delay")
+        .label("Seconds before committing")
+        .w(56.0)
+        .single_line()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(t.code_bg)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .on_edit(|s: &mut App| &mut s.settings.delay)
+        .on_input_change(|s: &mut App, _| {
+            if let Ok(v) = s.settings.delay.text.trim().parse::<u32>()
+                && v >= 3
+            {
+                s.cfg.auto_commit_delay = v.min(3600);
+                s.save_config();
+            }
+        });
+    let raw = Switch::new(s.cfg.raw_editor)
+        .key("raw-default")
+        .label("Raw markdown editor")
+        .hide_label()
+        .on_toggle(|s: &mut App| {
+            s.cfg.raw_editor = !s.cfg.raw_editor;
+            s.save_config();
+        })
+        .build(k);
+    let mut body = col()
+        .key("settings-body")
+        .w_full()
+        .px(22.0)
+        .pt(18.0)
+        .pb(22.0)
+        .child(header(t, "Settings"))
+        .child(section(t, "Appearance"))
+        .child(setting(t, "Theme", "Follow the system, or always light or dark.", theme))
+        .child(setting(t, "Accent colour", "Links, selection and highlights.", row().gap(10.0).items_center().child(swatches).child(custom)))
+        .child(section(t, "Editor"))
+        .child(setting(t, "Raw markdown", "Show every markdown character instead of the live preview (Ctrl+E).", raw))
+        .child(section(t, "Version history"))
+        .child(setting(t, "Commit automatically", "Commit changes to git after you stop editing, and when Hako closes.", auto_commit))
+        .child(setting(t, "Wait before committing", "Seconds of quiet after the last edit.", delay));
+    if let Some(sp) = s.space() {
+        let auto_sync = s.cfg.workspace(&sp.ws.root).is_none_or(|w| w.auto_sync);
+        let root = sp.ws.root.clone();
+        let sync = Switch::new(auto_sync)
+            .key("auto-sync")
+            .label("Sync automatically")
+            .hide_label()
+            .on_toggle(move |s: &mut App| {
+                let w = s.cfg.workspace_mut(&root);
+                w.auto_sync = !w.auto_sync;
+                s.save_config();
+            })
+            .build(k);
+        let status = match (&sp.git.remote, &sp.git.error) {
+            (_, Some(e)) => e.lines().next().unwrap_or("").to_owned(),
+            (Some(_), None) => sp.git.synced.clone().unwrap_or_else(|| "Linked".to_owned()),
+            (None, None) => "Not linked to a remote".to_owned(),
+        };
+        body = body
+            .child(section(t, &format!("Workspace · {}", sp.name())))
+            .child(text(path_label(&sp.ws.root)).font(t.small()).color(t.faint).mb(6.0))
+            .child(
+                col()
+                    .w_full()
+                    .gap(6.0)
+                    .py(6.0)
+                    .child(text("Remote repository").font(t.ui_medium()).color(t.text))
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .items_center()
+                            .child(field(t, "remote-url", "Remote repository URL", &s.settings.remote, "https://github.com/you/notes.git", |s| &mut s.settings.remote).grow(1.0).shrink())
+                            .child(button(t, "remote-save", "Link", true, |s: &mut App, _| s.set_remote())),
+                    )
+                    .child(text(status).font(t.small()).color(if sp.git.error.is_some() { t.danger } else { t.muted })),
+            )
+            .child(setting(t, "Sync automatically", "Pull and push in the background when a remote is linked.", sync));
+    }
+    let scroll = col().key("settings-scroll").w_full().max_h(620.0).child(body).scroll(rune::ScrollSpec::default());
+    card(t, "settings", 560.0).child(scroll)
+}
+
+pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
+    let k = &t.kit;
+    let tabs = SegmentedControl::new(&["Create new", "Clone remote"], Some(if mode == AddMode::Create { 0 } else { 1 }))
+        .key("add-mode")
+        .label("How to add")
+        .on_pick(|s: &mut App, i: usize, tx: &mut Tx| s.open_add(if i == 0 { AddMode::Create } else { AddMode::Clone }, tx))
+        .build(k);
+    let parent = Config::default_parent();
+    let mut body = col().key("add-body").w_full().padding(22.0).gap(12.0).child(header(t, "Add a workspace")).child(tabs);
+    match mode {
+        AddMode::Create => {
+            let name = s.add.name.text.trim();
+            let where_ = if name.is_empty() { path_label(&parent) } else { path_label(&parent.join(name)) };
+            body = body
+                .child(field(t, "add-name", "Workspace name", &s.add.name, "Name, like Personal or Work", |s| &mut s.add.name).on_submit(|s: &mut App, tx: &mut Tx| s.create_space(tx)))
+                .child(text(format!("Created in {where_}")).font(t.small()).color(t.faint));
+        }
+        AddMode::Clone => {
+            let folder = if s.add.name.text.trim().is_empty() { crate::git::repo_name(&s.add.url.text) } else { s.add.name.text.trim().to_owned() };
+            body = body
+                .child(field(t, "add-url", "Repository URL", &s.add.url, "https://github.com/you/notes.git", |s| &mut s.add.url).on_submit(|s: &mut App, _: &mut Tx| s.clone_space()))
+                .child(field(t, "add-name", "Folder name (optional)", &s.add.name, "Folder name (optional)", |s| &mut s.add.name))
+                .child(text(format!("Cloned into {}. Uses your git credentials.", path_label(&parent.join(folder)))).font(t.small()).color(t.faint).wrap());
+        }
+    }
+    if let Some(err) = &s.add.error {
+        body = body.child(text(err.clone()).font(t.small()).color(t.danger).wrap());
+    }
+    let action = match (mode, s.add.busy) {
+        (_, true) => button(t, "add-go", "Cloning…", true, |_: &mut App, _| {}),
+        (AddMode::Create, false) => button(t, "add-go", "Create", true, |s: &mut App, tx| s.create_space(tx)),
+        (AddMode::Clone, false) => button(t, "add-go", "Clone", true, |s: &mut App, _| s.clone_space()),
+    };
+    body = body.child(
+        row()
+            .w_full()
+            .mt(6.0)
+            .gap(8.0)
+            .items_center()
+            .child(button(t, "add-open", "Open existing folder…", false, |s: &mut App, tx| s.pick_folder(tx)))
+            .child(spacer())
+            .child(action),
+    );
+    card(t, "add", 500.0).child(body)
+}
+
+pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
+    let (title, detail, action) = match c {
+        Confirm::DeleteNote(rel) => {
+            let name = s.space().and_then(|sp| sp.ws.index_of(rel).map(|i| sp.ws.notes[i].title.clone())).unwrap_or_else(|| rel.clone());
+            (format!("Delete “{name}”?"), "The file is removed. You can still find it in the workspace's git history.".to_owned(), "Delete")
+        }
+        Confirm::DeleteFolder(rel) => (
+            format!("Delete the folder “{rel}”?"),
+            "Everything inside it is removed. It stays in the git history.".to_owned(),
+            "Delete folder",
+        ),
+        Confirm::CloseWorkspace(p) => (
+            "Close this workspace?".to_owned(),
+            format!("Its files stay in {}. Pending changes are committed first.", path_label(p)),
+            "Close",
+        ),
+    };
+    card(t, "confirm", 420.0).child(
+        col()
+            .padding(22.0)
+            .gap(10.0)
+            .child(text(title).font(rune::TextStyle::new(16.0, 650.0)).color(t.text).wrap())
+            .child(text(detail).font(t.ui()).color(t.muted).wrap())
+            .child(
+                row()
+                    .mt(10.0)
+                    .gap(8.0)
+                    .child(spacer())
+                    .child(button(t, "confirm-cancel", "Cancel", false, |s: &mut App, _| s.overlay = Overlay::None))
+                    .child(button(t, "confirm-ok", action, true, |s: &mut App, tx| s.confirm(tx)).autofocus()),
+            ),
+    )
+}
+
+pub fn prompt(t: &Theme, kind: &PromptKind, edit: &TextEdit) -> El {
+    let (title, placeholder, action) = match kind {
+        PromptKind::NewFolder { parent } => (
+            if parent.is_empty() { "New folder".to_owned() } else { format!("New folder in {parent}") },
+            "Folder name",
+            "Create",
+        ),
+        PromptKind::RenameFolder { from } => (format!("Rename “{from}”"), "Folder name", "Rename"),
+        PromptKind::Commit => ("Commit changes".to_owned(), "Describe the change (optional)", "Commit"),
+    };
+    let input = text_input(edit, t.ui())
+        .key("prompt-input")
+        .label(placeholder)
+        .w_full()
+        .single_line()
+        .px(10.0)
+        .py(7.0)
+        .radius(8.0)
+        .fill(t.code_bg)
+        .border(1.0, t.border)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .placeholder(placeholder, t.faint)
+        .on_edit_opt(|s: &mut App| match &mut s.overlay {
+            Overlay::Prompt { edit, .. } => Some(edit),
+            _ => None,
+        })
+        .on_submit(|s: &mut App, tx: &mut Tx| s.submit_prompt(tx));
+    card(t, "prompt", 420.0).child(
+        col()
+            .padding(22.0)
+            .gap(12.0)
+            .child(text(title).font(rune::TextStyle::new(16.0, 650.0)).color(t.text))
+            .child(input)
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(spacer())
+                    .child(button(t, "prompt-cancel", "Cancel", false, |s: &mut App, _| s.overlay = Overlay::None))
+                    .child(button(t, "prompt-ok", action, true, |s: &mut App, tx| s.submit_prompt(tx))),
+            ),
+    )
+}

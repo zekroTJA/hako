@@ -1,0 +1,486 @@
+//! The editor pane: a quiet top bar, the note's title and tags, the live-preview (or raw)
+//! markdown editor with embedded media, and the notes linking here.
+
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+use rune::{Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon, row, spacer, text, text_input};
+use rune_kit::syntax::SyntaxTheme;
+
+use crate::app::{App, Editor, Media};
+use crate::live::{self, Decor, Widget};
+use crate::theme::Theme;
+use crate::ui::{icon_btn, icons};
+
+pub const COLUMN: f32 = 720.0;
+
+pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
+    let top = top_bar(s, t);
+    let Some(e) = &s.editor else {
+        let empty = col()
+            .key("no-note")
+            .grow(1.0)
+            .center()
+            .gap(12.0)
+            .child(text("No note open").font(t.ui_medium()).color(t.muted))
+            .child(crate::ui::button(t, "empty-new", "New note", true, |s: &mut App, tx| s.new_note(None, tx)));
+        return col().key("main").grow(1.0).h_full().min_w(0.0).child(top).child(empty);
+    };
+    let column = col()
+        .key("column")
+        .w_full()
+        .max_w(COLUMN)
+        .px(48.0)
+        .pt(28.0)
+        .pb(160.0)
+        .gap(0.0)
+        .child(title_field(e, t))
+        .child(tags_row(e, t))
+        .child(body(s, e, t, cx))
+        .child(backlinks(s, e, t));
+    let scroller = col()
+        .key("note-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .child(column)
+        .scroll(ScrollSpec::default())
+        .on_drop_files(|s: &mut App, paths, tx: &mut Tx| {
+            s.drop_hover = false;
+            s.drop_files(paths, tx);
+        })
+        .on_drop_hover(|s: &mut App, over, _| s.drop_hover = over);
+    let mut pane = col().key("main").grow(1.0).h_full().min_w(0.0).child(top).child(scroller);
+    if s.drop_hover {
+        pane = pane.child(
+            col()
+                .key("drop-hint")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .center()
+                .inert()
+                .fill(t.accent.alpha(0.06))
+                .border(2.0, t.accent.alpha(0.5))
+                .child(text("Drop images or videos to embed them").font(t.ui_medium()).color(t.accent)),
+        );
+    }
+    if let Some(popup) = complete_popup(s, e, t, cx) {
+        pane = pane.child(popup);
+    }
+    pane
+}
+
+fn top_bar(s: &App, t: &Theme) -> El {
+    let crumbs = s
+        .editor
+        .as_ref()
+        .map(|e| {
+            let folder = crate::workspace::parent_of(&e.rel);
+            if folder.is_empty() { String::new() } else { folder.replace('/', "  ›  ") }
+        })
+        .unwrap_or_default();
+    let raw = s.cfg.raw_editor;
+    row()
+        .key("topbar")
+        .h(44.0)
+        .px(10.0)
+        .gap(2.0)
+        .items_center()
+        .child(icon_btn(t, "toggle-sidebar", &icons::SIDEBAR, "Toggle sidebar (Ctrl+\\)", false, |s: &mut App, _| {
+            s.cfg.sidebar_open = !s.cfg.sidebar_open;
+            s.save_config();
+        }))
+        .child(text(crumbs).font(t.small()).color(t.faint).ml(6.0).truncate())
+        .child(spacer())
+        .child(save_dot(s, t))
+        .child(icon_btn(
+            t,
+            "toggle-raw",
+            if raw { &icons::EYE } else { &icons::CODE },
+            if raw { "Live preview (Ctrl+E)" } else { "Raw markdown (Ctrl+E)" },
+            raw,
+            |s: &mut App, _| {
+                s.cfg.raw_editor = !s.cfg.raw_editor;
+                s.save_config();
+            },
+        ))
+        .child(icon_btn(t, "open-graph", &icons::GRAPH, "Graph (Ctrl+G)", s.main == crate::app::Main::Graph, |s: &mut App, _| s.toggle_graph()))
+}
+
+fn save_dot(s: &App, t: &Theme) -> El {
+    let dirty = s.editor.as_ref().is_some_and(|e| e.body_dirty || e.title_dirty);
+    el().key("save-dot")
+        .size(6.0, 6.0)
+        .radius(3.0)
+        .mr(8.0)
+        .fill(if dirty { t.accent.alpha(0.8) } else { t.bg.alpha(0.0) })
+        .help(if dirty { "Saving…" } else { "Saved" })
+}
+
+fn title_field(e: &Editor, t: &Theme) -> El {
+    text_input(&e.title, t.title())
+        .key("note-title")
+        .label("Title")
+        .w_full()
+        .single_line()
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .placeholder("Untitled", t.faint)
+        .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.title))
+        .on_input_change(|s: &mut App, tx: &mut Tx| s.title_changed(tx))
+        .on_submit(|s: &mut App, tx: &mut Tx| {
+            s.flush();
+            s.update_title(tx);
+            tx.focus("note-body", false);
+        })
+}
+
+fn tags_row(e: &Editor, t: &Theme) -> El {
+    let mut r = row().key("tags").flex_wrap().gap(6.0).items_center().mt(6.0).mb(18.0).min_h(26.0);
+    r = r.child(icon(&icons::TAG, 13.0).color(t.faint).mr(2.0));
+    for (i, tag) in e.tags.iter().enumerate() {
+        r = r.child(
+            row()
+                .key(format!("chip-{tag}"))
+                .h(22.0)
+                .pl(8.0)
+                .pr(3.0)
+                .gap(2.0)
+                .items_center()
+                .radius(11.0)
+                .fill(t.accent.alpha(0.12))
+                .child(text(tag.clone()).font(t.small()).color(t.accent.mix(t.text, 0.25)))
+                .child(
+                    row()
+                        .key(format!("chip-x-{tag}"))
+                        .role("button")
+                        .label(format!("Remove tag {tag}"))
+                        .size(16.0, 16.0)
+                        .center()
+                        .radius(8.0)
+                        .hover_fill(t.accent.alpha(0.2))
+                        .child(icon(&icons::CLOSE, 10.0).color(t.muted))
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            if let Some(e) = &mut s.editor
+                                && i < e.tags.len()
+                            {
+                                e.tags.remove(i);
+                                s.tags_changed(tx);
+                            }
+                        }),
+                ),
+        );
+    }
+    r.child(
+        text_input(&e.tag_input, t.small())
+            .key("tag-input")
+            .label("Add tag")
+            .w(110.0)
+            .single_line()
+            .color(t.text)
+            .caret(t.accent, t.selected)
+            .placeholder(if e.tags.is_empty() { "Add tags…" } else { "Add…" }, t.faint)
+            .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.tag_input))
+            .on_submit(|s: &mut App, tx: &mut Tx| add_tags(s, tx))
+            .on_input_change(|s: &mut App, tx: &mut Tx| {
+                // A typed comma or space finishes the tag.
+                if s.editor.as_ref().is_some_and(|e| e.tag_input.text.ends_with([',', ' '])) {
+                    add_tags(s, tx);
+                }
+            })
+            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                if ev.key == Key::Backspace
+                    && let Some(e) = &mut s.editor
+                    && e.tag_input.text.is_empty()
+                    && e.tags.pop().is_some()
+                {
+                    s.tags_changed(tx);
+                    return true;
+                }
+                false
+            }),
+    )
+}
+
+fn add_tags(s: &mut App, tx: &mut Tx) {
+    let Some(e) = &mut s.editor else { return };
+    let new: Vec<String> = e.tag_input.text.split([',', ' ']).map(str::to_owned).collect();
+    let mut tags = e.tags.clone();
+    tags.extend(new);
+    let tags = crate::note::normalize_tags(tags);
+    e.tag_input = rune::TextEdit::new("");
+    e.tag_input.focused = true;
+    if tags != e.tags {
+        e.tags = tags;
+        s.tags_changed(tx);
+    }
+}
+
+/// The live preview styling for the editor's current text and caret, cached.
+fn decor(s: &App, e: &Editor, t: &Theme) -> Rc<Decor> {
+    let raw = s.cfg.raw_editor;
+    let sel = if e.body.focused { Some(e.body.range()) } else { None };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    e.body.text.hash(&mut h);
+    sel.hash(&mut h);
+    raw.hash(&mut h);
+    t.dark.hash(&mut h);
+    s.cfg.accent.hash(&mut h);
+    // Link colours depend on which notes exist.
+    s.space().map(|sp| sp.ws.revision).hash(&mut h);
+    let key = h.finish();
+    if let Some((k, d)) = e.decor.borrow().as_ref()
+        && *k == key
+    {
+        return d.clone();
+    }
+    let syntax = SyntaxTheme::from_kit(&t.kit);
+    let resolves = |target: &str| s.space().is_some_and(|sp| sp.ws.resolve(target).is_some());
+    let d = Rc::new(live::decorate(&e.body.text, sel, raw, &t.live_style(), &syntax, &resolves));
+    *e.decor.borrow_mut() = Some((key, d.clone()));
+    d
+}
+
+fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> El {
+    let raw = s.cfg.raw_editor;
+    let d = decor(s, e, t);
+    let style = if raw { t.mono } else { t.body };
+    let width = cx.layout_with("column", |r| (r[2] / 8.0).round() * 8.0).unwrap_or(COLUMN) - 96.0;
+    let mut input = text_input(&e.body, style)
+        .key("note-body")
+        .label("Note")
+        .w_full()
+        .min_h(320.0)
+        .return_inserts_newline(true)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .placeholder("Start writing…  Type [[ to link a note, or drop an image here.", t.faint)
+        .spellcheck(!raw)
+        .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.body))
+        .on_input_change(|s: &mut App, tx: &mut Tx| s.body_changed(tx))
+        .on_input_selection(|s: &mut App, tx: &mut Tx| {
+            if tx.mods().cmd && tx.press_point().is_some() {
+                s.activate_at_caret(tx);
+                return;
+            }
+            s.update_complete();
+        })
+        .on_input_key(body_key)
+        .decorations(d.spans.clone())
+        .strikes(d.strikes.clone())
+        .line_fills(d.fills.clone());
+    if !raw {
+        input = input.conceal(d.concealed.clone()).replace_ranges(d.replaced.clone());
+        for (n, emb) in d.embeds.iter().enumerate() {
+            let w = embed_widget(s, e, t, &emb.widget, n, width.max(200.0));
+            input = input.line_widget_auto(emb.at, w);
+        }
+    }
+    input
+}
+
+fn embed_widget(s: &App, e: &Editor, t: &Theme, w: &Widget, n: usize, width: f32) -> El {
+    let key = format!("embed-{n}");
+    match w {
+        Widget::Rule => row().key(key).w_full().h(22.0).items_center().child(el().w_full().h(1.0).fill(t.border.alpha(0.9))),
+        Widget::Media { url, alt } => {
+            let path = e.embeds.get(url).cloned().flatten();
+            let media = path.as_ref().and_then(|p| s.media.get(p));
+            let frame = col().key(key.clone()).w_full().py(8.0);
+            match media {
+                Some(Media::Image(img)) => {
+                    let (iw, ih) = img.intrinsic_size().map_or((width, width * 0.5), |[w, h]| (w.max(1.0), h.max(1.0)));
+                    let w = iw.min(width);
+                    let h = w * ih / iw;
+                    frame.child(el().key(format!("{key}-img")).size(w, h).radius(6.0).pixels(img.pixels()).label(alt.clone()).role("img"))
+                }
+                Some(Media::Video(player)) => {
+                    let w = width.min(640.0);
+                    let playing = player.is_playing();
+                    let p = path.clone();
+                    let video = el()
+                        .key(format!("{key}-video"))
+                        .size(w, w * 9.0 / 16.0)
+                        .radius(8.0)
+                        .fill(rune::Color::BLACK)
+                        .clip_rounded(8.0)
+                        .video(player, SurfaceFit::Fit)
+                        .center()
+                        .label(alt.clone())
+                        .child(
+                            row()
+                                .key(format!("{key}-play"))
+                                .role("button")
+                                .label(if playing { "Pause" } else { "Play" })
+                                .size(44.0, 44.0)
+                                .center()
+                                .radius(22.0)
+                                .fill(rune::Color::BLACK.alpha(if playing { 0.0 } else { 0.45 }))
+                                .hover_fill(rune::Color::BLACK.alpha(0.55))
+                                .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 18.0).color(rune::Color::WHITE.alpha(if playing { 0.0 } else { 1.0 })))
+                                .on_press(move |s: &mut App| {
+                                    if let Some(Media::Video(pl)) = p.as_ref().and_then(|p| s.media.get(p)) {
+                                        if pl.is_playing() { pl.pause() } else { pl.play() }
+                                    }
+                                }),
+                        );
+                    frame.child(video)
+                }
+                Some(Media::Missing) | None if path.as_ref().is_none_or(|p| !p.exists()) => frame.child(
+                    row()
+                        .h(36.0)
+                        .px(12.0)
+                        .gap(8.0)
+                        .items_center()
+                        .radius(8.0)
+                        .border(1.0, t.border)
+                        .child(icon(&icons::IMAGE, 15.0).color(t.faint))
+                        .child(text(format!("Missing file: {url}")).font(t.small()).color(t.faint).truncate()),
+                ),
+                _ => frame.child(el().w(width.min(320.0)).h(120.0).radius(6.0).fill(t.code_bg)),
+            }
+        }
+    }
+}
+
+fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let has_popup = s.editor.as_ref().is_some_and(|e| e.complete.as_ref().is_some_and(|c| !c.hits.is_empty() || !c.query.is_empty()));
+    if has_popup && !ev.mods.cmd {
+        let Some(e) = &mut s.editor else { return false };
+        let Some(c) = &mut e.complete else { return false };
+        match ev.key {
+            Key::Down => {
+                c.sel = (c.sel + 1).min(c.hits.len().saturating_sub(1));
+                return true;
+            }
+            Key::Up => {
+                c.sel = c.sel.saturating_sub(1);
+                return true;
+            }
+            Key::Enter | Key::Tab => {
+                let pick = c.hits.get(c.sel).copied();
+                s.accept_complete(pick, tx);
+                return true;
+            }
+            Key::Escape => {
+                e.complete = None;
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if ev.key == Key::Enter && ev.mods.cmd {
+        return s.activate_at_caret(tx);
+    }
+    // Typing `[[` closes the brackets for you.
+    if let Key::Text(t) = &ev.key
+        && t == "["
+        && !ev.mods.cmd
+        && let Some(e) = &mut s.editor
+    {
+        let (a, b) = e.body.range();
+        if a == b && a > 0 && e.body.text.as_bytes()[a - 1] == b'[' && !e.body.text[a..].starts_with("]]") {
+            e.body.insert("[]]");
+            e.body.set_caret(a + 1);
+            s.body_changed(tx);
+            return true;
+        }
+    }
+    false
+}
+
+fn complete_popup(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
+    let c = e.complete.as_ref()?;
+    let caret = cx.caret("note-body")?;
+    let sp = s.space()?;
+    let mut list = col().key("complete").w(320.0).py(4.0).radius(10.0).fill(if t.dark { t.panel.mix(t.text, 0.05) } else { t.bg }).border(1.0, t.border);
+    list = list.shadow(10.0, 28.0, rune::Color::BLACK.alpha(0.2));
+    if c.hits.is_empty() {
+        let label = if c.query.trim().is_empty() { "Type to find a note".to_owned() } else { format!("Enter creates a link to “{}”", c.query.trim()) };
+        list = list.child(text(label).font(t.small()).color(t.faint).px(12.0).py(8.0));
+    }
+    for (i, &n) in c.hits.iter().enumerate() {
+        let note = &sp.ws.notes[n];
+        let sel = i == c.sel;
+        let folder = note.folder().to_owned();
+        list = list.child(
+            row()
+                .key(format!("complete-{i}"))
+                .role("option")
+                .a11y_selected(sel)
+                .h(32.0)
+                .mx(4.0)
+                .px(10.0)
+                .gap(8.0)
+                .items_center()
+                .radius(6.0)
+                .fill(if sel { t.selected } else { t.bg.alpha(0.0) })
+                .hover_fill(t.hover)
+                .child(icon(&icons::NOTE, 14.0).color(t.faint))
+                .child(text(note.title.clone()).font(t.ui()).color(t.text).truncate())
+                .child(spacer())
+                .child(text(folder).font(t.small()).color(t.faint).truncate())
+                .on_press(move |s: &mut App, tx: &mut Tx| s.accept_complete(Some(n), tx)),
+        );
+    }
+    Some(list.anchored_rect(caret, Side::Bottom, Align::Start, 6.0).keeps_text_selection())
+}
+
+fn backlinks(s: &App, e: &Editor, t: &Theme) -> El {
+    let Some(sp) = s.space() else { return el() };
+    let Some(i) = sp.ws.index_of(&e.rel) else { return el() };
+    let incoming = &sp.ws.incoming[i];
+    let mut section = col().key("backlinks").w_full().mt(56.0).gap(6.0);
+    let heading = if incoming.is_empty() {
+        "No notes link here yet".to_owned()
+    } else {
+        format!("{} linked mention{}", incoming.len(), if incoming.len() == 1 { "" } else { "s" })
+    };
+    section = section.child(
+        row()
+            .gap(6.0)
+            .items_center()
+            .pb(6.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.border)
+            .child(icon(&icons::LINK, 13.0).color(t.faint))
+            .child(text(heading).font(t.small()).color(t.faint)),
+    );
+    let mut sources: Vec<usize> = incoming.clone();
+    sources.sort_by_key(|&j| sp.ws.notes[j].title.to_lowercase());
+    for j in sources {
+        let n = &sp.ws.notes[j];
+        let context = n
+            .body
+            .lines()
+            .find(|l| crate::links::wiki_links(l).iter().any(|w| sp.ws.resolve(&w.target) == Some(i)))
+            .map(|l| l.trim().trim_start_matches(['-', '*', '>', '#', ' ']).to_owned())
+            .unwrap_or_default();
+        let rel = n.rel.clone();
+        let mut card = col()
+            .key(format!("bl-{}", n.rel))
+            .role("link")
+            .label(n.title.clone())
+            .w_full()
+            .px(12.0)
+            .py(9.0)
+            .gap(3.0)
+            .radius(8.0)
+            .hover_fill(t.hover)
+            .focusable(true)
+            .child(text(n.title.clone()).font(t.ui_medium()).color(t.text))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.open_note(&rel, tx));
+        if !context.is_empty() {
+            let spans = link_spans(&context, t);
+            card = card.child(text(context).font(TextStyle::new(12.5, 420.0).lh(18.0)).color(t.muted).spans(spans).max_lines(2).wrap());
+        }
+        section = section.child(card);
+    }
+    section
+}
+
+/// Accent spans over `[[links]]` in a plain context line.
+fn link_spans(line: &str, t: &Theme) -> Vec<Span> {
+    crate::links::wiki_links(line).into_iter().map(|l| Span::new(l.range.start, l.range.end).color(t.accent)).collect()
+}

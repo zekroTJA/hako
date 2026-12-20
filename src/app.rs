@@ -1,0 +1,801 @@
+//! App state and its lifecycle: open workspaces, the note in the editor, saving, timers for
+//! auto-commit and sync, and the git worker's answers.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use rune::{Image, ImageCache, MediaSource, Player, TextEdit, Tx, Waker};
+
+use crate::config::Config;
+use crate::git::{self, Job, Outcome};
+use crate::live::{self, Decor};
+use crate::search::{Hit, Searcher};
+use crate::ui::graph::Graph;
+use crate::workspace::Workspace;
+
+/// Seconds after the last keystroke before a note is written to disk.
+pub const SAVE_DELAY: f64 = 0.8;
+/// Seconds after the last keystroke in the title before the note is renamed.
+pub const TITLE_DELAY: f64 = 2.5;
+/// How long a dragged note hovers over a collapsed folder before it opens.
+const SPRING_OPEN: f64 = 0.7;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GitState {
+    pub remote: Option<String>,
+    pub last: Option<String>,
+    pub busy: u32,
+    pub error: Option<String>,
+    pub dirty: bool,
+    pub synced: Option<String>,
+}
+
+pub struct Space {
+    pub ws: Workspace,
+    /// The note last open here.
+    pub current: Option<String>,
+    pub expanded: BTreeSet<String>,
+    pub git: GitState,
+    /// When the pending auto-commit is due (window clock seconds).
+    pub commit_due: Option<f64>,
+    pub next_pull: f64,
+}
+
+impl Space {
+    pub fn root(&self) -> &Path {
+        &self.ws.root
+    }
+
+    pub fn name(&self) -> &str {
+        &self.ws.name
+    }
+}
+
+/// `[[` autocomplete while typing a wiki link.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Complete {
+    /// Byte offset just after the `[[`.
+    pub start: usize,
+    pub query: String,
+    pub hits: Vec<usize>,
+    pub sel: usize,
+}
+
+pub struct Editor {
+    pub rel: String,
+    pub title: TextEdit,
+    pub body: TextEdit,
+    pub tags: Vec<String>,
+    pub tag_input: TextEdit,
+    pub body_dirty: bool,
+    pub title_dirty: bool,
+    pub save_due: Option<f64>,
+    pub title_due: Option<f64>,
+    pub title_focused: bool,
+    /// Live preview styling, cached by (text, caret, look) hash.
+    pub decor: RefCell<Option<(u64, Rc<Decor>)>>,
+    pub complete: Option<Complete>,
+    /// Embedded media urls and the files they resolve to.
+    pub embeds: HashMap<String, Option<PathBuf>>,
+}
+
+impl Editor {
+    pub fn load(rel: &str, title: &str, tags: &[String], body: &str) -> Editor {
+        Editor {
+            rel: rel.to_owned(),
+            title: TextEdit::new(title),
+            body: TextEdit::new(body),
+            tags: tags.to_vec(),
+            tag_input: TextEdit::new(""),
+            body_dirty: false,
+            title_dirty: false,
+            save_due: None,
+            title_due: None,
+            title_focused: false,
+            decor: RefCell::new(None),
+            complete: None,
+            embeds: HashMap::new(),
+        }
+    }
+}
+
+pub enum Media {
+    Image(Image),
+    Video(Player),
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Confirm {
+    DeleteNote(String),
+    DeleteFolder(String),
+    CloseWorkspace(PathBuf),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PromptKind {
+    NewFolder { parent: String },
+    RenameFolder { from: String },
+    Commit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddMode {
+    Create,
+    Clone,
+}
+
+pub enum Overlay {
+    None,
+    Search,
+    Settings,
+    Add { mode: AddMode },
+    Confirm(Confirm),
+    Prompt { kind: PromptKind, edit: TextEdit },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Main {
+    Editor,
+    Graph,
+}
+
+pub struct SearchUi {
+    pub query: TextEdit,
+    pub hits: Vec<Hit>,
+    pub sel: usize,
+    pub searcher: Searcher,
+}
+
+pub struct AddUi {
+    pub name: TextEdit,
+    pub url: TextEdit,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+pub struct SettingsUi {
+    pub remote: TextEdit,
+    pub accent: TextEdit,
+    pub delay: TextEdit,
+}
+
+pub struct Toast {
+    pub text: String,
+    pub error: bool,
+    pub until: f64,
+}
+
+pub struct App {
+    pub cfg: Config,
+    /// Write config changes to disk (off in headless scenes).
+    pub persist: bool,
+    pub spaces: Vec<Space>,
+    pub active: Option<usize>,
+    pub editor: Option<Editor>,
+    pub main: Main,
+    pub overlay: Overlay,
+    pub search: SearchUi,
+    pub add: AddUi,
+    pub settings: SettingsUi,
+    pub graph: Graph,
+    pub git: Option<git::Worker>,
+    pub images: Option<ImageCache>,
+    pub media: HashMap<PathBuf, Media>,
+    pub waker: Option<Waker>,
+    pub toast: Option<Toast>,
+    pub clock: f64,
+    pub drop_hover: bool,
+    /// The folder a note dragged in the sidebar would land in ("" is the top
+    /// level), and when the drag arrived there (to spring collapsed folders open).
+    pub tree_drop: Option<(String, f64)>,
+    /// Errors met while opening workspaces at launch, shown once.
+    pub startup_errors: Vec<String>,
+    pub started: bool,
+}
+
+impl App {
+    pub fn new(cfg: Config) -> App {
+        let mut app = App {
+            cfg,
+            persist: true,
+            spaces: Vec::new(),
+            active: None,
+            editor: None,
+            main: Main::Editor,
+            overlay: Overlay::None,
+            search: SearchUi { query: TextEdit::new(""), hits: Vec::new(), sel: 0, searcher: Searcher::default() },
+            add: AddUi { name: TextEdit::new(""), url: TextEdit::new(""), error: None, busy: false },
+            settings: SettingsUi { remote: TextEdit::new(""), accent: TextEdit::new(""), delay: TextEdit::new("") },
+            graph: Graph::default(),
+            git: None,
+            images: None,
+            media: HashMap::new(),
+            waker: None,
+            toast: None,
+            clock: 0.0,
+            drop_hover: false,
+            tree_drop: None,
+            startup_errors: Vec::new(),
+            started: false,
+        };
+        let open = app.cfg.open.clone();
+        for path in open {
+            if let Err(e) = app.open_space(&path) {
+                app.startup_errors.push(format!("Couldn't open {}: {e}", path.display()));
+            }
+        }
+        let active = app.cfg.active.clone().and_then(|p| app.spaces.iter().position(|s| s.ws.root == p));
+        if let Some(i) = active.or(if app.spaces.is_empty() { None } else { Some(0) }) {
+            app.activate(i, None);
+        }
+        app
+    }
+
+    pub fn space(&self) -> Option<&Space> {
+        self.active.and_then(|i| self.spaces.get(i))
+    }
+
+    pub fn space_mut(&mut self) -> Option<&mut Space> {
+        self.active.and_then(|i| self.spaces.get_mut(i))
+    }
+
+    pub fn save_config(&mut self) {
+        self.cfg.open = self.spaces.iter().map(|s| s.ws.root.clone()).collect();
+        self.cfg.active = self.space().map(|s| s.ws.root.clone());
+        for i in 0..self.spaces.len() {
+            let (root, current, expanded) =
+                (self.spaces[i].ws.root.clone(), self.spaces[i].current.clone(), self.spaces[i].expanded.iter().cloned().collect());
+            let w = self.cfg.workspace_mut(&root);
+            w.last_note = current;
+            w.expanded = expanded;
+        }
+        if self.persist {
+            self.cfg.save();
+        }
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>, error: bool) {
+        self.toast = Some(Toast { text: text.into(), error, until: self.clock + if error { 6.0 } else { 2.5 } });
+    }
+
+    /// Opens (or focuses) the workspace at `path`. Returns its index.
+    pub fn open_space(&mut self, path: &Path) -> std::io::Result<usize> {
+        if let Some(i) = self.spaces.iter().position(|s| s.ws.root == path) {
+            return Ok(i);
+        }
+        let mut ws = Workspace::open(path)?;
+        let wc = self.cfg.workspace_mut(path).clone();
+        if !wc.name.is_empty() {
+            ws.name = wc.name.clone();
+        }
+        let current = wc.last_note.filter(|r| ws.index_of(r).is_some()).or_else(|| ws.notes.first().map(|n| n.rel.clone()));
+        self.spaces.push(Space {
+            ws,
+            current,
+            expanded: wc.expanded.into_iter().collect(),
+            git: GitState::default(),
+            commit_due: None,
+            next_pull: 0.0,
+        });
+        let i = self.spaces.len() - 1;
+        if let Some(g) = &self.git {
+            g.send(Job::Ensure { root: path.to_path_buf() });
+            g.send(Job::Inspect { root: path.to_path_buf() });
+        }
+        Ok(i)
+    }
+
+    /// Shows workspace `i`, saving the note being left.
+    pub fn activate(&mut self, i: usize, tx: Option<&mut Tx>) {
+        if i >= self.spaces.len() {
+            return;
+        }
+        self.flush();
+        self.active = Some(i);
+        self.editor = None;
+        self.graph.reset();
+        let rel = self.spaces[i].current.clone();
+        if let Some(rel) = rel {
+            self.load_editor(&rel);
+        }
+        if let Some(tx) = tx {
+            self.update_title(tx);
+        }
+    }
+
+    fn load_editor(&mut self, rel: &str) {
+        let Some(sp) = self.space_mut() else { return };
+        let Some(i) = sp.ws.index_of(rel) else { return };
+        let n = &sp.ws.notes[i];
+        let editor = Editor::load(&n.rel, &n.title, &n.tags, &n.body);
+        sp.current = Some(rel.to_owned());
+        self.editor = Some(editor);
+        self.refresh_embeds();
+    }
+
+    pub fn update_title(&self, tx: &mut Tx) {
+        let title = match (&self.editor, self.space()) {
+            (Some(e), Some(sp)) => format!("{} — {}", e.title.text.trim(), sp.name()),
+            (None, Some(sp)) => format!("{} — Hako", sp.name()),
+            _ => "Hako".to_owned(),
+        };
+        tx.set_title(title);
+    }
+
+    pub fn open_note(&mut self, rel: &str, tx: &mut Tx) {
+        self.flush();
+        self.load_editor(rel);
+        self.main = Main::Editor;
+        if let Some(sp) = self.space_mut() {
+            // Reveal the note's folders in the sidebar.
+            let mut acc = String::new();
+            for part in crate::workspace::parent_of(rel).split('/').filter(|p| !p.is_empty()) {
+                acc = crate::workspace::join_rel(&acc, part);
+                sp.expanded.insert(acc.clone());
+            }
+        }
+        self.update_title(tx);
+        self.save_config();
+    }
+
+    /// Marks the body edited: saved shortly, autocomplete refreshed.
+    pub fn body_changed(&mut self, tx: &mut Tx) {
+        let clock = tx.clock();
+        if let Some(e) = &mut self.editor {
+            e.body_dirty = true;
+            e.save_due = Some(clock + SAVE_DELAY);
+            tx.wake_at(clock + SAVE_DELAY);
+        }
+        self.update_complete();
+        self.refresh_embeds();
+    }
+
+    pub fn title_changed(&mut self, tx: &mut Tx) {
+        let clock = tx.clock();
+        if let Some(e) = &mut self.editor {
+            e.title_dirty = true;
+            e.title_due = Some(clock + TITLE_DELAY);
+            tx.wake_at(clock + TITLE_DELAY);
+        }
+    }
+
+    pub fn tags_changed(&mut self, tx: &mut Tx) {
+        let clock = tx.clock();
+        if let Some(e) = &mut self.editor {
+            e.body_dirty = true;
+            e.save_due = Some(clock + 0.1);
+            tx.wake_at(clock + 0.1);
+        }
+    }
+
+    /// Writes the open note if it changed (renaming it when its title did).
+    pub fn flush(&mut self) {
+        self.flush_with(true);
+    }
+
+    fn flush_with(&mut self, with_title: bool) {
+        let Some(ai) = self.active else { return };
+        let Some(e) = &mut self.editor else { return };
+        if !e.body_dirty && !(with_title && e.title_dirty) {
+            return;
+        }
+        let sp = &mut self.spaces[ai];
+        let Some(i) = sp.ws.index_of(&e.rel) else { return };
+        let title = if with_title && e.title_dirty { e.title.text.clone() } else { sp.ws.notes[i].title.clone() };
+        match sp.ws.save_note(i, &title, &e.tags, &e.body.text) {
+            Ok((i, touched)) => {
+                let saved = &sp.ws.notes[i];
+                e.rel = saved.rel.clone();
+                e.body_dirty = false;
+                e.save_due = None;
+                if with_title && e.title_dirty {
+                    e.title_dirty = false;
+                    e.title_due = None;
+                    if e.title.text.trim() != saved.title {
+                        e.title.text = saved.title.clone();
+                        let end = e.title.text.len();
+                        e.title.set_caret(end);
+                    }
+                }
+                sp.current = Some(saved.rel.clone());
+                if !touched.is_empty() {
+                    let n = touched.len();
+                    self.toast = Some(Toast {
+                        text: format!("Updated links in {n} note{}", if n == 1 { "" } else { "s" }),
+                        error: false,
+                        until: self.clock + 2.5,
+                    });
+                }
+                self.schedule_commit(ai);
+            }
+            Err(err) => {
+                self.toast(format!("Couldn't save: {err}"), true);
+            }
+        }
+    }
+
+    pub fn schedule_commit(&mut self, space: usize) {
+        let delay = self.cfg.auto_commit_delay.max(3) as f64;
+        let sp = &mut self.spaces[space];
+        sp.git.dirty = true;
+        if self.cfg.auto_commit {
+            sp.commit_due = Some(self.clock + delay);
+        }
+    }
+
+    pub fn commit_now(&mut self, space: usize, message: String) {
+        self.flush();
+        let sp = &mut self.spaces[space];
+        sp.commit_due = None;
+        if let Some(g) = &self.git {
+            sp.git.busy += 1;
+            g.send(Job::Commit { root: sp.ws.root.clone(), message });
+        }
+    }
+
+    pub fn sync_now(&mut self, space: usize) {
+        let sp = &mut self.spaces[space];
+        if sp.git.remote.is_none() {
+            return;
+        }
+        if let Some(g) = &self.git {
+            sp.git.busy += 1;
+            sp.next_pull = self.clock + self.cfg.sync_interval.max(1) as f64 * 60.0;
+            g.send(Job::Sync { root: sp.ws.root.clone() });
+        }
+    }
+
+    fn auto_sync(&self, space: usize) -> bool {
+        let sp = &self.spaces[space];
+        sp.git.remote.is_some() && self.cfg.workspace(&sp.ws.root).is_none_or(|w| w.auto_sync)
+    }
+
+    /// Per-frame bookkeeping; true when something visible changed.
+    pub fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        self.clock = clock;
+        let mut changed = false;
+        if !self.started {
+            self.started = true;
+            if let Some(err) = self.startup_errors.first().cloned() {
+                self.toast(err, true);
+                changed = true;
+            }
+        }
+        changed |= self.drain_git(tx);
+        // Debounced saves.
+        let (save_due, title_due, title_focused_now) = match &self.editor {
+            Some(e) => (e.save_due, e.title_due, e.title.focused),
+            None => (None, None, false),
+        };
+        let mut title_blurred = false;
+        if let Some(e) = &mut self.editor {
+            title_blurred = e.title_focused && !title_focused_now;
+            e.title_focused = title_focused_now;
+        }
+        if title_due.is_some_and(|d| clock >= d) || (title_blurred && self.editor.as_ref().is_some_and(|e| e.title_dirty)) {
+            self.flush_with(true);
+            self.update_title(tx);
+            changed = true;
+        } else if save_due.is_some_and(|d| clock >= d) {
+            self.flush_with(false);
+            changed = true;
+        }
+        for d in [save_due, title_due].into_iter().flatten() {
+            if d > clock {
+                tx.wake_at(d);
+            }
+        }
+        // Auto-commit and periodic sync.
+        for i in 0..self.spaces.len() {
+            if let Some(due) = self.spaces[i].commit_due {
+                if clock >= due && self.spaces[i].git.busy == 0 {
+                    self.commit_now(i, String::new());
+                    changed = true;
+                } else {
+                    tx.wake_at(due.max(clock + 0.5));
+                }
+            }
+            if self.auto_sync(i) && self.spaces[i].git.busy == 0 && self.cfg.sync_interval > 0 {
+                if clock >= self.spaces[i].next_pull {
+                    self.sync_now(i);
+                    changed = true;
+                } else {
+                    tx.wake_at(self.spaces[i].next_pull);
+                }
+            }
+        }
+        if let Some(t) = &self.toast {
+            if clock >= t.until {
+                self.toast = None;
+                changed = true;
+            } else {
+                tx.wake_at(t.until);
+            }
+        }
+        if let Some((folder, since)) = self.tree_drop.clone()
+            && !folder.is_empty()
+            && let Some(sp) = self.space_mut()
+            && !sp.expanded.contains(&folder)
+        {
+            if clock - since >= SPRING_OPEN {
+                sp.expanded.insert(folder);
+                changed = true;
+            } else {
+                tx.wake_at(since + SPRING_OPEN);
+            }
+        }
+        changed |= self.load_media();
+        if self.media.values().any(|m| matches!(m, Media::Video(p) if p.is_playing())) {
+            tx.wake_after(std::time::Duration::from_millis(33));
+            changed = true;
+        }
+        if self.main == Main::Graph {
+            changed |= crate::ui::graph::step(self, tx);
+        }
+        changed
+    }
+
+    fn drain_git(&mut self, tx: &mut Tx) -> bool {
+        let Some(g) = &self.git else { return false };
+        let outcomes: Vec<Outcome> = g.outcomes.try_iter().collect();
+        if outcomes.is_empty() {
+            return false;
+        }
+        for o in outcomes {
+            self.on_git(o, tx);
+        }
+        true
+    }
+
+    fn space_index(&self, root: &Path) -> Option<usize> {
+        self.spaces.iter().position(|s| s.ws.root == root)
+    }
+
+    fn on_git(&mut self, o: Outcome, tx: &mut Tx) {
+        let busy_done = |app: &mut App, root: &Path| {
+            if let Some(i) = app.space_index(root) {
+                app.spaces[i].git.busy = app.spaces[i].git.busy.saturating_sub(1);
+            }
+        };
+        match o {
+            Outcome::Ensured { root, created } => {
+                if created && let Some(i) = self.space_index(&root) {
+                    // A fresh repository: record what's already there.
+                    self.commit_now(i, "Start notes".to_owned());
+                }
+            }
+            Outcome::Inspected { root, remote, last, dirty } => {
+                if let Some(i) = self.space_index(&root) {
+                    let sp = &mut self.spaces[i];
+                    sp.git.remote = remote;
+                    sp.git.last = last;
+                    sp.git.dirty = dirty;
+                    if dirty && self.cfg.auto_commit && sp.commit_due.is_none() {
+                        sp.commit_due = Some(self.clock + 2.0);
+                    }
+                    sp.next_pull = self.clock + 1.0;
+                }
+            }
+            Outcome::Committed { root, summary } => {
+                busy_done(self, &root);
+                if let Some(i) = self.space_index(&root) {
+                    let sp = &mut self.spaces[i];
+                    sp.git.error = None;
+                    let still_dirty = sp.commit_due.is_some();
+                    sp.git.dirty = still_dirty;
+                    if let Some(s) = summary {
+                        sp.git.last = Some(format!("just now · {s}"));
+                        if self.auto_sync(i) {
+                            self.sync_now(i);
+                        }
+                    }
+                }
+            }
+            Outcome::Synced { root, pulled, pushed } => {
+                busy_done(self, &root);
+                if let Some(i) = self.space_index(&root) {
+                    self.spaces[i].git.error = None;
+                    self.spaces[i].git.synced = Some(match (pulled, pushed) {
+                        (true, true) => "Pulled and pushed".to_owned(),
+                        (true, false) => "Pulled changes".to_owned(),
+                        (false, true) => "Pushed".to_owned(),
+                        (false, false) => "Up to date".to_owned(),
+                    });
+                    if pulled {
+                        self.reload_space(i, tx);
+                    }
+                }
+            }
+            Outcome::RemoteSet { root, url } => {
+                busy_done(self, &root);
+                if let Some(i) = self.space_index(&root) {
+                    self.spaces[i].git.remote = Some(url).filter(|u| !u.is_empty());
+                    self.toast("Remote saved", false);
+                    self.sync_now(i);
+                }
+            }
+            Outcome::Cloned { dest } => {
+                self.add.busy = false;
+                match self.open_space(&dest) {
+                    Ok(i) => {
+                        self.cfg.workspace_mut(&dest).auto_sync = true;
+                        self.overlay = Overlay::None;
+                        self.activate(i, Some(tx));
+                        self.save_config();
+                        self.toast("Workspace cloned", false);
+                    }
+                    Err(e) => self.add.error = Some(e.to_string()),
+                }
+            }
+            Outcome::Failed { root, job, error } => {
+                if job == "clone" {
+                    self.add.busy = false;
+                    self.add.error = Some(error);
+                    return;
+                }
+                if job != "inspect" && job != "init" {
+                    busy_done(self, &root);
+                }
+                if let Some(i) = self.space_index(&root) {
+                    self.spaces[i].git.error = Some(error.clone());
+                }
+                let label = match job {
+                    "sync" => "Sync failed",
+                    "commit" => "Commit failed",
+                    "remote" => "Couldn't set remote",
+                    _ => "Git error",
+                };
+                self.toast(format!("{label}: {error}"), true);
+            }
+        }
+    }
+
+    /// Reads workspace `i` from disk again (after a pull), keeping the open note in step.
+    pub fn reload_space(&mut self, i: usize, tx: &mut Tx) {
+        let sp = &mut self.spaces[i];
+        if let Err(e) = sp.ws.rescan() {
+            self.toast(format!("Couldn't reload: {e}"), true);
+            return;
+        }
+        if self.active != Some(i) {
+            return;
+        }
+        let Some(e) = &self.editor else { return };
+        let rel = e.rel.clone();
+        let dirty = e.body_dirty || e.title_dirty;
+        let sp = &self.spaces[i];
+        match sp.ws.index_of(&rel) {
+            Some(idx) if !dirty => {
+                let n = &sp.ws.notes[idx];
+                if n.body != e.body.text || n.title != e.title.text {
+                    let caret = e.body.focus.min(n.body.len());
+                    let mut ed = Editor::load(&n.rel, &n.title, &n.tags, &n.body);
+                    ed.body.set_caret(caret);
+                    self.editor = Some(ed);
+                    self.refresh_embeds();
+                }
+            }
+            Some(_) => {}
+            None => {
+                self.editor = None;
+                self.spaces[i].current = None;
+            }
+        }
+        self.update_title(tx);
+    }
+
+    /// Recomputes which files the open note's media embeds point at.
+    pub fn refresh_embeds(&mut self) {
+        let Some(ai) = self.active else { return };
+        let Some(e) = &mut self.editor else { return };
+        let ws = &self.spaces[ai].ws;
+        let urls: Vec<String> = crate::links::md_links(&e.body.text)
+            .into_iter()
+            .filter(|l| l.image && !crate::links::is_external(&l.url))
+            .map(|l| l.url)
+            .collect();
+        e.embeds.retain(|u, _| urls.contains(u));
+        for u in urls {
+            if !e.embeds.contains_key(&u) {
+                let p = ws.resolve_url(&e.rel, &u);
+                e.embeds.insert(u, p);
+            }
+        }
+    }
+
+    /// Decodes media the open note embeds that isn't loaded yet.
+    fn load_media(&mut self) -> bool {
+        let Some(e) = &self.editor else { return false };
+        let wanted: Vec<PathBuf> = e.embeds.values().flatten().filter(|p| !self.media.contains_key(*p)).cloned().collect();
+        if wanted.is_empty() {
+            return false;
+        }
+        for p in wanted {
+            let url = p.to_string_lossy().into_owned();
+            let m = if live::is_video(&url) {
+                let player = Player::new(MediaSource::from(url));
+                if let Some(w) = &self.waker {
+                    player.set_waker(w.clone());
+                }
+                Media::Video(player)
+            } else {
+                match (std::fs::read(&p), &self.images) {
+                    (Ok(bytes), Some(cache)) => Media::Image(cache.load(bytes)),
+                    _ => Media::Missing,
+                }
+            };
+            self.media.insert(p, m);
+        }
+        // Keep memory bounded: forget media no open note uses once there's a lot of it.
+        if self.media.len() > 64 {
+            let keep: Vec<PathBuf> = e.embeds.values().flatten().cloned().collect();
+            self.media.retain(|p, _| keep.contains(p));
+        }
+        true
+    }
+
+    /// Detects an unfinished `[[query` before the caret and lists matching notes.
+    pub fn update_complete(&mut self) {
+        let Some(ai) = self.active else { return };
+        let Some(e) = &mut self.editor else { return };
+        let (a, b) = e.body.range();
+        let text = &e.body.text;
+        let line_start = text[..a].rfind('\n').map_or(0, |i| i + 1);
+        let before = &text[line_start..a];
+        let found = if a == b && e.body.focused {
+            before.rfind("[[").filter(|&i| !before[i + 2..].contains("]]") && !before[i + 2..].contains('|')).map(|i| line_start + i + 2)
+        } else {
+            None
+        };
+        let Some(start) = found else {
+            e.complete = None;
+            return;
+        };
+        let query = text[start..a].to_owned();
+        let ws = &self.spaces[ai].ws;
+        let mut hits = self.search.searcher.search(ws, &query, 40);
+        hits.retain(|h| ws.notes[h.note].rel != e.rel);
+        // Title matches first; this is for linking, not full-text search.
+        hits.sort_by_key(|h| std::cmp::Reverse((h.title_hits.len() > 0 || query.is_empty()) as u8));
+        let hits: Vec<usize> = hits.into_iter().take(8).map(|h| h.note).collect();
+        let sel = e.complete.as_ref().filter(|c| c.start == start).map_or(0, |c| c.sel.min(hits.len().saturating_sub(1)));
+        e.complete = Some(Complete { start, query, hits, sel });
+    }
+
+    /// Finishes the `[[` link with note `note` (or the typed text when `None`).
+    pub fn accept_complete(&mut self, note: Option<usize>, tx: &mut Tx) {
+        let Some(ai) = self.active else { return };
+        let Some(e) = &mut self.editor else { return };
+        let Some(c) = e.complete.take() else { return };
+        let target = match note {
+            Some(i) => self.spaces[ai].ws.link_target_for(i),
+            None => c.query.clone(),
+        };
+        let (a, _) = e.body.range();
+        let after = &e.body.text[a..];
+        let closing = if after.starts_with("]]") { 2 } else { 0 };
+        e.body.set_selection(c.start, a + closing);
+        e.body.insert(&format!("{target}]]"));
+        self.body_changed(tx);
+        if let Some(e) = &mut self.editor {
+            e.complete = None;
+        }
+    }
+
+    /// Saves everything and commits pending changes synchronously (the app is going away).
+    pub fn shutdown(&mut self) {
+        self.flush();
+        self.save_config();
+        if !self.cfg.auto_commit {
+            return;
+        }
+        for sp in &self.spaces {
+            if sp.git.dirty || sp.commit_due.is_some() {
+                let _ = git::Worker::run_now(&Job::Commit { root: sp.ws.root.clone(), message: String::new() });
+            }
+        }
+    }
+}
