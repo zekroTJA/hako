@@ -343,7 +343,6 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         .color(t.text)
         .caret(t.accent, t.selected)
         .placeholder(if ro { "This version was empty." } else { "Start writing…  Type [[ to link a note, or drop an image here." }, t.faint)
-        .spellcheck(!raw && !ro)
         .strikes(d.strikes.clone())
         .line_fills(d.fills.clone());
     if ro {
