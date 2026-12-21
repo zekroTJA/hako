@@ -357,6 +357,16 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
     }
     input = input
         .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.body))
+        .on_input_paste(|s: &mut App, content: &rune::ClipboardContent, tx: &mut Tx| {
+            // A url pasted over selected text links the text.
+            let Some(e) = &mut s.editor else { return false };
+            let Some(c) = crate::links::link_paste(&e.body.text, (e.body.anchor, e.body.focus), content.text()) else { return false };
+            e.body.set_selection(c.range.start, c.range.end);
+            e.body.insert(&c.insert);
+            e.body.set_selection(c.sel.0, c.sel.1);
+            s.body_changed(tx);
+            true
+        })
         .on_input_change(|s: &mut App, tx: &mut Tx| s.body_changed(tx))
         .on_input_selection(|s: &mut App, _: &mut Tx| s.update_complete())
         .on_input_key(body_key)
