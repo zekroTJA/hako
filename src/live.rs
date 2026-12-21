@@ -68,6 +68,24 @@ pub struct Decor {
     pub strikes: Vec<(usize, usize, Option<Color>)>,
     pub embeds: Vec<Embed>,
     pub links: Vec<LinkHit>,
+    /// List item lines, whose wrapped lines hang under the item's text rather than its marker.
+    pub hangs: Vec<Hang>,
+}
+
+/// The font a piece of a list item's prefix is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Face {
+    Body,
+    Bold,
+    Mono,
+}
+
+/// A list item's line and what comes before its text, as drawn: indentation, the marker (`•`,
+/// `☐`, `1.`, or the raw `- ` while revealed) and the gap after it, each piece in its font.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hang {
+    pub line_start: usize,
+    pub prefix: Vec<(String, Face)>,
 }
 
 impl Decor {
@@ -346,6 +364,7 @@ fn list_item(cx: &mut Ctx, r: Range<usize>) {
     let Some(&first) = b.first() else { return };
     let line = r.start..cx.line_end(r.start);
     let hidden = !cx.reveal_lines(&line);
+    hang(cx, r.start, hidden && !cx.raw);
     if matches!(first, b'-' | b'*' | b'+') {
         cx.d.spans.push(Span::new(r.start, r.start + 1).color(cx.st.accent).weight(700.0));
         let rest = &text[1..];
@@ -368,6 +387,47 @@ fn list_item(cx: &mut Ctx, r: Range<usize>) {
             cx.d.spans.push(Span::new(r.start, r.start + digits + 1).color(cx.st.muted));
         }
     }
+}
+
+/// Records the prefix of the list item whose marker is at `at`, as `list_item` and the task
+/// marker draw it (`shown`: rendered, rather than raw while the caret is on the line).
+fn hang(cx: &mut Ctx, at: usize, shown: bool) {
+    let line_start = cx.line_start(at);
+    let lead = &cx.text[line_start..at];
+    // Only items that start their line (not one after a `> ` quote marker, say).
+    if !lead.bytes().all(|b| b == b' ' || b == b'\t') {
+        return;
+    }
+    let item = &cx.text[at..cx.line_end(at)];
+    let gap = |from: usize| item.get(from..).unwrap_or("").chars().take_while(|c| *c == ' ' || *c == '\t').collect::<String>();
+    let b = item.as_bytes();
+    let mut prefix = vec![(lead.to_owned(), Face::Body)];
+    if matches!(b.first(), Some(b'-' | b'*' | b'+')) {
+        let task = b.len() >= 5 && b[1] == b' ' && b[2] == b'[' && matches!(b[3], b' ' | b'x' | b'X') && b[4] == b']';
+        if task {
+            if shown {
+                // `- ` is hidden and `[ ]` drawn as a box.
+                prefix.push((if b[3] == b' ' { "☐" } else { "☑" }.into(), Face::Mono));
+            } else {
+                prefix.push((item[..1].into(), Face::Bold));
+                prefix.push((gap(1), Face::Body));
+                prefix.push((item[2..5].into(), Face::Mono));
+            }
+            prefix.push((gap(5), Face::Body));
+        } else {
+            prefix.push((if shown { "•".into() } else { item[..1].into() }, Face::Bold));
+            prefix.push((gap(1), Face::Body));
+        }
+    } else {
+        let digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 || !matches!(b.get(digits), Some(b'.' | b')')) {
+            return;
+        }
+        prefix.push((item[..digits + 1].into(), Face::Body));
+        prefix.push((gap(digits + 1), Face::Body));
+    }
+    prefix.retain(|(s, _)| !s.is_empty());
+    cx.d.hangs.push(Hang { line_start, prefix });
 }
 
 fn link(cx: &mut Ctx, r: Range<usize>, url: String) {
@@ -575,6 +635,23 @@ mod tests {
         assert_eq!(cover(None, Some(cat)), [false, false]);
         let d = decorate(text, None, Some(cat), false, &st(), &syntax, &|_| true);
         assert_eq!(concealed_text(text, &d), "Intro\n![cat](cat.png)\nSee  here\n");
+    }
+
+    #[test]
+    fn list_lines_record_their_prefix_as_drawn() {
+        let text = "- a\n  - [ ] b\n12. c\n> - d\n";
+        let prefixes = |sel| deco(text, sel).hangs.into_iter().map(|h| (h.line_start, h.prefix)).collect::<Vec<_>>();
+        let s = |s: &str, f| (s.to_owned(), f);
+        let rendered = vec![
+            (0, vec![s("•", Face::Bold), s(" ", Face::Body)]),
+            (4, vec![s("  ", Face::Body), s("☐", Face::Mono), s(" ", Face::Body)]),
+            (14, vec![s("12.", Face::Body), s(" ", Face::Body)]),
+        ];
+        assert_eq!(prefixes(None), rendered);
+        // The caret on the task shows its raw marker.
+        let mut raw = rendered.clone();
+        raw[1].1 = vec![s("  ", Face::Body), s("-", Face::Bold), s(" ", Face::Body), s("[ ]", Face::Mono), s(" ", Face::Body)];
+        assert_eq!(prefixes(Some((8, 8))), raw);
     }
 
     #[test]

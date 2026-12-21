@@ -9,7 +9,7 @@ use rune::{Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, Span, SurfaceFit, Tex
 use rune_kit::syntax::SyntaxTheme;
 
 use crate::app::{App, Editor, Media};
-use crate::live::{self, Decor, Widget};
+use crate::live::{self, Decor, Face, Widget};
 use crate::theme::Theme;
 use crate::ui::{icon_btn, icons};
 
@@ -42,7 +42,7 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .child(title_field(shown, t, ro))
         .child(tags_row(shown, t, ro))
         .child(body(s, shown, t, cx, ro))
-        .children(indent_probes(t));
+        .children(probes(t, &decor(s, shown, t), s.cfg.raw_editor));
     if !ro {
         column = column.child(backlinks(s, e, t));
     }
@@ -348,13 +348,14 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         .caret(t.accent, t.selected)
         .placeholder(if ro { "This version was empty." } else { "Start writing…  Type [[ to link a note, or drop an image here." }, t.faint)
         .strikes(d.strikes.clone())
-        .line_fills(d.fills.clone());
+        .line_fills(d.fills.clone())
+        .line_layouts(hang_layouts(&e.body.text, &d, cx));
     if ro {
         input = input.selectable(true).decorations(d.spans.clone()).replace_ranges(if raw { Vec::new() } else { d.replaced.clone() });
         if !raw {
             input = input.conceal(d.concealed.clone());
             for (n, emb) in d.embeds.iter().enumerate() {
-                input = input.line_widget_auto(emb.at, embed_widget(s, e, t, emb, n, width.max(200.0), indent_of(&e.body.text, emb.at, cx, t), false));
+                input = input.line_widget_auto(emb.at, embed_widget(s, e, t, emb, n, width.max(200.0), indent_of(&e.body.text, emb.at, cx), false));
             }
         }
         return input;
@@ -424,7 +425,7 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
     } else {
         input = input.conceal(concealed).replace_ranges(replaced);
         for (n, emb) in d.embeds.iter().enumerate() {
-            let w = embed_widget(s, e, t, emb, n, width.max(200.0), indent_of(&e.body.text, emb.at, cx, t), true);
+            let w = embed_widget(s, e, t, emb, n, width.max(200.0), indent_of(&e.body.text, emb.at, cx), true);
             input = input.line_widget_auto(emb.at, w);
         }
     }
@@ -469,30 +470,83 @@ fn follow_cue(
     true
 }
 
-/// Invisible texts in the body font whose laid-out widths give a space's and a tab's width, so
-/// an indented image can line up with its indented markup (see `indent_of`).
-fn indent_probes(t: &Theme) -> Vec<El> {
-    [("probe-x", "x"), ("probe-sp", "    x"), ("probe-tab", "\tx")]
-        .into_iter()
-        .map(|(k, s)| text(s).key(k).font(t.body).absolute(0.0, 0.0).opacity(0.0).inert())
+// Rune can't measure text directly, so widths of what the editor draws come from invisible
+// "probe" texts laid out in the same font: `s` followed by an `x`, less the `x` alone (so
+// trailing spaces count).
+
+fn face_style(t: &Theme, face: Face, raw: bool) -> TextStyle {
+    // The raw editor draws everything in the mono font.
+    let base = if raw { t.mono } else { t.body };
+    match face {
+        Face::Body => base,
+        Face::Bold => TextStyle { weight: 700.0, ..base },
+        Face::Mono => TextStyle { family: rune::Family::Mono, ..base },
+    }
+}
+
+fn probe_key(s: &str, face: Face) -> String {
+    format!("probe-{face:?}:{s}")
+}
+
+/// The probes for indentation (a space, a tab) and for every list marker in `d`.
+fn probes(t: &Theme, d: &Decor, raw: bool) -> Vec<El> {
+    let mut want: Vec<(String, Face)> = vec![(String::new(), Face::Body), (" ".into(), Face::Body), ("\t".into(), Face::Body)];
+    // Blank pieces add up from the space and tab probes; others need their own, and the `x`
+    // alone in their face.
+    for (s, face) in d.hangs.iter().flat_map(|h| &h.prefix).filter(|(s, _)| !is_blank(s)) {
+        for p in [(String::new(), *face), (s.clone(), *face)] {
+            if !want.contains(&p) {
+                want.push(p);
+            }
+        }
+    }
+    want.into_iter()
+        .map(|(s, face)| text(format!("{s}x")).key(probe_key(&s, face)).font(face_style(t, face, raw)).absolute(0.0, 0.0).opacity(0.0).inert())
         .collect()
+}
+
+fn is_blank(s: &str) -> bool {
+    s.bytes().all(|b| b == b' ' || b == b'\t')
+}
+
+/// The drawn width of `s` in `face`: spaces and tabs add up, other text is measured whole.
+/// `None` until its probe has been laid out.
+fn text_width(s: &str, face: Face, cx: &Cx<App>) -> Option<f32> {
+    let w = |s: &str, face: Face| cx.layout_with(&probe_key(s, face), |r| r[2]);
+    if is_blank(s) {
+        let x = w("", Face::Body)?;
+        let (space, tab) = ((w(" ", Face::Body)? - x).max(0.0), (w("\t", Face::Body)? - x).max(0.0));
+        return Some(s.chars().map(|c| if c == '\t' { tab } else { space }).sum());
+    }
+    Some((w(s, face)? - w("", face)?).max(0.0))
 }
 
 /// How far right the body text starts on the line holding byte `at`: the width of the line's
 /// leading spaces and tabs (up to `at`).
-fn indent_of(text: &str, at: usize, cx: &Cx<App>, t: &Theme) -> f32 {
-    let start = text[..at.min(text.len())].rfind('\n').map_or(0, |i| i + 1);
+fn indent_of(text: &str, at: usize, cx: &Cx<App>) -> f32 {
+    let start = text.as_bytes()[..at.min(text.len())].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
     let lead = &text[start..at.min(text.len())];
     let lead = &lead[..lead.len() - lead.trim_start_matches([' ', '\t']).len()];
-    if lead.is_empty() {
-        return 0.0;
+    if lead.is_empty() { 0.0 } else { text_width(lead, Face::Body, cx).unwrap_or(0.0) }
+}
+
+/// Per source line: a list item's wrapped lines start under its text, past the marker.
+fn hang_layouts(text: &str, d: &Decor, cx: &Cx<App>) -> Vec<rune::LineLayout> {
+    let mut out = Vec::new();
+    let (mut line, mut at) = (0, 0);
+    for h in &d.hangs {
+        if h.line_start < at {
+            continue;
+        }
+        line += text.as_bytes()[at..h.line_start].iter().filter(|&&b| b == b'\n').count();
+        at = h.line_start;
+        let Some(w) = h.prefix.iter().map(|(s, f)| text_width(s, *f, cx)).sum::<Option<f32>>() else { continue };
+        if out.len() <= line {
+            out.resize(line + 1, rune::LineLayout::default());
+        }
+        out[line].wrap_x = w;
     }
-    let w = |k: &str| cx.layout_with(k, |r| r[2]);
-    let (space, tab) = match (w("probe-x"), w("probe-sp"), w("probe-tab")) {
-        (Some(x), Some(sp), Some(tab)) if sp > x => ((sp - x) / 4.0, (tab - x).max(0.0)),
-        _ => (t.body.size * 0.28, t.body.size * 1.12),
-    };
-    lead.chars().map(|c| if c == '\t' { tab } else { space }).sum()
+    out
 }
 
 /// The widget for an embed: a rule, or an image or video. `interactive` is off for a read-only
