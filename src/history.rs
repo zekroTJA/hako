@@ -24,6 +24,20 @@ impl App {
     pub fn close_preview(&mut self) {
         self.history.selected = None;
         self.history.preview = None;
+        self.history.base = None;
+    }
+
+    /// The version listed before the picked one (the next older commit), if there is one.
+    fn base_rev(&self) -> Option<&Revision> {
+        let h = self.history.selected.as_ref()?;
+        let i = self.history.revs.iter().position(|r| &r.hash == h)?;
+        self.history.revs.get(i + 1)
+    }
+
+    /// The text of the version before the picked one, to diff against, once loaded.
+    pub fn diff_base(&self) -> Option<&str> {
+        let (of, text) = self.history.base.as_ref()?;
+        (self.history.selected.as_ref() == Some(of)).then_some(text.as_str())
     }
 
     /// The old version shown instead of the editor, if one is picked (and still belongs to the
@@ -125,13 +139,27 @@ impl App {
         self.flush();
         self.history.selected = Some(rev.hash.clone());
         self.history.preview = None;
+        self.history.base = None;
+        // The version before it too, for showing what this one changed.
+        let base = self.base_rev().cloned();
+        if base.is_none() {
+            self.history.base = Some((rev.hash.clone(), String::new()));
+        }
         if let Some(g) = &self.git_read {
             g.send(Job::Show {
-                root,
-                rel,
+                root: root.clone(),
+                rel: rel.clone(),
                 hash: rev.hash,
                 path: rev.path,
             });
+            if let Some(b) = base {
+                g.send(Job::Show {
+                    root,
+                    rel,
+                    hash: b.hash,
+                    path: b.path,
+                });
+            }
         }
     }
 
@@ -141,7 +169,17 @@ impl App {
             .of
             .as_ref()
             .is_some_and(|(r, n)| r == root && n == rel);
-        if !ours || self.history.selected.as_deref() != Some(hash) {
+        if !ours {
+            return;
+        }
+        if self.base_rev().is_some_and(|b| b.hash == hash)
+            && let Some(selected) = self.history.selected.clone()
+        {
+            let body = note::normalize_body(&NoteFile::parse(content).body);
+            self.history.base = Some((selected, body));
+            return;
+        }
+        if self.history.selected.as_deref() != Some(hash) {
             return;
         }
         let Some(sp) = self.space() else { return };

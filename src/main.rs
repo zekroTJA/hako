@@ -140,8 +140,13 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-fn on_mods(s: &mut App, m: rune::Mods, _: &mut Tx) {
+fn on_mods(s: &mut App, m: rune::Mods, tx: &mut Tx) {
+    let was = s.ctrl_held;
     s.ctrl_held = m.cmd;
+    if was != s.ctrl_held {
+        // Pressing Ctrl over a link shows its cue without moving the pointer first.
+        ui::editor::probe_link(s, tx);
+    }
 }
 
 fn on_close(s: &mut App, _: &mut Tx) {

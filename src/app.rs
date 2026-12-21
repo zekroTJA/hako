@@ -77,8 +77,12 @@ pub struct Editor {
     pub complete: Option<Complete>,
     /// Embedded media urls and the files they resolve to.
     pub embeds: HashMap<String, Option<PathBuf>>,
-    /// The body byte under the pointer, if any.
+    /// While Ctrl is held: a byte inside the link the pointer is on or near, if any.
     pub hover: Option<usize>,
+    /// The pointer over the body, in window points.
+    pub pointer: Option<(f32, f32)>,
+    /// The hit tests around the pointer in flight: their batch, and the offsets back so far.
+    pub probe: (u32, Vec<Option<usize>>),
     /// The embed (its byte offset) whose markup line its "show markdown" button revealed. Any
     /// other click in the note, or an edit, hides it again.
     pub peek: Option<usize>,
@@ -105,6 +109,8 @@ impl Editor {
             complete: None,
             embeds: HashMap::new(),
             hover: None,
+            pointer: None,
+            probe: (0, Vec::new()),
             peek: None,
             media_hover: None,
             resize: None,
@@ -188,6 +194,11 @@ pub struct HistoryUi {
     pub selected: Option<String>,
     /// The picked version, read-only, once loaded.
     pub preview: Option<Editor>,
+    /// Show what the picked version changed instead of the version itself.
+    pub diff: bool,
+    /// The text of the version before the picked one (empty when it's the first), once loaded:
+    /// (the picked commit, that text).
+    pub base: Option<(String, String)>,
     /// A restore is running on the git worker.
     pub restoring: bool,
 }

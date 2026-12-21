@@ -132,3 +132,8 @@ icon!(
     "hako-resize",
     r#"<path d="M13 6.5L6.5 13M13 10.25L10.25 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#
 );
+icon!(
+    DIFF,
+    "hako-diff",
+    r#"<path d="M8 2.75V7.75M5.5 5.25H10.5M5.5 11.5H10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="2.75" y="1.25" width="10.5" height="13.5" rx="2" stroke="currentColor" stroke-width="1.2" fill="none"/>"#
+);

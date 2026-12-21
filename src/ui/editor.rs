@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use rune::{
     Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon,
-    row, spacer, text, text_input,
+    rich, row, spacer, text, text_input,
 };
 use rune_kit::syntax::SyntaxTheme;
 use rune_kit::ScrollBar;
@@ -57,7 +57,11 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .gap(0.0)
         .child(title_field(shown, t, ro))
         .child(tags_row(shown, t, ro))
-        .child(body(s, shown, t, cx, ro))
+        .child(if ro && s.history.diff {
+            changes(s, shown, t)
+        } else {
+            body(s, shown, t, cx, ro)
+        })
         .children(probes(t, &decor(s, shown, t), s.cfg.raw_editor));
     if !ro {
         column = column.child(backlinks(s, e, t));
@@ -143,7 +147,21 @@ fn version_banner(s: &App, t: &Theme) -> Option<El> {
                 .help(crate::history::stamp(rev.time)),
         )
         .child(text(status).font(t.small()).color(t.faint))
-        .child(spacer())
+        .child(spacer());
+    if s.preview().is_some() && !s.history.restoring {
+        bar = bar.child(icon_btn(
+            t,
+            "history-diff",
+            &icons::DIFF,
+            if s.history.diff { "Show the version" } else { "Show what this version changed" },
+            s.history.diff,
+            |s: &mut App, tx: &mut Tx| {
+                tx.blur();
+                s.history.diff = !s.history.diff;
+            },
+        ));
+    }
+    bar = bar
         .child(crate::ui::button(
             t,
             "history-back",
@@ -168,6 +186,53 @@ fn version_banner(s: &App, t: &Theme) -> Option<El> {
         ));
     }
     Some(bar)
+}
+
+/// What the previewed version changed in the text, against the version before it: changed
+/// lines tinted, the changed words within them marked, and two lines of context around each
+/// change. The markdown shows as written.
+fn changes(s: &App, shown: &Editor, t: &Theme) -> El {
+    let note = |msg: &str| text(msg.to_owned()).font(t.body).color(t.faint).pt(4.0);
+    let Some(base) = s.diff_base() else {
+        return note("Loading…");
+    };
+    let file = rune_kit::diff::FileDiff::from_texts_with_context("note", base, &shown.body.text, 2);
+    if file.hunks.is_empty() {
+        return note("This version didn't change the text.");
+    }
+    let added = rune::color::hex("#3fa66b").expect("valid");
+    let mut list = col().key("version-diff").w_full().gap(0.0).pt(4.0);
+    for (i, h) in file.hunks.iter().enumerate() {
+        if i > 0 {
+            list = list.child(text("⋯").font(t.body).color(t.faint).px(10.0).py(2.0));
+        }
+        for (j, l) in h.lines.iter().enumerate() {
+            use rune_kit::diff::LineKind;
+            let (tint, mark, color) = match l.kind {
+                LineKind::Context => (None, " ", t.muted),
+                LineKind::Added => (Some(added), "+", t.text),
+                LineKind::Removed => (Some(t.danger), "−", t.text),
+            };
+            let words = match tint {
+                Some(c) => l.changes.iter().map(|r| Span::new(r.start, r.end).bg(c.alpha(0.3), 1.0)).collect(),
+                None => Vec::new(),
+            };
+            // An empty line keeps its height.
+            let content = if l.text.is_empty() { " ".to_owned() } else { l.text.clone() };
+            let mut line = row()
+                .key(format!("diff-{i}-{j}"))
+                .w_full()
+                .px(10.0)
+                .gap(10.0)
+                .child(text(mark).font(t.body).color(tint.unwrap_or(t.faint)).w(10.0))
+                .child(rich(content, words).font(t.body).color(color).grow(1.0).min_w(0.0));
+            if let Some(c) = tint {
+                line = line.fill(c.alpha(if t.dark { 0.16 } else { 0.1 }));
+            }
+            list = list.child(line);
+        }
+    }
+    list
 }
 
 /// The note's folder path; each segment reveals that folder in the sidebar.
@@ -551,9 +616,16 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         })
         .on_input_selection(|s: &mut App, _: &mut Tx| s.update_complete())
         .on_input_key(body_key)
-        .on_hover_offset(|s: &mut App, at: Option<usize>, _: &mut Tx| {
+        .on_pointer_move_local(|s: &mut App, p: rune::PointerEvent, tx: &mut Tx| {
             if let Some(e) = &mut s.editor {
-                e.hover = at;
+                e.pointer = Some((p.window_x, p.window_y));
+            }
+            probe_link(s, tx);
+        })
+        .on_hover_change(|s: &mut App, over: bool, _: &mut Tx| {
+            if !over && let Some(e) = &mut s.editor {
+                e.pointer = None;
+                e.hover = None;
             }
         })
         .on_input_press(|s: &mut App, p: &rune::InputPress, tx: &mut Tx| {
@@ -597,6 +669,86 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         }
     }
     input
+}
+
+/// How far around the pointer a link still counts as under it, in points.
+const LINK_PAD: f32 = 6.0;
+
+/// While Ctrl is held, finds the link under or near the pointer (`Editor::hover`). Rune's own
+/// hover offset only covers the glyphs themselves, so the gaps between lines and letters
+/// dropped the link and the cue flickered. Instead this hit-tests the pointer and points
+/// `LINK_PAD` to each side of it the way a click places the caret, and takes a link any of
+/// them lands in.
+pub fn probe_link(s: &mut App, tx: &mut Tx) {
+    let ctrl = s.ctrl_held;
+    let Some(e) = &mut s.editor else { return };
+    let Some((x, y)) = e.pointer.filter(|_| ctrl) else {
+        // Nothing to show: don't rebuild the view for every pointer move.
+        if e.hover.take().is_none() {
+            tx.live_only();
+        }
+        return;
+    };
+    // Further out to the left too: a point just past a link's end snaps to the caret position
+    // after it, which isn't inside it, so the padding there needs a point well inside.
+    let points = [
+        (x, y),
+        (x - LINK_PAD, y),
+        (x - 2.0 * LINK_PAD, y),
+        (x + LINK_PAD, y),
+        (x, y - LINK_PAD),
+        (x, y + LINK_PAD),
+    ];
+    e.probe = (e.probe.0.wrapping_add(1), Vec::new());
+    let batch = e.probe.0;
+    for (px, py) in points {
+        tx.text_offset_at("note-body", px, py, move |s: &mut App, at, tx| {
+            let Some(e) = &mut s.editor else { return };
+            if e.probe.0 != batch {
+                return;
+            }
+            e.probe.1.push(at);
+            if e.probe.1.len() < points.len() {
+                tx.live_only();
+                return;
+            }
+            let decor = e.decor.borrow();
+            let links = decor.as_ref().map(|(_, d)| d.links.as_slice()).unwrap_or(&[]);
+            // A caret position at a link's start or before its last character: on its label.
+            let hit = e.probe.1.iter().flatten().find_map(|&o| {
+                links
+                    .iter()
+                    .find(|l| l.kind != live::LinkKind::Task && l.range.start <= o && o < l.range.end)
+                    .map(|l| (l.range.start, o))
+            });
+            drop(decor);
+            let Some((link, o)) = hit else {
+                set_hover(e, None, tx);
+                return;
+            };
+            // Caret positions snap to the nearest line, even far below the text: the pointer
+            // has to be on (or within the padding of) the line the link was found on.
+            tx.text_line("note-body", o, move |s: &mut App, line, tx| {
+                let Some(e) = &mut s.editor else { return };
+                if e.probe.0 != batch {
+                    return;
+                }
+                let near = line.is_some_and(|l| {
+                    let [_, top, _, h] = l.rect;
+                    y >= top - LINK_PAD && y <= top + h + LINK_PAD
+                });
+                set_hover(e, near.then_some(link), tx);
+            });
+        });
+    }
+}
+
+/// Sets the link under the pointer, rebuilding the view only when it changed.
+fn set_hover(e: &mut Editor, hover: Option<usize>, tx: &mut Tx) {
+    if e.hover == hover {
+        tx.live_only();
+    }
+    e.hover = hover;
 }
 
 /// While Ctrl is held over a link: tint its label with the accent and show an open-link arrow
