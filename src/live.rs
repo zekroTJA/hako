@@ -106,13 +106,17 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    // Byte searches: `at` may sit inside a multi-byte character (e.g. `r.end - 1` after an `ä`),
+    // where slicing the `str` would panic. `\n` is one byte, so the results are char boundaries.
     fn line_start(&self, at: usize) -> usize {
-        self.text[..at.min(self.text.len())].rfind('\n').map_or(0, |i| i + 1)
+        let b = self.text.as_bytes();
+        b[..at.min(b.len())].iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1)
     }
 
     fn line_end(&self, at: usize) -> usize {
-        let at = at.min(self.text.len());
-        self.text[at..].find('\n').map_or(self.text.len(), |i| at + i)
+        let b = self.text.as_bytes();
+        let at = at.min(b.len());
+        b[at..].iter().position(|&c| c == b'\n').map_or(b.len(), |i| at + i)
     }
 
     /// Whether the caret or selection touches the lines of `r`: their markers show.
@@ -571,6 +575,15 @@ mod tests {
         assert_eq!(cover(None, Some(cat)), [false, false]);
         let d = decorate(text, None, Some(cat), false, &st(), &syntax, &|_| true);
         assert_eq!(concealed_text(text, &d), "Intro\n![cat](cat.png)\nSee  here\n");
+    }
+
+    #[test]
+    fn multi_byte_characters_in_lists_dont_panic() {
+        let text = "- Straße\n- schön ä\n  - [ ] Größe ö\n1. ü\n> zitat ä\n# Überschrift ß\n- 🌱\n";
+        for at in (0..=text.len()).filter(|&i| text.is_char_boundary(i)) {
+            deco(text, Some((at, at)));
+            deco(text, Some((0, at)));
+        }
     }
 
     #[test]
