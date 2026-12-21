@@ -471,6 +471,29 @@ impl Workspace {
         unreachable!()
     }
 
+    /// Writes media bytes (e.g. a pasted image) into `.assets` as `<stem>.<ext>`, or
+    /// `<stem>-2.<ext>`, …. The same bytes pasted twice reuse the first file.
+    pub fn import_bytes(&self, stem: &str, ext: &str, bytes: &[u8]) -> io::Result<String> {
+        let dir = self.root.join(ASSETS_DIR);
+        fs::create_dir_all(&dir)?;
+        let base = slugify(stem);
+        for n in 1.. {
+            let name = if n == 1 { format!("{base}.{ext}") } else { format!("{base}-{n}.{ext}") };
+            let dest = dir.join(&name);
+            if dest.exists() {
+                if fs::metadata(&dest).map(|m| m.len()).ok() == Some(bytes.len() as u64)
+                    && fs::read(&dest).is_ok_and(|b| b == bytes)
+                {
+                    return Ok(format!("{ASSETS_DIR}/{name}"));
+                }
+                continue;
+            }
+            fs::write(&dest, bytes)?;
+            return Ok(format!("{ASSETS_DIR}/{name}"));
+        }
+        unreachable!()
+    }
+
     /// The file a note's markdown url points at: relative to the note's folder, else to the
     /// workspace root.
     pub fn resolve_url(&self, note_rel: &str, url: &str) -> Option<PathBuf> {

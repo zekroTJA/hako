@@ -83,6 +83,13 @@ pub struct Editor {
     pub embeds: HashMap<String, Option<PathBuf>>,
     /// The body byte under the pointer, if any.
     pub hover: Option<usize>,
+    /// The embed (its byte offset) whose markup line its "show markdown" button revealed. Any
+    /// other click in the note, or an edit, hides it again.
+    pub peek: Option<usize>,
+    /// The embed whose image the pointer is on (it shows its buttons).
+    pub media_hover: Option<usize>,
+    /// An image being resized by its corner: the embed and its width so far.
+    pub resize: Option<(usize, f32)>,
 }
 
 impl Editor {
@@ -102,6 +109,9 @@ impl Editor {
             complete: None,
             embeds: HashMap::new(),
             hover: None,
+            peek: None,
+            media_hover: None,
+            resize: None,
         }
     }
 }
@@ -201,6 +211,8 @@ pub struct App {
     pub editor: Option<Editor>,
     pub main: Main,
     pub overlay: Overlay,
+    /// An image shown maximized over the window.
+    pub lightbox: Option<PathBuf>,
     pub search: SearchUi,
     pub add: AddUi,
     pub settings: SettingsUi,
@@ -237,6 +249,7 @@ impl App {
             editor: None,
             main: Main::Editor,
             overlay: Overlay::None,
+            lightbox: None,
             search: SearchUi { query: TextEdit::new(""), hits: Vec::new(), sel: 0, searcher: Searcher::default() },
             add: AddUi { name: TextEdit::new(""), url: TextEdit::new(""), error: None, busy: false },
             settings: SettingsUi { remote: TextEdit::new(""), accent: TextEdit::new(""), delay: TextEdit::new("") },

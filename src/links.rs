@@ -38,6 +38,20 @@ pub struct MdLink {
     pub url: String,
     pub text: String,
     pub image: bool,
+    /// An image's `|412` width suffix after the url (empty at the url's end when there's none).
+    pub width_range: Range<usize>,
+}
+
+/// Splits an image url's `|412` width suffix off: `("pic.png", Some(412))`.
+pub fn split_width(url: &str) -> (&str, Option<u32>) {
+    if let Some((u, w)) = url.rsplit_once('|')
+        && !w.is_empty()
+        && w.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(w) = w.parse()
+    {
+        return (u, Some(w));
+    }
+    (url, None)
 }
 
 /// Byte ranges of `src` that are code: fenced blocks (``` / ~~~) and inline backtick spans.
@@ -271,12 +285,19 @@ pub fn md_links_with(src: &str, code: &[Range<usize>]) -> Vec<MdLink> {
             (k..url_end, m + paren + 1)
         };
         let image = i > 0 && b[i - 1] == b'!';
+        let mut url_range = url_range;
+        let mut width_range = url_range.end..url_range.end;
+        if image && let (u, Some(_)) = split_width(&src[url_range.clone()]) {
+            width_range = url_range.start + u.len()..url_range.end;
+            url_range.end = width_range.start;
+        }
         out.push(MdLink {
             range: if image { i - 1..end } else { i..end },
             url: src[url_range.clone()].to_owned(),
             url_range,
             text: src[i + 1..close].to_owned(),
             image,
+            width_range,
         });
         i = end;
     }
@@ -448,6 +469,20 @@ mod tests {
         assert_eq!(l[2].url, "https://x.y/(z)");
         assert!(is_external(&l[2].url));
         assert!(!is_external(&l[0].url));
+    }
+
+    #[test]
+    fn image_width_suffix_is_kept_apart_from_the_url() {
+        let src = "![](.assets/x.png|412) [a](b|1)";
+        let l = md_links(src);
+        assert_eq!(l[0].url, ".assets/x.png");
+        assert_eq!(&src[l[0].width_range.clone()], "|412");
+        assert_eq!(l[1].url, "b|1");
+        assert_eq!(split_width("a|b|30"), ("a|b", Some(30)));
+        assert_eq!(split_width("a|"), ("a|", None));
+        // Renaming the asset keeps the width.
+        let out = rewrite_md_urls(src, |u| (u == ".assets/x.png").then(|| ".assets/y.png".into())).unwrap();
+        assert_eq!(out, "![](.assets/y.png|412) [a](b|1)");
     }
 
     #[test]

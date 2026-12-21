@@ -26,8 +26,9 @@ pub struct Style {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Widget {
-    /// An image or video, by its url as written.
-    Media { url: String, alt: String },
+    /// An image or video, by its url as written (without a `|412` width suffix), and the width
+    /// that suffix asks for.
+    Media { url: String, alt: String, width: Option<u32> },
     /// A thematic break (`---`).
     Rule,
 }
@@ -37,6 +38,9 @@ pub struct Embed {
     /// A byte offset on the line the widget sits under.
     pub at: usize,
     pub widget: Widget,
+    /// The widget covers its line (the markup is hidden and nothing else is on the line) rather
+    /// than sitting below it.
+    pub cover: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +98,8 @@ pub fn is_video(url: &str) -> bool {
 struct Ctx<'a> {
     text: &'a str,
     sel: Option<(usize, usize)>,
+    /// A byte on a line whose image markup shows anyway (its image's "show markdown" button).
+    peek: Option<usize>,
     raw: bool,
     st: &'a Style,
     d: Decor,
@@ -143,8 +149,8 @@ impl Ctx<'_> {
 /// Styling for `text` with the caret or selection at `sel` (`None` when the editor isn't
 /// focused, which hides every marker). `raw` keeps every character visible and only colours.
 /// `resolves` says whether a wiki link target names an existing note.
-pub fn decorate(text: &str, sel: Option<(usize, usize)>, raw: bool, st: &Style, syntax: &SyntaxTheme, resolves: &dyn Fn(&str) -> bool) -> Decor {
-    let mut cx = Ctx { text, sel, raw, st, d: Decor::default() };
+pub fn decorate(text: &str, sel: Option<(usize, usize)>, peek: Option<usize>, raw: bool, st: &Style, syntax: &SyntaxTheme, resolves: &dyn Fn(&str) -> bool) -> Decor {
+    let mut cx = Ctx { text, sel, peek, raw, st, d: Decor::default() };
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut code_ranges: Vec<Range<usize>> = Vec::new();
     let mut code_block: Option<(Range<usize>, Option<String>)> = None;
@@ -215,7 +221,7 @@ pub fn decorate(text: &str, sel: Option<(usize, usize)>, raw: bool, st: &Style, 
                 let end = cx.line_end(r.start);
                 cx.marker(r.start..end, hidden);
                 if hidden && !raw {
-                    cx.d.embeds.push(Embed { at: r.start, widget: Widget::Rule });
+                    cx.d.embeds.push(Embed { at: r.start, widget: Widget::Rule, cover: false });
                 }
             }
             Event::Start(Tag::Table(_)) => {
@@ -409,14 +415,20 @@ fn image(cx: &mut Ctx, r: Range<usize>, url: String) {
     let src = &cx.text[r.clone()];
     let alt = src.strip_prefix("![").and_then(|s| find_label_end(&format!("[{s}")).map(|e| s[..e - 1].to_owned())).unwrap_or_default();
     let line = cx.line_start(r.start)..cx.line_end(r.end);
-    let hidden = !cx.reveal_lines(&line);
+    let peeked = cx.peek.is_some_and(|p| line.start <= p && p <= line.end);
+    let hidden = !cx.reveal_lines(&line) && !peeked;
     if hidden && !cx.raw {
         cx.hide(r.clone());
     } else {
         cx.d.spans.push(Span::new(r.start, r.end).color(cx.st.faint));
     }
+    let (url, width) = links::split_width(&url);
+    let url = url.to_owned();
     if !cx.raw && !links::is_external(&url) {
-        cx.d.embeds.push(Embed { at: r.start, widget: Widget::Media { url, alt } });
+        // An image alone on its line takes the line's place until the caret or its button asks
+        // for the markup; one inside a paragraph sits below its line.
+        let alone = cx.text[line.clone()].trim() == src.trim();
+        cx.d.embeds.push(Embed { at: r.start, widget: Widget::Media { url, alt, width }, cover: hidden && alone });
     }
 }
 
@@ -499,7 +511,7 @@ mod tests {
 
     fn deco(text: &str, sel: Option<(usize, usize)>) -> Decor {
         let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
-        decorate(text, sel, false, &st(), &syntax, &|t| t == "Known")
+        decorate(text, sel, None, false, &st(), &syntax, &|t| t == "Known")
     }
 
     #[test]
@@ -538,9 +550,33 @@ mod tests {
         let d = deco(text, None);
         assert!(d.replaced.iter().any(|(_, s)| s == "•"));
         assert!(d.replaced.iter().any(|(_, s)| s == "☑"));
-        assert!(d.embeds.iter().any(|e| e.widget == Widget::Media { url: ".assets/cat.png".into(), alt: "cat".into() }));
+        assert!(d.embeds.iter().any(|e| e.widget == Widget::Media { url: ".assets/cat.png".into(), alt: "cat".into(), width: None }));
         assert!(d.embeds.iter().any(|e| e.widget == Widget::Rule));
         assert!(d.links.iter().any(|l| l.kind == LinkKind::Task));
+    }
+
+    #[test]
+    fn a_lone_image_covers_its_line_until_revealed() {
+        let text = "Intro\n![cat](cat.png)\nSee ![dog](dog.png) here\n";
+        let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
+        let cover = |sel, peek| {
+            let d = decorate(text, sel, peek, false, &st(), &syntax, &|_| true);
+            d.embeds.iter().map(|e| e.cover).collect::<Vec<_>>()
+        };
+        // Alone on its line: covers it. Inside a paragraph: sits below.
+        assert_eq!(cover(None, None), [true, false]);
+        // The caret on the line, or the image's button, shows the markup instead.
+        let cat = text.find("![cat").unwrap();
+        assert_eq!(cover(Some((cat + 2, cat + 2)), None), [false, false]);
+        assert_eq!(cover(None, Some(cat)), [false, false]);
+        let d = decorate(text, None, Some(cat), false, &st(), &syntax, &|_| true);
+        assert_eq!(concealed_text(text, &d), "Intro\n![cat](cat.png)\nSee  here\n");
+    }
+
+    #[test]
+    fn an_image_width_suffix_sets_its_width() {
+        let d = deco("![](.assets/cat.png|412)\n", None);
+        assert!(d.embeds.iter().any(|e| e.widget == Widget::Media { url: ".assets/cat.png".into(), alt: String::new(), width: Some(412) }));
     }
 
     #[test]
@@ -557,7 +593,7 @@ mod tests {
     fn raw_mode_hides_nothing() {
         let text = "# T **b** [[Known]]";
         let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
-        let d = decorate(text, None, true, &st(), &syntax, &|_| true);
+        let d = decorate(text, None, None, true, &st(), &syntax, &|_| true);
         assert!(d.concealed.is_empty() && d.replaced.is_empty() && d.embeds.is_empty());
     }
 

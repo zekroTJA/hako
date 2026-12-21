@@ -166,22 +166,60 @@ impl App {
                 }
             }
         }
-        if !inserted.is_empty() {
-            let (a, _) = e.body.range();
-            let text = &e.body.text;
-            let at_line_start = a == 0 || text.as_bytes()[a - 1] == b'\n';
-            let mut s = String::new();
-            if !at_line_start {
-                s.push('\n');
-            }
-            s.push_str(&inserted.join("\n"));
-            s.push('\n');
-            e.body.insert(&s);
-            self.body_changed(tx);
-        }
+        self.insert_embeds(&inserted, tx);
         if skipped > 0 {
             self.toast(format!("Only images and videos can be embedded ({skipped} skipped)"), true);
         }
+    }
+
+    /// Writes an image's width into its markup: `![](pic.png|412)`. `at` is where the image's
+    /// `![` starts.
+    pub fn set_image_width(&mut self, at: usize, width: u32, tx: &mut Tx) {
+        let Some(e) = &mut self.editor else { return };
+        let Some(l) = crate::links::md_links(&e.body.text).into_iter().find(|l| l.image && l.range.start == at) else { return };
+        let r = l.width_range;
+        let new = format!("|{width}");
+        if e.body.text[r.clone()] == new {
+            return;
+        }
+        let (anchor, focus) = (e.body.anchor, e.body.focus);
+        let shift = |p: usize| if p >= r.end { p + new.len() - r.len() } else { p.min(r.start) };
+        e.body.set_selection(r.start, r.end);
+        e.body.insert(&new);
+        e.body.set_selection(shift(anchor), shift(focus));
+        self.body_changed(tx);
+    }
+
+    /// Saves a pasted image to `.assets` and embeds it at the caret.
+    pub fn paste_image(&mut self, png: &[u8], tx: &mut Tx) {
+        let Some(ai) = self.active else { return };
+        let Some(e) = &self.editor else { return };
+        match self.spaces[ai].ws.import_bytes("pasted-image", "png", png) {
+            Ok(asset) => {
+                let url = relative_url(workspace::parent_of(&e.rel), &asset);
+                self.insert_embeds(&[format!("![image]({url})")], tx);
+            }
+            Err(err) => self.toast(format!("Couldn't save the pasted image: {err}"), true),
+        }
+    }
+
+    /// Inserts embed lines at the caret, each on its own line.
+    fn insert_embeds(&mut self, lines: &[String], tx: &mut Tx) {
+        let Some(e) = &mut self.editor else { return };
+        if lines.is_empty() {
+            return;
+        }
+        let (a, _) = e.body.range();
+        let text = &e.body.text;
+        let at_line_start = a == 0 || text.as_bytes()[a - 1] == b'\n';
+        let mut s = String::new();
+        if !at_line_start {
+            s.push('\n');
+        }
+        s.push_str(&lines.join("\n"));
+        s.push('\n');
+        e.body.insert(&s);
+        self.body_changed(tx);
     }
 
     pub fn delete_note(&mut self, rel: &str, tx: &mut Tx) {

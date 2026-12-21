@@ -40,6 +40,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(o) = overlay(s, &t, cx) {
         root = root.child(o);
     }
+    if let Some(l) = lightbox(s, cx) {
+        root = root.child(l);
+    }
     if let Some(toast) = &s.toast {
         root = root.child(
             row()
@@ -435,6 +438,30 @@ fn overlay(s: &App, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
     };
     let _ = cx;
     Some(scrim(t, card, true))
+}
+
+/// A maximized image over the darkened window, fitted to it. A click or Escape closes it.
+fn lightbox(s: &App, cx: &mut Cx<App>) -> Option<El> {
+    let p = s.lightbox.as_ref()?;
+    let Some(crate::app::Media::Image(img)) = s.media.get(p) else { return None };
+    let [vw, vh] = cx.layout_with("root", |r| [r[2], r[3]]).unwrap_or([1180.0, 760.0]);
+    let [iw, ih] = img.intrinsic_size().map_or([vw, vh], |[w, h]| [w.max(1.0), h.max(1.0)]);
+    let scale = ((vw - 96.0) / iw).min((vh - 96.0) / ih).max(0.01);
+    let close = |s: &mut App| s.lightbox = None;
+    Some(
+        col()
+            .key("lightbox")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .center()
+            .fill(rune::Color::BLACK.alpha(0.88))
+            .modal(true, close)
+            .on_escape(move |s: &mut App, _| close(s))
+            .on_press(close)
+            .cursor(rune::Cursor::ZoomOut)
+            .child(el().key("lightbox-img").size(iw * scale, ih * scale).radius(6.0).pixels(img.pixels()).role("img").inert()),
+    )
 }
 
 /// A centred modal card over a dimmed window; Escape or a click outside closes it.

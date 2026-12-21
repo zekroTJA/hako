@@ -3,6 +3,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::path::PathBuf;
 
 use rune::{Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon, row, spacer, text, text_input};
 use rune_kit::syntax::SyntaxTheme;
@@ -40,7 +41,8 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .gap(0.0)
         .child(title_field(shown, t, ro))
         .child(tags_row(shown, t, ro))
-        .child(body(s, shown, t, cx, ro));
+        .child(body(s, shown, t, cx, ro))
+        .children(indent_probes(t));
     if !ro {
         column = column.child(backlinks(s, e, t));
     }
@@ -306,9 +308,11 @@ fn add_tags(s: &mut App, tx: &mut Tx) {
 fn decor(s: &App, e: &Editor, t: &Theme) -> Rc<Decor> {
     let raw = s.cfg.raw_editor;
     let sel = if e.body.focused { Some(e.body.range()) } else { None };
+    let peek = e.peek;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     e.body.text.hash(&mut h);
     sel.hash(&mut h);
+    peek.hash(&mut h);
     raw.hash(&mut h);
     t.dark.hash(&mut h);
     s.cfg.accent.hash(&mut h);
@@ -322,7 +326,7 @@ fn decor(s: &App, e: &Editor, t: &Theme) -> Rc<Decor> {
     }
     let syntax = SyntaxTheme::from_kit(&t.kit);
     let resolves = |target: &str| s.space().is_some_and(|sp| sp.ws.resolve(target).is_some());
-    let d = Rc::new(live::decorate(&e.body.text, sel, raw, &t.live_style(), &syntax, &resolves));
+    let d = Rc::new(live::decorate(&e.body.text, sel, peek, raw, &t.live_style(), &syntax, &resolves));
     *e.decor.borrow_mut() = Some((key, d.clone()));
     d
 }
@@ -350,7 +354,7 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         if !raw {
             input = input.conceal(d.concealed.clone());
             for (n, emb) in d.embeds.iter().enumerate() {
-                input = input.line_widget_auto(emb.at, embed_widget(s, e, t, &emb.widget, n, width.max(200.0)));
+                input = input.line_widget_auto(emb.at, embed_widget(s, e, t, emb, n, width.max(200.0), indent_of(&e.body.text, emb.at, cx, t), false));
             }
         }
         return input;
@@ -358,6 +362,20 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
     input = input
         .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.body))
         .on_input_paste(|s: &mut App, content: &rune::ClipboardContent, tx: &mut Tx| {
+            // Copied media files and images are saved to `.assets` and embedded at the caret.
+            let is_media = |p: &std::path::PathBuf| {
+                p.extension().is_some_and(|x| crate::live::MEDIA_EXTS.contains(&x.to_string_lossy().to_lowercase().as_str()))
+            };
+            if content.files().iter().any(is_media) {
+                let files = content.files().to_vec();
+                s.drop_files(&files, tx);
+                return true;
+            }
+            // Office apps put a picture of copied text next to it; that pastes as text.
+            if let Some(img) = content.image().filter(|_| content.text().trim().is_empty()) {
+                s.paste_image(img.png(), tx);
+                return true;
+            }
             // A url pasted over selected text links the text.
             let Some(e) = &mut s.editor else { return false };
             let Some(c) = crate::links::link_paste(&e.body.text, (e.body.anchor, e.body.focus), content.text()) else { return false };
@@ -367,7 +385,13 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             s.body_changed(tx);
             true
         })
-        .on_input_change(|s: &mut App, tx: &mut Tx| s.body_changed(tx))
+        .on_input_change(|s: &mut App, tx: &mut Tx| {
+            // Offsets move with the edit: an image's revealed markup hides again.
+            if let Some(e) = &mut s.editor {
+                e.peek = None;
+            }
+            s.body_changed(tx)
+        })
         .on_input_selection(|s: &mut App, _: &mut Tx| s.update_complete())
         .on_input_key(body_key)
         .on_hover_offset(|s: &mut App, at: Option<usize>, _: &mut Tx| {
@@ -377,7 +401,10 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         })
         .on_input_press(|s: &mut App, p: &rune::InputPress, tx: &mut Tx| {
             // Ctrl+click follows a link; a plain click on a checkbox ticks it. Anything else
-            // places the caret as usual.
+            // places the caret as usual. Any click hides an image's revealed markup line.
+            if let Some(e) = &mut s.editor {
+                e.peek = None;
+            }
             let m = p.mods();
             if p.clicks() != 1 || m.shift || m.alt {
                 return false;
@@ -397,7 +424,7 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
     } else {
         input = input.conceal(concealed).replace_ranges(replaced);
         for (n, emb) in d.embeds.iter().enumerate() {
-            let w = embed_widget(s, e, t, &emb.widget, n, width.max(200.0));
+            let w = embed_widget(s, e, t, emb, n, width.max(200.0), indent_of(&e.body.text, emb.at, cx, t), true);
             input = input.line_widget_auto(emb.at, w);
         }
     }
@@ -442,67 +469,234 @@ fn follow_cue(
     true
 }
 
-fn embed_widget(s: &App, e: &Editor, t: &Theme, w: &Widget, n: usize, width: f32) -> El {
+/// Invisible texts in the body font whose laid-out widths give a space's and a tab's width, so
+/// an indented image can line up with its indented markup (see `indent_of`).
+fn indent_probes(t: &Theme) -> Vec<El> {
+    [("probe-x", "x"), ("probe-sp", "    x"), ("probe-tab", "\tx")]
+        .into_iter()
+        .map(|(k, s)| text(s).key(k).font(t.body).absolute(0.0, 0.0).opacity(0.0).inert())
+        .collect()
+}
+
+/// How far right the body text starts on the line holding byte `at`: the width of the line's
+/// leading spaces and tabs (up to `at`).
+fn indent_of(text: &str, at: usize, cx: &Cx<App>, t: &Theme) -> f32 {
+    let start = text[..at.min(text.len())].rfind('\n').map_or(0, |i| i + 1);
+    let lead = &text[start..at.min(text.len())];
+    let lead = &lead[..lead.len() - lead.trim_start_matches([' ', '\t']).len()];
+    if lead.is_empty() {
+        return 0.0;
+    }
+    let w = |k: &str| cx.layout_with(k, |r| r[2]);
+    let (space, tab) = match (w("probe-x"), w("probe-sp"), w("probe-tab")) {
+        (Some(x), Some(sp), Some(tab)) if sp > x => ((sp - x) / 4.0, (tab - x).max(0.0)),
+        _ => (t.body.size * 0.28, t.body.size * 1.12),
+    };
+    lead.chars().map(|c| if c == '\t' { tab } else { space }).sum()
+}
+
+/// The widget for an embed: a rule, or an image or video. `interactive` is off for a read-only
+/// old version, which has no buttons or resize corner.
+#[allow(clippy::too_many_arguments)]
+fn embed_widget(s: &App, e: &Editor, t: &Theme, emb: &live::Embed, n: usize, width: f32, indent: f32, interactive: bool) -> El {
     let key = format!("embed-{n}");
-    match w {
+    match &emb.widget {
         Widget::Rule => row().key(key).w_full().h(22.0).items_center().child(el().w_full().h(1.0).fill(t.border.alpha(0.9))),
-        Widget::Media { url, alt } => {
+        Widget::Media { url, alt, width: asked } => {
+            let at = emb.at;
+            // Lined up with its indented markup, and no wider than what's left of the column.
+            let width = (width - indent).max(48.0);
             let path = e.embeds.get(url).cloned().flatten();
             let media = path.as_ref().and_then(|p| s.media.get(p));
-            let frame = col().key(key.clone()).w_full().py(8.0);
-            match media {
-                Some(Media::Image(img)) => {
-                    let (iw, ih) = img.intrinsic_size().map_or((width, width * 0.5), |[w, h]| (w.max(1.0), h.max(1.0)));
-                    let w = iw.min(width);
-                    let h = w * ih / iw;
-                    frame.child(el().key(format!("{key}-img")).size(w, h).radius(6.0).pixels(img.pixels()).label(alt.clone()).role("img"))
-                }
-                Some(Media::Video(player)) => {
-                    let w = width.min(640.0);
-                    let playing = player.is_playing();
-                    let p = path.clone();
-                    let video = el()
-                        .key(format!("{key}-video"))
-                        .size(w, w * 9.0 / 16.0)
-                        .radius(8.0)
-                        .fill(rune::Color::BLACK)
-                        .clip_rounded(8.0)
-                        .video(player, SurfaceFit::Fit)
-                        .center()
-                        .label(alt.clone())
-                        .child(
-                            row()
-                                .key(format!("{key}-play"))
-                                .role("button")
-                                .label(if playing { "Pause" } else { "Play" })
-                                .size(44.0, 44.0)
-                                .center()
-                                .radius(22.0)
-                                .fill(rune::Color::BLACK.alpha(if playing { 0.0 } else { 0.45 }))
-                                .hover_fill(rune::Color::BLACK.alpha(0.55))
-                                .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 18.0).color(rune::Color::WHITE.alpha(if playing { 0.0 } else { 1.0 })))
-                                .on_press(move |s: &mut App| {
-                                    if let Some(Media::Video(pl)) = p.as_ref().and_then(|p| s.media.get(p)) {
-                                        if pl.is_playing() { pl.pause() } else { pl.play() }
-                                    }
-                                }),
-                        );
-                    frame.child(video)
-                }
-                Some(Media::Missing) | None if path.as_ref().is_none_or(|p| !p.exists()) => frame.child(
-                    row()
-                        .h(36.0)
-                        .px(12.0)
-                        .gap(8.0)
-                        .items_center()
-                        .radius(8.0)
-                        .border(1.0, t.border)
-                        .child(icon(&icons::IMAGE, 15.0).color(t.faint))
-                        .child(text(format!("Missing file: {url}")).font(t.small()).color(t.faint).truncate()),
-                ),
-                _ => frame.child(el().w(width.min(320.0)).h(120.0).radius(6.0).fill(t.code_bg)),
+            // Mid-resize, the width being dragged to; else the one the markup asks for.
+            let asked = e.resize.filter(|r| r.0 == at).map(|r| r.1).or(asked.map(|w| w as f32));
+            let (child, w, h) = media_el(t, &key, url, alt, path.as_ref(), media, width, asked);
+            let mut child = child;
+            let image = matches!(media, Some(Media::Image(_)));
+            let video = matches!(media, Some(Media::Video(_)));
+            if interactive && (image || video) {
+                child = media_frame(e, &key, at, child, w, h, width, image.then(|| path.clone()).flatten());
+            }
+            if let Some(p) = path.clone().filter(|p| p.exists()) {
+                child = child.on_secondary_press(move |_: &mut App, press, tx: &mut Tx| media_menu(&p, video, press, tx));
+            }
+            if emb.cover {
+                // Drawn over its (hidden, empty) markup line, so the image follows the text above
+                // without a gap: one line less is reserved below it, and it's pulled up by a line.
+                let line = t.body.line_height;
+                col().key(key).w_full().h((h + 8.0 - line).max(1.0)).child(child.absolute(indent, -line))
+            } else {
+                col().key(key).w_full().pl(indent).pt(4.0).pb(8.0).child(child)
             }
         }
+    }
+}
+
+/// An image or video with its controls, shown while the pointer is on it: top left, a button
+/// that shows the markdown line above it and (for an image) one that maximizes it; bottom
+/// right, for an image, a corner that resizes it. `image` is the image's file.
+#[allow(clippy::too_many_arguments)]
+fn media_frame(e: &Editor, key: &str, at: usize, media: El, w: f32, h: f32, column: f32, image: Option<PathBuf>) -> El {
+    let shown = e.peek == Some(at);
+    let resizing = e.resize.is_some_and(|r| r.0 == at);
+    let controls = e.media_hover == Some(at) || shown || resizing;
+    let mut frame = col()
+        .key(format!("{key}-frame"))
+        .size(w, h)
+        .child(media)
+        .on_hover_change(move |s: &mut App, over: bool, _: &mut Tx| {
+            if let Some(e) = &mut s.editor {
+                if over {
+                    e.media_hover = Some(at);
+                } else if e.media_hover == Some(at) {
+                    e.media_hover = None;
+                }
+            }
+        });
+    if !controls {
+        return frame;
+    }
+    let btn = |k: &str, glyph: &'static rune::Icon, help: &str, on: bool| {
+        row()
+            .key(format!("{key}-{k}"))
+            .role("button")
+            .label(help.to_owned())
+            .help(help.to_owned())
+            .size(28.0, 28.0)
+            .center()
+            .radius(7.0)
+            .fill(if on { rune::Color::BLACK.alpha(0.78) } else { rune::Color::BLACK.alpha(0.5) })
+            .hover_fill(rune::Color::BLACK.alpha(0.72))
+            .cursor(rune::Cursor::Pointer)
+            .child(icon(glyph, 15.0).color(rune::Color::WHITE))
+    };
+    let mut bar = row().gap(6.0).child(btn("markup", &icons::CODE, if shown { "Hide markdown" } else { "Show markdown" }, shown).on_press(
+        move |s: &mut App, _: &mut Tx| {
+            if let Some(e) = &mut s.editor {
+                e.peek = if e.peek == Some(at) { None } else { Some(at) };
+            }
+        },
+    ));
+    if let Some(p) = image.clone() {
+        bar = bar.child(btn("max", &icons::MAXIMIZE, "Maximize", false).on_press(move |s: &mut App, _: &mut Tx| s.lightbox = Some(p.clone())));
+    }
+    frame = frame.child(bar.absolute(8.0, 8.0));
+    if image.is_some() {
+        // Dragging the corner sets the width; letting go writes it into the markup (`|412`).
+        let handle = row()
+            .key(format!("{key}-resize"))
+            .role("slider")
+            .label("Resize image")
+            .size(22.0, 22.0)
+            .center()
+            .radius(6.0)
+            .fill(rune::Color::BLACK.alpha(0.5))
+            .hover_fill(rune::Color::BLACK.alpha(0.72))
+            .cursor(rune::Cursor::ResizeNwse)
+            .child(icon(&icons::RESIZE, 13.0).color(rune::Color::WHITE))
+            .on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| {
+                let Some(e) = &mut s.editor else { return };
+                match d.phase {
+                    rune::Phase::Down => {
+                        d.data = w;
+                        e.resize = Some((at, w));
+                    }
+                    rune::Phase::Move => e.resize = Some((at, (d.data + d.dx).clamp(48.0, column))),
+                    rune::Phase::Up => {
+                        let done = e.resize.take();
+                        if !d.cancelled()
+                            && let Some((_, nw)) = done
+                        {
+                            s.set_image_width(at, nw.round() as u32, tx);
+                        }
+                    }
+                }
+            });
+        frame = frame.child(handle.absolute(w - 28.0, h - 28.0));
+    }
+    frame
+}
+
+/// Right-click on an embedded image or video.
+fn media_menu(path: &std::path::Path, video: bool, press: rune::PointerPress, tx: &mut Tx) {
+    let menu = rune::PopupMenu::new()
+        .item(rune::PopupItem::new("open", if video { "Open video" } else { "Open image" }))
+        .item(rune::PopupItem::new("folder", "Open containing folder"));
+    // Rebuilt from components so it uses native separators (Explorer's /select needs them).
+    let path: std::path::PathBuf = path.components().collect();
+    tx.popup_menu(menu, press, move |_: &mut App, picked, tx: &mut Tx| match picked {
+        // In the system's default viewer.
+        Some("open") => {
+            let _ = tx.open_path(&path);
+        }
+        // The assets folder in the file manager, with this file selected.
+        Some("folder") => {
+            let _ = tx.reveal_path(&path);
+        }
+        _ => {}
+    });
+}
+
+/// An embed's image or video (or a placeholder), and its size. An image is `asked` points wide
+/// (else its own width), and never wider than the column.
+#[allow(clippy::too_many_arguments)]
+fn media_el(t: &Theme, key: &str, url: &str, alt: &str, path: Option<&PathBuf>, media: Option<&Media>, width: f32, asked: Option<f32>) -> (El, f32, f32) {
+    let alt = alt.to_owned();
+    match media {
+        Some(Media::Image(img)) => {
+            let (iw, ih) = img.intrinsic_size().map_or((width, width * 0.5), |[w, h]| (w.max(1.0), h.max(1.0)));
+            let w = asked.unwrap_or(iw).min(width).max(1.0);
+            let h = w * ih / iw;
+            (el().key(format!("{key}-img")).size(w, h).radius(6.0).pixels(img.pixels()).label(alt).role("img"), w, h)
+        }
+        Some(Media::Video(player)) => {
+            let w = width.min(640.0);
+            let playing = player.is_playing();
+            let p = path.cloned();
+            let video = el()
+                .key(format!("{key}-video"))
+                .size(w, w * 9.0 / 16.0)
+                .radius(8.0)
+                .fill(rune::Color::BLACK)
+                .clip_rounded(8.0)
+                .video(player, SurfaceFit::Fit)
+                .center()
+                .label(alt.clone())
+                .child(
+                    row()
+                        .key(format!("{key}-play"))
+                        .role("button")
+                        .label(if playing { "Pause" } else { "Play" })
+                        .size(44.0, 44.0)
+                        .center()
+                        .radius(22.0)
+                        .fill(rune::Color::BLACK.alpha(if playing { 0.0 } else { 0.45 }))
+                        .hover_fill(rune::Color::BLACK.alpha(0.55))
+                        .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 18.0).color(rune::Color::WHITE.alpha(if playing { 0.0 } else { 1.0 })))
+                        .on_press(move |s: &mut App| {
+                            if let Some(Media::Video(pl)) = p.as_ref().and_then(|p| s.media.get(p)) {
+                                if pl.is_playing() { pl.pause() } else { pl.play() }
+                            }
+                        }),
+                );
+            (video, w, w * 9.0 / 16.0)
+        }
+        Some(Media::Missing) | None if path.is_none_or(|p| !p.exists()) => (
+            row()
+                .key(format!("{key}-missing"))
+                .w_full()
+                .h(36.0)
+                .px(12.0)
+                .gap(8.0)
+                .items_center()
+                .radius(8.0)
+                .border(1.0, t.border)
+                .child(icon(&icons::IMAGE, 15.0).color(t.faint))
+                .child(text(format!("Missing file: {url}")).font(t.small()).color(t.faint).truncate()),
+            width,
+            36.0,
+        ),
+        _ => (el().key(format!("{key}-loading")).w(width.min(320.0)).h(120.0).radius(6.0).fill(t.code_bg), width.min(320.0), 120.0),
     }
 }
 

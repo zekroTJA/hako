@@ -107,6 +107,9 @@ Useful element keys:
 - `welcome-open` and `add-open` are the "Open folder" buttons.
 - `toggle-history` opens the history panel; `rev-current` and `rev-<first 10 hash chars>` are its
   entries; `history-restore` and `history-back` are the preview banner's buttons.
+- `embed-<n>` is the note's n-th embed (images and `---` rules count). An image's buttons show
+  while the pointer is on it (`move` there first): `embed-<n>-markup` toggles its markdown line,
+  `embed-<n>-max` opens the `lightbox`, and `embed-<n>-resize` is the corner to `drag`.
 
 Find others by searching `src/ui` for `.key(`.
 

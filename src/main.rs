@@ -51,6 +51,9 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let m = ev.mods;
     if ev.key == Key::Escape {
+        if s.lightbox.take().is_some() {
+            return true;
+        }
         if !matches!(s.overlay, Overlay::None) {
             s.overlay = Overlay::None;
             return true;
