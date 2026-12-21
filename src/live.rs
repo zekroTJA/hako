@@ -362,6 +362,12 @@ fn list_item(cx: &mut Ctx, r: Range<usize>) {
     let text = &cx.text[r.clone()];
     let b = text.as_bytes();
     let Some(&first) = b.first() else { return };
+    // An item that starts on its parent's line (`- 30. Geburtstag`, `- - x`) is just text:
+    // only indentation and quote markers may come before a marker.
+    let line_start = cx.line_start(r.start);
+    if !cx.text[line_start..r.start].bytes().all(|c| matches!(c, b' ' | b'\t' | b'>')) {
+        return;
+    }
     let line = r.start..cx.line_end(r.start);
     let hidden = !cx.reveal_lines(&line);
     hang(cx, r.start, hidden && !cx.raw);
@@ -652,6 +658,17 @@ mod tests {
         let mut raw = rendered.clone();
         raw[1].1 = vec![s("  ", Face::Body), s("-", Face::Bold), s(" ", Face::Body), s("[ ]", Face::Mono), s(" ", Face::Body)];
         assert_eq!(prefixes(Some((8, 8))), raw);
+    }
+
+    #[test]
+    fn a_number_after_a_bullet_is_text() {
+        let text = "- 30. Geburtstag\n- - x\n> 1. quoted\n";
+        let d = deco(text, None);
+        // Only the bullet is styled on its line, not `30.` or the second `-`.
+        assert!(!d.spans.iter().any(|s| s.start == 2 || s.start == 19));
+        assert_eq!(d.hangs.iter().map(|h| h.line_start).collect::<Vec<_>>(), vec![0, 17]);
+        // A numbered item after a quote marker is still one.
+        assert!(d.spans.iter().any(|s| s.start == 25 && s.end == 27));
     }
 
     #[test]
