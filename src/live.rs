@@ -28,7 +28,11 @@ pub struct Style {
 pub enum Widget {
     /// An image or video, by its url as written (without a `|412` width suffix), and the width
     /// that suffix asks for.
-    Media { url: String, alt: String, width: Option<u32> },
+    Media {
+        url: String,
+        alt: String,
+        width: Option<u32>,
+    },
     /// A thematic break (`---`).
     Rule,
 }
@@ -91,7 +95,9 @@ pub struct Hang {
 impl Decor {
     /// The link or task marker at byte `at`.
     pub fn link_at(&self, at: usize) -> Option<&LinkHit> {
-        self.links.iter().find(|l| l.range.start <= at && at <= l.range.end)
+        self.links
+            .iter()
+            .find(|l| l.range.start <= at && at <= l.range.end)
     }
 }
 
@@ -105,7 +111,9 @@ pub fn heading_size(level: u8, body: f32) -> f32 {
     }
 }
 
-pub const MEDIA_EXTS: [&str; 12] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "mp4", "mov", "webm", "m4v"];
+pub const MEDIA_EXTS: [&str; 12] = [
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "mp4", "mov", "webm", "m4v",
+];
 pub const VIDEO_EXTS: [&str; 4] = ["mp4", "mov", "webm", "m4v"];
 
 pub fn is_video(url: &str) -> bool {
@@ -128,19 +136,28 @@ impl Ctx<'_> {
     // where slicing the `str` would panic. `\n` is one byte, so the results are char boundaries.
     fn line_start(&self, at: usize) -> usize {
         let b = self.text.as_bytes();
-        b[..at.min(b.len())].iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1)
+        b[..at.min(b.len())]
+            .iter()
+            .rposition(|&c| c == b'\n')
+            .map_or(0, |i| i + 1)
     }
 
     fn line_end(&self, at: usize) -> usize {
         let b = self.text.as_bytes();
         let at = at.min(b.len());
-        b[at..].iter().position(|&c| c == b'\n').map_or(b.len(), |i| at + i)
+        b[at..]
+            .iter()
+            .position(|&c| c == b'\n')
+            .map_or(b.len(), |i| at + i)
     }
 
     /// Whether the caret or selection touches the lines of `r`: their markers show.
     fn reveal_lines(&self, r: &Range<usize>) -> bool {
         let Some((a, b)) = self.sel else { return false };
-        let (s, e) = (self.line_start(r.start), self.line_end(r.end.saturating_sub(1).max(r.start)));
+        let (s, e) = (
+            self.line_start(r.start),
+            self.line_end(r.end.saturating_sub(1).max(r.start)),
+        );
         a <= e && b >= s
     }
 
@@ -163,7 +180,9 @@ impl Ctx<'_> {
         if hidden && !self.raw {
             self.d.concealed.push(r);
         } else {
-            self.d.spans.push(Span::new(r.start, r.end).color(self.st.faint));
+            self.d
+                .spans
+                .push(Span::new(r.start, r.end).color(self.st.faint));
         }
     }
 }
@@ -171,8 +190,23 @@ impl Ctx<'_> {
 /// Styling for `text` with the caret or selection at `sel` (`None` when the editor isn't
 /// focused, which hides every marker). `raw` keeps every character visible and only colours.
 /// `resolves` says whether a wiki link target names an existing note.
-pub fn decorate(text: &str, sel: Option<(usize, usize)>, peek: Option<usize>, raw: bool, st: &Style, syntax: &SyntaxTheme, resolves: &dyn Fn(&str) -> bool) -> Decor {
-    let mut cx = Ctx { text, sel, peek, raw, st, d: Decor::default() };
+pub fn decorate(
+    text: &str,
+    sel: Option<(usize, usize)>,
+    peek: Option<usize>,
+    raw: bool,
+    st: &Style,
+    syntax: &SyntaxTheme,
+    resolves: &dyn Fn(&str) -> bool,
+) -> Decor {
+    let mut cx = Ctx {
+        text,
+        sel,
+        peek,
+        raw,
+        st,
+        d: Decor::default(),
+    };
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut code_ranges: Vec<Range<usize>> = Vec::new();
     let mut code_block: Option<(Range<usize>, Option<String>)> = None;
@@ -183,7 +217,11 @@ pub fn decorate(text: &str, sel: Option<(usize, usize)>, peek: Option<usize>, ra
             Event::Start(Tag::Emphasis) => inline_pair(&mut cx, r, 1, |s| s.italic()),
             Event::Start(Tag::Strong) => inline_pair(&mut cx, r, 2, |s| s.bold()),
             Event::Start(Tag::Strikethrough) => {
-                let n = text[r.clone()].bytes().take_while(|&b| b == b'~').count().clamp(1, 2);
+                let n = text[r.clone()]
+                    .bytes()
+                    .take_while(|&b| b == b'~')
+                    .count()
+                    .clamp(1, 2);
                 if r.end >= r.start + 2 * n {
                     cx.d.strikes.push((r.start + n, r.end - n, None));
                 }
@@ -192,7 +230,12 @@ pub fn decorate(text: &str, sel: Option<(usize, usize)>, peek: Option<usize>, ra
             Event::Code(_) => {
                 code_ranges.push(r.clone());
                 let n = text[r.clone()].bytes().take_while(|&b| b == b'`').count();
-                cx.d.spans.push(Span::new(r.start, r.end).mono().bg(st.code_bg, 3.0).size(st.body_size * 0.9));
+                cx.d.spans.push(
+                    Span::new(r.start, r.end)
+                        .mono()
+                        .bg(st.code_bg, 3.0)
+                        .size(st.body_size * 0.9),
+                );
                 let hidden = !cx.reveal(&r);
                 if r.end >= r.start + 2 * n {
                     cx.marker(r.start..r.start + n, hidden);
@@ -202,7 +245,9 @@ pub fn decorate(text: &str, sel: Option<(usize, usize)>, peek: Option<usize>, ra
             Event::Start(Tag::CodeBlock(kind)) => {
                 code_ranges.push(r.clone());
                 let lang = match kind {
-                    CodeBlockKind::Fenced(info) => Some(info.split_whitespace().next().unwrap_or("").to_owned()),
+                    CodeBlockKind::Fenced(info) => {
+                        Some(info.split_whitespace().next().unwrap_or("").to_owned())
+                    }
                     CodeBlockKind::Indented => None,
                 };
                 code_block = Some((r, lang));
@@ -222,10 +267,20 @@ pub fn decorate(text: &str, sel: Option<(usize, usize)>, peek: Option<usize>, ra
             }
             Event::TaskListMarker(checked) => {
                 let hidden = !cx.reveal_lines(&r);
-                cx.d.links.push(LinkHit { range: r.clone(), kind: LinkKind::Task, rendered: hidden && !raw });
-                cx.d.spans.push(Span::new(r.start, r.end).mono().color(if checked { st.accent } else { st.muted }));
+                cx.d.links.push(LinkHit {
+                    range: r.clone(),
+                    kind: LinkKind::Task,
+                    rendered: hidden && !raw,
+                });
+                cx.d.spans
+                    .push(Span::new(r.start, r.end).mono().color(if checked {
+                        st.accent
+                    } else {
+                        st.muted
+                    }));
                 if hidden && !raw {
-                    cx.d.replaced.push((r.clone(), if checked { "☑".into() } else { "☐".into() }));
+                    cx.d.replaced
+                        .push((r.clone(), if checked { "☑".into() } else { "☐".into() }));
                 }
                 if checked && let Some(item) = item_stack.last() {
                     let end = cx.line_end(r.end);
@@ -243,19 +298,27 @@ pub fn decorate(text: &str, sel: Option<(usize, usize)>, peek: Option<usize>, ra
                 let end = cx.line_end(r.start);
                 cx.marker(r.start..end, hidden);
                 if hidden && !raw {
-                    cx.d.embeds.push(Embed { at: r.start, widget: Widget::Rule, cover: false });
+                    cx.d.embeds.push(Embed {
+                        at: r.start,
+                        widget: Widget::Rule,
+                        cover: false,
+                    });
                 }
             }
             Event::Start(Tag::Table(_)) => {
-                cx.d.spans.push(Span::new(r.start, r.end).mono().size(st.body_size * 0.88));
+                cx.d.spans
+                    .push(Span::new(r.start, r.end).mono().size(st.body_size * 0.88));
                 for (i, b) in text[r.clone()].bytes().enumerate() {
                     if b == b'|' {
-                        cx.d.spans.push(Span::new(r.start + i, r.start + i + 1).color(st.faint));
+                        cx.d.spans
+                            .push(Span::new(r.start + i, r.start + i + 1).color(st.faint));
                     }
                 }
             }
             Event::Start(Tag::TableHead) => cx.d.spans.push(Span::new(r.start, r.end).bold()),
-            Event::Html(_) | Event::InlineHtml(_) => cx.d.spans.push(Span::new(r.start, r.end).color(st.muted)),
+            Event::Html(_) | Event::InlineHtml(_) => {
+                cx.d.spans.push(Span::new(r.start, r.end).color(st.muted))
+            }
             _ => {}
         }
     }
@@ -267,7 +330,8 @@ pub fn decorate(text: &str, sel: Option<(usize, usize)>, peek: Option<usize>, ra
     d.replaced.sort_by_key(|(r, _)| r.start);
     // Never replace bytes that are concealed (concealing wins anyway; keep the list clean).
     let concealed = d.concealed.clone();
-    d.replaced.retain(|(r, _)| !concealed.iter().any(|c| c.start < r.end && r.start < c.end));
+    d.replaced
+        .retain(|(r, _)| !concealed.iter().any(|c| c.start < r.end && r.start < c.end));
     d
 }
 
@@ -281,10 +345,18 @@ fn heading(cx: &mut Ctx, r: Range<usize>, level: HeadingLevel) {
     }
     let end = r.start + text.trim_end_matches(['\n', '\r']).len();
     let size = if cx.raw { cx.st.body_size } else { heading_size(level, cx.st.body_size) };
-    cx.d.spans.push(Span::new(r.start, end).size(size).weight(if level <= 2 { 680.0 } else { 640.0 }));
+    cx.d.spans
+        .push(
+            Span::new(r.start, end)
+                .size(size)
+                .weight(if level <= 2 { 680.0 } else { 640.0 }),
+        );
     let hashes = text.bytes().take_while(|&b| b == b'#').count();
     if hashes > 0 {
-        let spaces = text[hashes..].bytes().take_while(|&b| b == b' ' || b == b'\t').count();
+        let spaces = text[hashes..]
+            .bytes()
+            .take_while(|&b| b == b' ' || b == b'\t')
+            .count();
         let hidden = !cx.reveal_lines(&r);
         cx.marker(r.start..r.start + hashes + spaces, hidden);
     }
@@ -305,22 +377,42 @@ fn code_block_decor(cx: &mut Ctx, r: Range<usize>, lang: Option<String>, syntax:
     let text = cx.text;
     let block = &text[r.clone()];
     let block_end = r.start + block.trim_end_matches(['\n', '\r']).len();
-    cx.d.fills.push(LineFill::new(r.start, block_end.max(r.start + 1)).bg(st.code_bg).radius(6.0).outset(8.0, 3.0));
-    cx.d.spans.push(Span::new(r.start, block_end).mono().size(st.body_size * 0.88));
+    cx.d.fills.push(
+        LineFill::new(r.start, block_end.max(r.start + 1))
+            .bg(st.code_bg)
+            .radius(6.0)
+            .outset(8.0, 3.0),
+    );
+    cx.d.spans.push(
+        Span::new(r.start, block_end)
+            .mono()
+            .size(st.body_size * 0.88),
+    );
     let fenced = lang.is_some();
     let (content_start, content_end) = if fenced {
         let first_end = cx.line_end(r.start);
         let last_start = cx.line_start(block_end);
         let fence = block.trim_start().chars().next().unwrap_or('`');
-        let closed = last_start > first_end && text[last_start..block_end].trim_start().starts_with(fence);
+        let closed =
+            last_start > first_end && text[last_start..block_end].trim_start().starts_with(fence);
         let hidden = !cx.reveal_lines(&r);
         // Opening fence: hide the backticks, keep the language name small and faint.
-        let ticks = text[r.start..first_end].bytes().take_while(|&b| b == b'`' || b == b'~' || b == b' ').count();
+        let ticks = text[r.start..first_end]
+            .bytes()
+            .take_while(|&b| b == b'`' || b == b'~' || b == b' ')
+            .count();
         cx.marker(r.start..r.start + ticks, hidden);
-        cx.d.spans.push(Span::new(r.start + ticks, first_end).color(st.faint).size(st.body_size * 0.78));
+        cx.d.spans.push(
+            Span::new(r.start + ticks, first_end)
+                .color(st.faint)
+                .size(st.body_size * 0.78),
+        );
         if closed {
             cx.marker(last_start..block_end, hidden);
-            ((first_end + 1).min(block_end), last_start.saturating_sub(1).max(first_end))
+            (
+                (first_end + 1).min(block_end),
+                last_start.saturating_sub(1).max(first_end),
+            )
         } else {
             ((first_end + 1).min(block_end), block_end)
         }
@@ -331,14 +423,23 @@ fn code_block_decor(cx: &mut Ctx, r: Range<usize>, lang: Option<String>, syntax:
         let code = &text[content_start..content_end];
         let lang = lang.filter(|l| !l.is_empty());
         let ranges = Highlighter::builtin().highlight(lang.as_deref(), code);
-        cx.d.spans.extend(syntax.spans(&ranges, content_start).into_iter().map(Span::from));
+        cx.d.spans.extend(
+            syntax
+                .spans(&ranges, content_start)
+                .into_iter()
+                .map(Span::from),
+        );
     }
 }
 
 fn quote(cx: &mut Ctx, r: Range<usize>) {
     let st = *cx.st;
     let end = r.start + cx.text[r.clone()].trim_end_matches(['\n', '\r']).len();
-    cx.d.fills.push(LineFill::new(r.start, end.max(r.start + 1)).left_bar(3.0, st.quote_bar).outset(6.0, 1.0));
+    cx.d.fills.push(
+        LineFill::new(r.start, end.max(r.start + 1))
+            .left_bar(3.0, st.quote_bar)
+            .outset(6.0, 1.0),
+    );
     cx.d.spans.push(Span::new(r.start, end).color(st.muted));
     let mut at = r.start;
     while at < end {
@@ -365,14 +466,21 @@ fn list_item(cx: &mut Ctx, r: Range<usize>) {
     // An item that starts on its parent's line (`- 30. Geburtstag`, `- - x`) is just text:
     // only indentation and quote markers may come before a marker.
     let line_start = cx.line_start(r.start);
-    if !cx.text[line_start..r.start].bytes().all(|c| matches!(c, b' ' | b'\t' | b'>')) {
+    if !cx.text[line_start..r.start]
+        .bytes()
+        .all(|c| matches!(c, b' ' | b'\t' | b'>'))
+    {
         return;
     }
     let line = r.start..cx.line_end(r.start);
     let hidden = !cx.reveal_lines(&line);
     hang(cx, r.start, hidden && !cx.raw);
     if matches!(first, b'-' | b'*' | b'+') {
-        cx.d.spans.push(Span::new(r.start, r.start + 1).color(cx.st.accent).weight(700.0));
+        cx.d.spans.push(
+            Span::new(r.start, r.start + 1)
+                .color(cx.st.accent)
+                .weight(700.0),
+        );
         let rest = &text[1..];
         let is_task = rest.len() >= 4
             && rest.as_bytes()[0] == b' '
@@ -390,7 +498,8 @@ fn list_item(cx: &mut Ctx, r: Range<usize>) {
     } else {
         let digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
         if digits > 0 && matches!(b.get(digits), Some(b'.') | Some(b')')) {
-            cx.d.spans.push(Span::new(r.start, r.start + digits + 1).color(cx.st.muted));
+            cx.d.spans
+                .push(Span::new(r.start, r.start + digits + 1).color(cx.st.muted));
         }
     }
 }
@@ -405,11 +514,21 @@ fn hang(cx: &mut Ctx, at: usize, shown: bool) {
         return;
     }
     let item = &cx.text[at..cx.line_end(at)];
-    let gap = |from: usize| item.get(from..).unwrap_or("").chars().take_while(|c| *c == ' ' || *c == '\t').collect::<String>();
+    let gap = |from: usize| {
+        item.get(from..)
+            .unwrap_or("")
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect::<String>()
+    };
     let b = item.as_bytes();
     let mut prefix = vec![(lead.to_owned(), Face::Body)];
     if matches!(b.first(), Some(b'-' | b'*' | b'+')) {
-        let task = b.len() >= 5 && b[1] == b' ' && b[2] == b'[' && matches!(b[3], b' ' | b'x' | b'X') && b[4] == b']';
+        let task = b.len() >= 5
+            && b[1] == b' '
+            && b[2] == b'['
+            && matches!(b[3], b' ' | b'x' | b'X')
+            && b[4] == b']';
         if task {
             if shown {
                 // `- ` is hidden and `[ ]` drawn as a box.
@@ -421,7 +540,10 @@ fn hang(cx: &mut Ctx, at: usize, shown: bool) {
             }
             prefix.push((gap(5), Face::Body));
         } else {
-            prefix.push((if shown { "•".into() } else { item[..1].into() }, Face::Bold));
+            prefix.push((
+                if shown { "•".into() } else { item[..1].into() },
+                Face::Bold,
+            ));
             prefix.push((gap(1), Face::Body));
         }
     } else {
@@ -441,14 +563,24 @@ fn link(cx: &mut Ctx, r: Range<usize>, url: String) {
     let src = &cx.text[r.clone()];
     if src.starts_with('<') {
         // Autolink `<https://…>`.
-        cx.d.spans.push(Span::new(r.start, r.end).color(st.accent).underline(st.accent.alpha(0.4)));
+        cx.d.spans.push(
+            Span::new(r.start, r.end)
+                .color(st.accent)
+                .underline(st.accent.alpha(0.4)),
+        );
         let hidden = !cx.reveal(&r);
         cx.marker(r.start..r.start + 1, hidden);
         cx.marker(r.end - 1..r.end, hidden);
     } else if src.starts_with('[') {
-        let Some(close) = find_label_end(src) else { return };
+        let Some(close) = find_label_end(src) else {
+            return;
+        };
         let text_range = r.start + 1..r.start + close;
-        cx.d.spans.push(Span::new(text_range.start, text_range.end).color(st.accent).underline(st.accent.alpha(0.4)));
+        cx.d.spans.push(
+            Span::new(text_range.start, text_range.end)
+                .color(st.accent)
+                .underline(st.accent.alpha(0.4)),
+        );
         let hidden = !cx.reveal(&r);
         cx.marker(r.start..r.start + 1, hidden);
         cx.marker(r.start + close..r.end, hidden);
@@ -456,7 +588,11 @@ fn link(cx: &mut Ctx, r: Range<usize>, url: String) {
         return;
     }
     let rendered = !cx.raw && !cx.reveal(&r);
-    cx.d.links.push(LinkHit { range: r, kind: LinkKind::Url(url), rendered });
+    cx.d.links.push(LinkHit {
+        range: r,
+        kind: LinkKind::Url(url),
+        rendered,
+    });
 }
 
 /// The index of the `]` closing a link label starting at `src[0] == '['`.
@@ -483,14 +619,18 @@ fn find_label_end(src: &str) -> Option<usize> {
 
 fn image(cx: &mut Ctx, r: Range<usize>, url: String) {
     let src = &cx.text[r.clone()];
-    let alt = src.strip_prefix("![").and_then(|s| find_label_end(&format!("[{s}")).map(|e| s[..e - 1].to_owned())).unwrap_or_default();
+    let alt = src
+        .strip_prefix("![")
+        .and_then(|s| find_label_end(&format!("[{s}")).map(|e| s[..e - 1].to_owned()))
+        .unwrap_or_default();
     let line = cx.line_start(r.start)..cx.line_end(r.end);
     let peeked = cx.peek.is_some_and(|p| line.start <= p && p <= line.end);
     let hidden = !cx.reveal_lines(&line) && !peeked;
     if hidden && !cx.raw {
         cx.hide(r.clone());
     } else {
-        cx.d.spans.push(Span::new(r.start, r.end).color(cx.st.faint));
+        cx.d.spans
+            .push(Span::new(r.start, r.end).color(cx.st.faint));
     }
     let (url, width) = links::split_width(&url);
     let url = url.to_owned();
@@ -498,7 +638,11 @@ fn image(cx: &mut Ctx, r: Range<usize>, url: String) {
         // An image alone on its line takes the line's place until the caret or its button asks
         // for the markup; one inside a paragraph sits below its line.
         let alone = cx.text[line.clone()].trim() == src.trim();
-        cx.d.embeds.push(Embed { at: r.start, widget: Widget::Media { url, alt, width }, cover: hidden && alone });
+        cx.d.embeds.push(Embed {
+            at: r.start,
+            widget: Widget::Media { url, alt, width },
+            cover: hidden && alone,
+        });
     }
 }
 
@@ -515,11 +659,23 @@ fn wiki(cx: &mut Ctx, code: &[Range<usize>], resolves: &dyn Fn(&str) -> bool) {
         if let Some(pipe) = cx.text[inner.clone()].find('|') {
             // `[[target|alias]]` shows only the alias.
             cx.marker(inner.start..inner.start + pipe + 1, hidden);
-            cx.d.spans.push(Span::new(inner.start + pipe + 1, inner.end).color(color).underline(color.alpha(0.35)));
+            cx.d.spans.push(
+                Span::new(inner.start + pipe + 1, inner.end)
+                    .color(color)
+                    .underline(color.alpha(0.35)),
+            );
         } else {
-            cx.d.spans.push(Span::new(inner.start, inner.end).color(color).underline(color.alpha(0.35)));
+            cx.d.spans.push(
+                Span::new(inner.start, inner.end)
+                    .color(color)
+                    .underline(color.alpha(0.35)),
+            );
         }
-        cx.d.links.push(LinkHit { range: l.range.clone(), kind: LinkKind::Wiki(l.target.clone()), rendered: hidden && !cx.raw });
+        cx.d.links.push(LinkHit {
+            range: l.range.clone(),
+            kind: LinkKind::Wiki(l.target.clone()),
+            rendered: hidden && !cx.raw,
+        });
     }
 }
 
@@ -537,15 +693,31 @@ fn bare_urls(cx: &mut Ctx, code: &[Range<usize>]) {
         if start > 0 && matches!(text.as_bytes()[start - 1], b'(' | b'<' | b'[' | b'/') {
             continue;
         }
-        if code.iter().any(|c| c.start <= start && start < c.end) || cx.d.links.iter().any(|l| l.range.start <= start && start < l.range.end) {
+        if code.iter().any(|c| c.start <= start && start < c.end)
+            || cx
+                .d
+                .links
+                .iter()
+                .any(|l| l.range.start <= start && start < l.range.end)
+        {
             continue;
         }
-        let len = rest.find(|c: char| c.is_whitespace() || c == '>' || c == ')').unwrap_or(rest.len());
+        let len = rest
+            .find(|c: char| c.is_whitespace() || c == '>' || c == ')')
+            .unwrap_or(rest.len());
         let url = rest[..len].trim_end_matches(['.', ',', ';', ':', '!', '?', '"', '\'']);
         let end = start + url.len();
-        cx.d.spans.push(Span::new(start, end).color(cx.st.accent).underline(cx.st.accent.alpha(0.4)));
+        cx.d.spans.push(
+            Span::new(start, end)
+                .color(cx.st.accent)
+                .underline(cx.st.accent.alpha(0.4)),
+        );
         let rendered = !cx.raw && !cx.reveal(&(start..end));
-        cx.d.links.push(LinkHit { range: start..end, kind: LinkKind::Url(url.to_owned()), rendered });
+        cx.d.links.push(LinkHit {
+            range: start..end,
+            kind: LinkKind::Url(url.to_owned()),
+            rendered,
+        });
         from = end;
     }
 }
@@ -586,9 +758,19 @@ mod tests {
 
     #[test]
     fn only_hash_lines_are_headings() {
-        for text in ["foo\n-\n", "foo\n- \n", "foo\n---\n", "foo\n=\n", "foo\n===\n"] {
+        for text in [
+            "foo\n-\n",
+            "foo\n- \n",
+            "foo\n---\n",
+            "foo\n=\n",
+            "foo\n===\n",
+        ] {
             let d = deco(text, None);
-            assert!(d.spans.is_empty() && d.concealed.is_empty(), "{text:?} was styled: {:?}", d.spans);
+            assert!(
+                d.spans.is_empty() && d.concealed.is_empty(),
+                "{text:?} was styled: {:?}",
+                d.spans
+            );
         }
         let d = deco("# foo\n", None);
         assert!(!d.spans.is_empty());
@@ -599,8 +781,15 @@ mod tests {
     fn hides_markers_away_from_the_caret() {
         let text = "# Title\n\nSome **bold** and *it* and `code` [[Known]] [[x|alias]].\n";
         let d = deco(text, None);
-        assert_eq!(concealed_text(text, &d), "Title\n\nSome bold and it and code Known alias.\n");
-        let wiki: Vec<_> = d.links.iter().filter_map(|l| if let LinkKind::Wiki(t) = &l.kind { Some(t.as_str()) } else { None }).collect();
+        assert_eq!(
+            concealed_text(text, &d),
+            "Title\n\nSome bold and it and code Known alias.\n"
+        );
+        let wiki: Vec<_> = d
+            .links
+            .iter()
+            .filter_map(|l| if let LinkKind::Wiki(t) = &l.kind { Some(t.as_str()) } else { None })
+            .collect();
         assert_eq!(wiki, vec!["Known", "x"]);
     }
 
@@ -620,7 +809,12 @@ mod tests {
         let d = deco(text, None);
         assert!(d.replaced.iter().any(|(_, s)| s == "•"));
         assert!(d.replaced.iter().any(|(_, s)| s == "☑"));
-        assert!(d.embeds.iter().any(|e| e.widget == Widget::Media { url: ".assets/cat.png".into(), alt: "cat".into(), width: None }));
+        assert!(d.embeds.iter().any(|e| e.widget
+            == Widget::Media {
+                url: ".assets/cat.png".into(),
+                alt: "cat".into(),
+                width: None
+            }));
         assert!(d.embeds.iter().any(|e| e.widget == Widget::Rule));
         assert!(d.links.iter().any(|l| l.kind == LinkKind::Task));
     }
@@ -640,23 +834,41 @@ mod tests {
         assert_eq!(cover(Some((cat + 2, cat + 2)), None), [false, false]);
         assert_eq!(cover(None, Some(cat)), [false, false]);
         let d = decorate(text, None, Some(cat), false, &st(), &syntax, &|_| true);
-        assert_eq!(concealed_text(text, &d), "Intro\n![cat](cat.png)\nSee  here\n");
+        assert_eq!(
+            concealed_text(text, &d),
+            "Intro\n![cat](cat.png)\nSee  here\n"
+        );
     }
 
     #[test]
     fn list_lines_record_their_prefix_as_drawn() {
         let text = "- a\n  - [ ] b\n12. c\n> - d\n";
-        let prefixes = |sel| deco(text, sel).hangs.into_iter().map(|h| (h.line_start, h.prefix)).collect::<Vec<_>>();
+        let prefixes = |sel| {
+            deco(text, sel)
+                .hangs
+                .into_iter()
+                .map(|h| (h.line_start, h.prefix))
+                .collect::<Vec<_>>()
+        };
         let s = |s: &str, f| (s.to_owned(), f);
         let rendered = vec![
             (0, vec![s("•", Face::Bold), s(" ", Face::Body)]),
-            (4, vec![s("  ", Face::Body), s("☐", Face::Mono), s(" ", Face::Body)]),
+            (
+                4,
+                vec![s("  ", Face::Body), s("☐", Face::Mono), s(" ", Face::Body)],
+            ),
             (14, vec![s("12.", Face::Body), s(" ", Face::Body)]),
         ];
         assert_eq!(prefixes(None), rendered);
         // The caret on the task shows its raw marker.
         let mut raw = rendered.clone();
-        raw[1].1 = vec![s("  ", Face::Body), s("-", Face::Bold), s(" ", Face::Body), s("[ ]", Face::Mono), s(" ", Face::Body)];
+        raw[1].1 = vec![
+            s("  ", Face::Body),
+            s("-", Face::Bold),
+            s(" ", Face::Body),
+            s("[ ]", Face::Mono),
+            s(" ", Face::Body),
+        ];
         assert_eq!(prefixes(Some((8, 8))), raw);
     }
 
@@ -666,7 +878,10 @@ mod tests {
         let d = deco(text, None);
         // Only the bullet is styled on its line, not `30.` or the second `-`.
         assert!(!d.spans.iter().any(|s| s.start == 2 || s.start == 19));
-        assert_eq!(d.hangs.iter().map(|h| h.line_start).collect::<Vec<_>>(), vec![0, 17]);
+        assert_eq!(
+            d.hangs.iter().map(|h| h.line_start).collect::<Vec<_>>(),
+            vec![0, 17]
+        );
         // A numbered item after a quote marker is still one.
         assert!(d.spans.iter().any(|s| s.start == 25 && s.end == 27));
     }
@@ -683,7 +898,12 @@ mod tests {
     #[test]
     fn an_image_width_suffix_sets_its_width() {
         let d = deco("![](.assets/cat.png|412)\n", None);
-        assert!(d.embeds.iter().any(|e| e.widget == Widget::Media { url: ".assets/cat.png".into(), alt: String::new(), width: Some(412) }));
+        assert!(d.embeds.iter().any(|e| e.widget
+            == Widget::Media {
+                url: ".assets/cat.png".into(),
+                alt: String::new(),
+                width: Some(412)
+            }));
     }
 
     #[test]
@@ -693,7 +913,11 @@ mod tests {
         let shown = concealed_text(text, &d);
         assert_eq!(shown, "rust\nfn main() {}\n\nafter Known");
         assert_eq!(d.fills.len(), 1);
-        assert!(!d.links.iter().any(|l| matches!(&l.kind, LinkKind::Wiki(t) if t != "Known")));
+        assert!(
+            !d.links
+                .iter()
+                .any(|l| matches!(&l.kind, LinkKind::Wiki(t) if t != "Known"))
+        );
     }
 
     #[test]
@@ -707,6 +931,10 @@ mod tests {
     #[test]
     fn bare_urls_are_links() {
         let d = deco("see https://example.com/a, ok", None);
-        assert!(d.links.iter().any(|l| l.kind == LinkKind::Url("https://example.com/a".into())));
+        assert!(
+            d.links
+                .iter()
+                .any(|l| l.kind == LinkKind::Url("https://example.com/a".into()))
+        );
     }
 }

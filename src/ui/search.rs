@@ -71,10 +71,16 @@ pub fn palette(s: &App, t: &Theme) -> El {
         .child(icon(&icons::SEARCH, 17.0).color(t.faint))
         .child(input);
     let mut results = col().key("hits").w_full().padding(6.0).gap(1.0);
-    let Some(sp) = s.space() else { return scrim(t, card(t, "search", 640.0).child(head), false) };
+    let Some(sp) = s.space() else {
+        return scrim(t, card(t, "search", 640.0).child(head), false);
+    };
     if s.search.hits.is_empty() {
         let q = s.search.query.text.trim();
-        let msg = if q.is_empty() { "No notes yet".to_owned() } else { format!("Nothing found. Press Enter to create “{q}”.") };
+        let msg = if q.is_empty() {
+            "No notes yet".to_owned()
+        } else {
+            format!("Nothing found. Press Enter to create “{q}”.")
+        };
         results = results.child(text(msg).font(t.ui()).color(t.faint).px(12.0).py(14.0));
     }
     for (i, h) in s.search.hits.iter().enumerate() {
@@ -84,15 +90,30 @@ pub fn palette(s: &App, t: &Theme) -> El {
             .gap(8.0)
             .items_center()
             .child(icon(&icons::NOTE, 14.0).color(if sel { t.accent } else { t.faint }))
-            .child(text(n.title.clone()).font(t.ui_medium()).color(t.text).spans(char_spans(&n.title, &h.title_hits, t)).truncate())
+            .child(
+                text(n.title.clone())
+                    .font(t.ui_medium())
+                    .color(t.text)
+                    .spans(char_spans(&n.title, &h.title_hits, t))
+                    .truncate(),
+            )
             .child(spacer());
         let folder = n.folder();
         if !folder.is_empty() {
-            title_row = title_row.child(text(folder.to_owned()).font(t.small()).color(t.faint).truncate());
+            title_row = title_row.child(
+                text(folder.to_owned())
+                    .font(t.small())
+                    .color(t.faint)
+                    .truncate(),
+            );
         }
         if !n.tags.is_empty() {
             let tags: Vec<String> = n.tags.iter().take(3).map(|t| format!("#{t}")).collect();
-            title_row = title_row.child(text(tags.join(" ")).font(t.small()).color(t.accent.alpha(0.8)));
+            title_row = title_row.child(
+                text(tags.join(" "))
+                    .font(t.small())
+                    .color(t.accent.alpha(0.8)),
+            );
         }
         let mut item = col()
             .key(format!("hit-{i}"))
@@ -108,7 +129,14 @@ pub fn palette(s: &App, t: &Theme) -> El {
             .child(title_row)
             .on_press(move |s: &mut App, tx: &mut Tx| s.open_hit(i, tx));
         if let Some((snip, idx)) = &h.snippet {
-            item = item.child(text(snip.clone()).font(t.small()).color(t.muted).spans(char_spans(snip, idx, t)).truncate().ml(22.0));
+            item = item.child(
+                text(snip.clone())
+                    .font(t.small())
+                    .color(t.muted)
+                    .spans(char_spans(snip, idx, t))
+                    .truncate()
+                    .ml(22.0),
+            );
         }
         results = results.child(item);
     }
@@ -119,9 +147,26 @@ pub fn palette(s: &App, t: &Theme) -> El {
         .gap(14.0)
         .items_center()
         .border_sides([1.0, 0.0, 0.0, 0.0], t.border)
-        .child(text("↑↓ to move  ·  Enter to open  ·  Esc to close").font(t.small()).color(t.faint))
+        .child(
+            text("↑↓ to move  ·  Enter to open  ·  Esc to close")
+                .font(t.small())
+                .color(t.faint),
+        )
         .child(spacer())
-        .child(text(format!("{} notes", sp.ws.notes.len())).font(t.small()).color(t.faint));
-    let body = col().key("hits-scroll").w_full().max_h(440.0).child(results).scroll(ScrollSpec::default());
-    scrim(t, card(t, "search", 640.0).child(head).child(body).child(foot), false)
+        .child(
+            text(format!("{} notes", sp.ws.notes.len()))
+                .font(t.small())
+                .color(t.faint),
+        );
+    let body = col()
+        .key("hits-scroll")
+        .w_full()
+        .max_h(440.0)
+        .child(results)
+        .scroll(ScrollSpec::default());
+    scrim(
+        t,
+        card(t, "search", 640.0).child(head).child(body).child(foot),
+        false,
+    )
 }

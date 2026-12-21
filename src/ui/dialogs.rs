@@ -8,7 +8,14 @@ use crate::config::{ACCENTS, Config, ThemeMode};
 use crate::theme::Theme;
 use crate::ui::{button, card, path_label};
 
-fn field(t: &Theme, key: &str, label: &str, edit: &TextEdit, placeholder: &str, lens: fn(&mut App) -> &mut TextEdit) -> El {
+fn field(
+    t: &Theme,
+    key: &str,
+    label: &str,
+    edit: &TextEdit,
+    placeholder: &str,
+    lens: fn(&mut App) -> &mut TextEdit,
+) -> El {
     text_input(edit, t.ui())
         .key(key)
         .label(label)
@@ -26,7 +33,11 @@ fn field(t: &Theme, key: &str, label: &str, edit: &TextEdit, placeholder: &str, 
 }
 
 fn section(t: &Theme, title: &str) -> El {
-    text(title.to_uppercase()).font(t.caps()).color(t.faint).mt(18.0).mb(4.0)
+    text(title.to_uppercase())
+        .font(t.caps())
+        .color(t.faint)
+        .mt(18.0)
+        .mb(4.0)
 }
 
 fn setting(t: &Theme, title: &str, detail: &str, control: El) -> El {
@@ -41,7 +52,12 @@ fn setting(t: &Theme, title: &str, detail: &str, control: El) -> El {
                 .min_w(0.0)
                 .gap(2.0)
                 .child(text(title.to_owned()).font(t.ui_medium()).color(t.text))
-                .child(text(detail.to_owned()).font(t.small()).color(t.muted).wrap()),
+                .child(
+                    text(detail.to_owned())
+                        .font(t.small())
+                        .color(t.muted)
+                        .wrap(),
+                ),
         )
         .child(control)
 }
@@ -50,9 +66,20 @@ fn header(t: &Theme, title: &str) -> El {
     row()
         .w_full()
         .items_center()
-        .child(text(title.to_owned()).font(rune::TextStyle::new(17.0, 650.0)).color(t.text))
+        .child(
+            text(title.to_owned())
+                .font(rune::TextStyle::new(17.0, 650.0))
+                .color(t.text),
+        )
         .child(spacer())
-        .child(crate::ui::icon_btn(t, "dialog-close", &crate::ui::icons::CLOSE, "Close (Esc)", false, |s: &mut App, _| s.overlay = Overlay::None))
+        .child(crate::ui::icon_btn(
+            t,
+            "dialog-close",
+            &crate::ui::icons::CLOSE,
+            "Close (Esc)",
+            false,
+            |s: &mut App, _| s.overlay = Overlay::None,
+        ))
 }
 
 pub fn settings(s: &App, t: &Theme) -> El {
@@ -168,13 +195,38 @@ pub fn settings(s: &App, t: &Theme) -> El {
         .pb(22.0)
         .child(header(t, "Settings"))
         .child(section(t, "Appearance"))
-        .child(setting(t, "Theme", "Follow the system, or always light or dark.", theme))
-        .child(setting(t, "Accent colour", "Links, selection and highlights.", row().gap(10.0).items_center().child(swatches).child(custom)))
+        .child(setting(
+            t,
+            "Theme",
+            "Follow the system, or always light or dark.",
+            theme,
+        ))
+        .child(setting(
+            t,
+            "Accent colour",
+            "Links, selection and highlights.",
+            row().gap(10.0).items_center().child(swatches).child(custom),
+        ))
         .child(section(t, "Editor"))
-        .child(setting(t, "Raw markdown", "Show every markdown character instead of the live preview (Ctrl+E).", raw))
+        .child(setting(
+            t,
+            "Raw markdown",
+            "Show every markdown character instead of the live preview (Ctrl+E).",
+            raw,
+        ))
         .child(section(t, "Version history"))
-        .child(setting(t, "Commit automatically", "Commit changes to git after you stop editing, and when Hako closes.", auto_commit))
-        .child(setting(t, "Wait before committing", "Seconds of quiet after the last edit.", delay));
+        .child(setting(
+            t,
+            "Commit automatically",
+            "Commit changes to git after you stop editing, and when Hako closes.",
+            auto_commit,
+        ))
+        .child(setting(
+            t,
+            "Wait before committing",
+            "Seconds of quiet after the last edit.",
+            delay,
+        ));
     if let Some(sp) = s.space() {
         let auto_sync = s.cfg.workspace(&sp.ws.root).is_none_or(|w| w.auto_sync);
         let root = sp.ws.root.clone();
@@ -195,7 +247,12 @@ pub fn settings(s: &App, t: &Theme) -> El {
         };
         body = body
             .child(section(t, &format!("Workspace · {}", sp.name())))
-            .child(text(path_label(&sp.ws.root)).font(t.small()).color(t.faint).mb(6.0))
+            .child(
+                text(path_label(&sp.ws.root))
+                    .font(t.small())
+                    .color(t.faint)
+                    .mb(6.0),
+            )
             .child(
                 col()
                     .w_full()
@@ -207,40 +264,125 @@ pub fn settings(s: &App, t: &Theme) -> El {
                             .w_full()
                             .gap(8.0)
                             .items_center()
-                            .child(field(t, "remote-url", "Remote repository URL", &s.settings.remote, "https://github.com/you/notes.git", |s| &mut s.settings.remote).grow(1.0).shrink())
-                            .child(button(t, "remote-save", "Link", true, |s: &mut App, _| s.set_remote())),
+                            .child(
+                                field(
+                                    t,
+                                    "remote-url",
+                                    "Remote repository URL",
+                                    &s.settings.remote,
+                                    "https://github.com/you/notes.git",
+                                    |s| &mut s.settings.remote,
+                                )
+                                .grow(1.0)
+                                .shrink(),
+                            )
+                            .child(button(t, "remote-save", "Link", true, |s: &mut App, _| {
+                                s.set_remote()
+                            })),
                     )
-                    .child(text(status).font(t.small()).color(if sp.git.error.is_some() { t.danger } else { t.muted })),
+                    .child(
+                        text(status)
+                            .font(t.small())
+                            .color(if sp.git.error.is_some() { t.danger } else { t.muted }),
+                    ),
             )
-            .child(setting(t, "Sync automatically", "Pull and push in the background when a remote is linked.", sync));
+            .child(setting(
+                t,
+                "Sync automatically",
+                "Pull and push in the background when a remote is linked.",
+                sync,
+            ));
     }
-    let scroll = col().key("settings-scroll").w_full().max_h(620.0).child(body).scroll(rune::ScrollSpec::default());
+    let scroll = col()
+        .key("settings-scroll")
+        .w_full()
+        .max_h(620.0)
+        .child(body)
+        .scroll(rune::ScrollSpec::default());
     card(t, "settings", 560.0).child(scroll)
 }
 
 pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
     let k = &t.kit;
-    let tabs = SegmentedControl::new(&["Create new", "Clone remote"], Some(if mode == AddMode::Create { 0 } else { 1 }))
-        .key("add-mode")
-        .label("How to add")
-        .on_pick(|s: &mut App, i: usize, tx: &mut Tx| s.open_add(if i == 0 { AddMode::Create } else { AddMode::Clone }, tx))
-        .build(k);
+    let tabs = SegmentedControl::new(
+        &["Create new", "Clone remote"],
+        Some(if mode == AddMode::Create { 0 } else { 1 }),
+    )
+    .key("add-mode")
+    .label("How to add")
+    .on_pick(|s: &mut App, i: usize, tx: &mut Tx| {
+        s.open_add(if i == 0 { AddMode::Create } else { AddMode::Clone }, tx)
+    })
+    .build(k);
     let parent = Config::default_parent();
-    let mut body = col().key("add-body").w_full().padding(22.0).gap(12.0).child(header(t, "Add a workspace")).child(tabs);
+    let mut body = col()
+        .key("add-body")
+        .w_full()
+        .padding(22.0)
+        .gap(12.0)
+        .child(header(t, "Add a workspace"))
+        .child(tabs);
     match mode {
         AddMode::Create => {
             let name = s.add.name.text.trim();
-            let where_ = if name.is_empty() { path_label(&parent) } else { path_label(&parent.join(name)) };
+            let where_ = if name.is_empty() {
+                path_label(&parent)
+            } else {
+                path_label(&parent.join(name))
+            };
             body = body
-                .child(field(t, "add-name", "Workspace name", &s.add.name, "Name, like Personal or Work", |s| &mut s.add.name).on_submit(|s: &mut App, tx: &mut Tx| s.create_space(tx)))
-                .child(text(format!("Created in {where_}")).font(t.small()).color(t.faint));
+                .child(
+                    field(
+                        t,
+                        "add-name",
+                        "Workspace name",
+                        &s.add.name,
+                        "Name, like Personal or Work",
+                        |s| &mut s.add.name,
+                    )
+                    .on_submit(|s: &mut App, tx: &mut Tx| s.create_space(tx)),
+                )
+                .child(
+                    text(format!("Created in {where_}"))
+                        .font(t.small())
+                        .color(t.faint),
+                );
         }
         AddMode::Clone => {
-            let folder = if s.add.name.text.trim().is_empty() { crate::git::repo_name(&s.add.url.text) } else { s.add.name.text.trim().to_owned() };
+            let folder = if s.add.name.text.trim().is_empty() {
+                crate::git::repo_name(&s.add.url.text)
+            } else {
+                s.add.name.text.trim().to_owned()
+            };
             body = body
-                .child(field(t, "add-url", "Repository URL", &s.add.url, "https://github.com/you/notes.git", |s| &mut s.add.url).on_submit(|s: &mut App, _: &mut Tx| s.clone_space()))
-                .child(field(t, "add-name", "Folder name (optional)", &s.add.name, "Folder name (optional)", |s| &mut s.add.name))
-                .child(text(format!("Cloned into {}. Uses your git credentials.", path_label(&parent.join(folder)))).font(t.small()).color(t.faint).wrap());
+                .child(
+                    field(
+                        t,
+                        "add-url",
+                        "Repository URL",
+                        &s.add.url,
+                        "https://github.com/you/notes.git",
+                        |s| &mut s.add.url,
+                    )
+                    .on_submit(|s: &mut App, _: &mut Tx| s.clone_space()),
+                )
+                .child(field(
+                    t,
+                    "add-name",
+                    "Folder name (optional)",
+                    &s.add.name,
+                    "Folder name (optional)",
+                    |s| &mut s.add.name,
+                ))
+                .child(
+                    text(format!(
+                        "Cloned into {}. Uses your git credentials.",
+                        path_label(&parent.join(folder))
+                    ))
+                    .font(t.small())
+                    .color(t.faint)
+                    .wrap(),
+                );
         }
     }
     if let Some(err) = &s.add.error {
@@ -248,8 +390,12 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
     }
     let action = match (mode, s.add.busy) {
         (_, true) => button(t, "add-go", "Cloning…", true, |_: &mut App, _| {}),
-        (AddMode::Create, false) => button(t, "add-go", "Create", true, |s: &mut App, tx| s.create_space(tx)),
-        (AddMode::Clone, false) => button(t, "add-go", "Clone", true, |s: &mut App, _| s.clone_space()),
+        (AddMode::Create, false) => button(t, "add-go", "Create", true, |s: &mut App, tx| {
+            s.create_space(tx)
+        }),
+        (AddMode::Clone, false) => {
+            button(t, "add-go", "Clone", true, |s: &mut App, _| s.clone_space())
+        }
     };
     body = body.child(
         row()
@@ -257,7 +403,13 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
             .mt(6.0)
             .gap(8.0)
             .items_center()
-            .child(button(t, "add-open", "Open existing folder…", false, |s: &mut App, tx| s.pick_folder(tx)))
+            .child(button(
+                t,
+                "add-open",
+                "Open existing folder…",
+                false,
+                |s: &mut App, tx| s.pick_folder(tx),
+            ))
             .child(spacer())
             .child(action),
     );
@@ -267,8 +419,16 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
 pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
     let (title, detail, action) = match c {
         Confirm::DeleteNote(rel) => {
-            let name = s.space().and_then(|sp| sp.ws.index_of(rel).map(|i| sp.ws.notes[i].title.clone())).unwrap_or_else(|| rel.clone());
-            (format!("Delete “{name}”?"), "The file is removed. You can still find it in the workspace's git history.".to_owned(), "Delete")
+            let name = s
+                .space()
+                .and_then(|sp| sp.ws.index_of(rel).map(|i| sp.ws.notes[i].title.clone()))
+                .unwrap_or_else(|| rel.clone());
+            (
+                format!("Delete “{name}”?"),
+                "The file is removed. You can still find it in the workspace's git history."
+                    .to_owned(),
+                "Delete",
+            )
         }
         Confirm::DeleteFolder(rel) => (
             format!("Delete the folder “{rel}”?"),
@@ -277,7 +437,10 @@ pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
         ),
         Confirm::CloseWorkspace(p) => (
             "Close this workspace?".to_owned(),
-            format!("Its files stay in {}. Pending changes are committed first.", path_label(p)),
+            format!(
+                "Its files stay in {}. Pending changes are committed first.",
+                path_label(p)
+            ),
             "Close",
         ),
     };
@@ -285,15 +448,31 @@ pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
         col()
             .padding(22.0)
             .gap(10.0)
-            .child(text(title).font(rune::TextStyle::new(16.0, 650.0)).color(t.text).wrap())
+            .child(
+                text(title)
+                    .font(rune::TextStyle::new(16.0, 650.0))
+                    .color(t.text)
+                    .wrap(),
+            )
             .child(text(detail).font(t.ui()).color(t.muted).wrap())
             .child(
                 row()
                     .mt(10.0)
                     .gap(8.0)
                     .child(spacer())
-                    .child(button(t, "confirm-cancel", "Cancel", false, |s: &mut App, _| s.overlay = Overlay::None))
-                    .child(button(t, "confirm-ok", action, true, |s: &mut App, tx| s.confirm(tx)).autofocus()),
+                    .child(button(
+                        t,
+                        "confirm-cancel",
+                        "Cancel",
+                        false,
+                        |s: &mut App, _| s.overlay = Overlay::None,
+                    ))
+                    .child(
+                        button(t, "confirm-ok", action, true, |s: &mut App, tx| {
+                            s.confirm(tx)
+                        })
+                        .autofocus(),
+                    ),
             ),
     )
 }
@@ -301,12 +480,20 @@ pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
 pub fn prompt(t: &Theme, kind: &PromptKind, edit: &TextEdit) -> El {
     let (title, placeholder, action) = match kind {
         PromptKind::NewFolder { parent } => (
-            if parent.is_empty() { "New folder".to_owned() } else { format!("New folder in {parent}") },
+            if parent.is_empty() {
+                "New folder".to_owned()
+            } else {
+                format!("New folder in {parent}")
+            },
             "Folder name",
             "Create",
         ),
         PromptKind::RenameFolder { from } => (format!("Rename “{from}”"), "Folder name", "Rename"),
-        PromptKind::Commit => ("Commit changes".to_owned(), "Describe the change (optional)", "Commit"),
+        PromptKind::Commit => (
+            "Commit changes".to_owned(),
+            "Describe the change (optional)",
+            "Commit",
+        ),
     };
     let input = text_input(edit, t.ui())
         .key("prompt-input")
@@ -330,14 +517,26 @@ pub fn prompt(t: &Theme, kind: &PromptKind, edit: &TextEdit) -> El {
         col()
             .padding(22.0)
             .gap(12.0)
-            .child(text(title).font(rune::TextStyle::new(16.0, 650.0)).color(t.text))
+            .child(
+                text(title)
+                    .font(rune::TextStyle::new(16.0, 650.0))
+                    .color(t.text),
+            )
             .child(input)
             .child(
                 row()
                     .gap(8.0)
                     .child(spacer())
-                    .child(button(t, "prompt-cancel", "Cancel", false, |s: &mut App, _| s.overlay = Overlay::None))
-                    .child(button(t, "prompt-ok", action, true, |s: &mut App, tx| s.submit_prompt(tx))),
+                    .child(button(
+                        t,
+                        "prompt-cancel",
+                        "Cancel",
+                        false,
+                        |s: &mut App, _| s.overlay = Overlay::None,
+                    ))
+                    .child(button(t, "prompt-ok", action, true, |s: &mut App, tx| {
+                        s.submit_prompt(tx)
+                    })),
             ),
     )
 }

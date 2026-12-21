@@ -37,7 +37,13 @@ impl NoteFile {
     pub fn new(title: &str) -> Self {
         let now = now_iso();
         NoteFile {
-            meta: Meta { title: title.to_owned(), tags: Vec::new(), created: now.clone(), updated: now, extra: Vec::new() },
+            meta: Meta {
+                title: title.to_owned(),
+                tags: Vec::new(),
+                created: now.clone(),
+                updated: now,
+                extra: Vec::new(),
+            },
             body: String::new(),
         }
     }
@@ -47,7 +53,10 @@ impl NoteFile {
     pub fn parse(src: &str) -> NoteFile {
         let src = src.strip_prefix('\u{feff}').unwrap_or(src);
         let Some((front, body)) = split_front_matter(src) else {
-            return NoteFile { meta: Meta::default(), body: src.to_owned() };
+            return NoteFile {
+                meta: Meta::default(),
+                body: src.to_owned(),
+            };
         };
         let mut meta = Meta::default();
         let lines: Vec<&str> = front.lines().collect();
@@ -58,7 +67,9 @@ impl NoteFile {
             if line.trim().is_empty() || line.trim_start().starts_with('#') {
                 continue;
             }
-            let Some((key, value)) = line.split_once(':') else { continue };
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
             if key.starts_with(char::is_whitespace) {
                 continue;
             }
@@ -66,7 +77,11 @@ impl NoteFile {
             let value = value.trim();
             // A block list (`tags:` then `- a` lines) or other indented continuation.
             let mut block: Vec<&str> = Vec::new();
-            while i < lines.len() && (lines[i].starts_with(' ') || lines[i].starts_with('\t') || lines[i].starts_with('-')) {
+            while i < lines.len()
+                && (lines[i].starts_with(' ')
+                    || lines[i].starts_with('\t')
+                    || lines[i].starts_with('-'))
+            {
                 block.push(lines[i]);
                 i += 1;
             }
@@ -93,7 +108,10 @@ impl NoteFile {
                 }
             }
         }
-        NoteFile { meta, body: body.to_owned() }
+        NoteFile {
+            meta,
+            body: body.to_owned(),
+        }
     }
 
     pub fn serialize(&self) -> String {
@@ -141,7 +159,9 @@ impl NoteFile {
 
 /// `(front matter, body)` when `src` opens with a `---` fence that closes.
 fn split_front_matter(src: &str) -> Option<(&str, &str)> {
-    let rest = src.strip_prefix("---\n").or_else(|| src.strip_prefix("---\r\n"))?;
+    let rest = src
+        .strip_prefix("---\n")
+        .or_else(|| src.strip_prefix("---\r\n"))?;
     let mut at = 0;
     for line in rest.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\n', '\r']);
@@ -157,7 +177,9 @@ fn split_front_matter(src: &str) -> Option<(&str, &str)> {
 
 fn unquote(v: &str) -> String {
     let v = v.trim();
-    if v.len() >= 2 && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\''))) {
+    if v.len() >= 2
+        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))
+    {
         let inner = &v[1..v.len() - 1];
         if v.starts_with('"') {
             return inner.replace("\\\"", "\"").replace("\\\\", "\\");
@@ -172,8 +194,15 @@ fn parse_list(v: &str) -> Vec<String> {
     if v.is_empty() {
         return Vec::new();
     }
-    let inner = v.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(v);
-    inner.split(',').map(unquote).filter(|s| !s.is_empty()).collect()
+    let inner = v
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(v);
+    inner
+        .split(',')
+        .map(unquote)
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 fn quote_if_needed(s: &str) -> String {
@@ -208,7 +237,11 @@ pub fn normalize_body(body: &str) -> String {
 pub fn normalize_tags(tags: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for t in tags {
-        let t = t.trim().trim_start_matches('#').trim().replace(char::is_whitespace, "-");
+        let t = t
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .replace(char::is_whitespace, "-");
         if !t.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&t)) {
             out.push(t);
         }
@@ -254,8 +287,8 @@ pub fn slugify(title: &str) -> String {
     }
     // Windows reserved device names.
     const RESERVED: [&str; 22] = [
-        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2",
-        "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+        "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
     ];
     if RESERVED.contains(&slug.as_str()) {
         slug.push_str("-note");
@@ -268,8 +301,8 @@ pub fn slugify(title: &str) -> String {
 /// separates words.
 fn fold_char(ch: char) -> Option<&'static str> {
     const LOWER: [&str; 36] = [
-        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
-        "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f", "g", "h",
+        "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
     ];
     if ch.is_ascii_digit() {
         return Some(LOWER[(ch as u8 - b'0') as usize]);
@@ -278,11 +311,15 @@ fn fold_char(ch: char) -> Option<&'static str> {
         return Some(LOWER[10 + (ch.to_ascii_lowercase() as u8 - b'a') as usize]);
     }
     let s = match ch {
-        'à' | 'á' | 'â' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' | 'À' | 'Á' | 'Â' | 'Ã' | 'Å' | 'Ā' => "a",
+        'à' | 'á' | 'â' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' | 'À' | 'Á' | 'Â' | 'Ã' | 'Å' | 'Ā' => {
+            "a"
+        }
         'ä' | 'Ä' | 'æ' | 'Æ' => "ae",
         'ç' | 'ć' | 'č' | 'Ç' | 'Ć' | 'Č' => "c",
         'ď' | 'đ' | 'Ď' | 'Đ' | 'ð' => "d",
-        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' | 'È' | 'É' | 'Ê' | 'Ë' | 'Ē' | 'Ę' | 'Ě' => "e",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' | 'È' | 'É' | 'Ê' | 'Ë' | 'Ē' | 'Ę' | 'Ě' => {
+            "e"
+        }
         'ğ' | 'Ğ' => "g",
         'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ı' | 'Ì' | 'Í' | 'Î' | 'Ï' | 'Ī' | 'İ' => "i",
         'ł' | 'Ł' | 'ľ' | 'Ľ' => "l",
@@ -308,11 +345,19 @@ pub fn iso_from_secs(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     let (y, m, d) = civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 pub fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 pub fn now_iso() -> String {
@@ -376,7 +421,9 @@ mod tests {
         assert_eq!(slugify("   "), "untitled");
         assert_eq!(slugify("con"), "con-note");
         assert_eq!(slugify("Don't panic"), "dont-panic");
-        let long = slugify("a very long title that keeps going and going well past any sane file name length");
+        let long = slugify(
+            "a very long title that keeps going and going well past any sane file name length",
+        );
         assert!(long.len() <= 48, "{long}");
         assert!(!long.ends_with('-'));
     }

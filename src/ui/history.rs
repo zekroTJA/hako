@@ -20,15 +20,31 @@ pub fn panel(s: &App, t: &Theme) -> El {
         .items_center()
         .child(text("History").font(t.ui_medium()).color(t.text))
         .child(spacer())
-        .child(icon_btn(t, "history-close", &icons::CLOSE, "Close history (Ctrl+H)", false, |s: &mut App, _| s.toggle_history()));
+        .child(icon_btn(
+            t,
+            "history-close",
+            &icons::CLOSE,
+            "Close history (Ctrl+H)",
+            false,
+            |s: &mut App, _| s.toggle_history(),
+        ));
     let mut list = col().key("history-list").w_full().px(8.0).pb(16.0).gap(2.0);
-    let unsaved = s.editor.as_ref().is_some_and(|e| e.body_dirty || e.title_dirty);
-    let uncommitted = unsaved || s.space().is_some_and(|sp| sp.git.dirty || sp.commit_due.is_some());
+    let unsaved = s
+        .editor
+        .as_ref()
+        .is_some_and(|e| e.body_dirty || e.title_dirty);
+    let uncommitted = unsaved
+        || s.space()
+            .is_some_and(|sp| sp.git.dirty || sp.commit_due.is_some());
     list = list.child(entry(
         t,
         "rev-current".to_owned(),
         "Current version".to_owned(),
-        if uncommitted { "Changes not in history yet".to_owned() } else { "Saved in history".to_owned() },
+        if uncommitted {
+            "Changes not in history yet".to_owned()
+        } else {
+            "Saved in history".to_owned()
+        },
         None,
         h.selected.is_none(),
         |s: &mut App, _| s.close_preview(),
@@ -47,7 +63,11 @@ pub fn panel(s: &App, t: &Theme) -> El {
         ));
     }
     let note = if let Some(err) = &h.error {
-        Some(text(format!("Couldn't read the history: {err}")).font(t.small()).color(t.danger))
+        Some(
+            text(format!("Couldn't read the history: {err}"))
+                .font(t.small())
+                .color(t.danger),
+        )
     } else if h.revs.is_empty() && h.loading {
         Some(text("Loading…").font(t.small()).color(t.faint))
     } else if h.revs.is_empty() {
@@ -58,7 +78,13 @@ pub fn panel(s: &App, t: &Theme) -> El {
     if let Some(n) = note {
         list = list.child(n.wrap().px(10.0).py(8.0));
     }
-    let body = col().key("history-scroll").w_full().grow(1.0).min_h(0.0).child(list).scroll(ScrollSpec::default());
+    let body = col()
+        .key("history-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(list)
+        .scroll(ScrollSpec::default());
     col()
         .key("history")
         .w(WIDTH)
@@ -93,7 +119,12 @@ fn entry(
         .hover_fill(if selected { t.selected } else { t.hover })
         .focusable(true)
         .cursor(Cursor::Pointer)
-        .child(text(title).font(t.ui()).color(if selected { t.text } else { t.text.alpha(0.85) }).truncate())
+        .child(
+            text(title)
+                .font(t.ui())
+                .color(if selected { t.text } else { t.text.alpha(0.85) })
+                .truncate(),
+        )
         .child(text(detail).font(t.small()).color(t.faint).truncate())
         .on_press(on);
     if let Some(h) = help {

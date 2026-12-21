@@ -30,7 +30,13 @@ pub struct WorkspaceConfig {
 
 impl Default for WorkspaceConfig {
     fn default() -> Self {
-        WorkspaceConfig { path: PathBuf::new(), name: String::new(), last_note: None, auto_sync: true, expanded: Vec::new() }
+        WorkspaceConfig {
+            path: PathBuf::new(),
+            name: String::new(),
+            last_note: None,
+            auto_sync: true,
+            expanded: Vec::new(),
+        }
     }
 }
 
@@ -98,7 +104,9 @@ impl Config {
     }
 
     pub fn load() -> Config {
-        let Some(path) = Self::path() else { return Config::default() };
+        let Some(path) = Self::path() else {
+            return Config::default();
+        };
         match std::fs::read_to_string(&path) {
             Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
             Err(_) => Config::default(),
@@ -123,13 +131,19 @@ impl Config {
         if let Some(i) = self.workspaces.iter().position(|w| w.path == path) {
             return &mut self.workspaces[i];
         }
-        self.workspaces.push(WorkspaceConfig { path: path.to_path_buf(), ..WorkspaceConfig::default() });
+        self.workspaces.push(WorkspaceConfig {
+            path: path.to_path_buf(),
+            ..WorkspaceConfig::default()
+        });
         self.workspaces.last_mut().expect("pushed")
     }
 
     /// Where new workspaces (and clones) go by default: `~/Documents/Hako`.
     pub fn default_parent() -> PathBuf {
-        dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from(".")).join("Hako")
+        dirs::document_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Hako")
     }
 }
 
@@ -148,7 +162,8 @@ mod tests {
 
     #[test]
     fn config_tolerates_missing_fields() {
-        let c: Config = serde_json::from_str(r#"{"theme":"dark","workspaces":[{"path":"C:/notes"}]}"#).unwrap();
+        let c: Config =
+            serde_json::from_str(r#"{"theme":"dark","workspaces":[{"path":"C:/notes"}]}"#).unwrap();
         assert_eq!(c.theme, ThemeMode::Dark);
         assert!(c.auto_commit);
         assert!(c.workspaces[0].auto_sync);

@@ -67,13 +67,20 @@ pub fn code_ranges(src: &str) -> Vec<Range<usize>> {
         let run = |c: u8| trimmed.bytes().take_while(|&b| b == c).count();
         match fence {
             Some((c, n, start)) => {
-                if indent < 4 && run_char == Some(c) && run(c) >= n && trimmed[run(c)..].trim().is_empty() {
+                if indent < 4
+                    && run_char == Some(c)
+                    && run(c) >= n
+                    && trimmed[run(c)..].trim().is_empty()
+                {
                     out.push(start..at + line.len());
                     fence = None;
                 }
             }
             None => {
-                if indent < 4 && matches!(run_char, Some(b'`') | Some(b'~')) && run(run_char.unwrap()) >= 3 {
+                if indent < 4
+                    && matches!(run_char, Some(b'`') | Some(b'~'))
+                    && run(run_char.unwrap()) >= 3
+                {
                     let c = run_char.unwrap();
                     // A backtick fence's info string can't hold backticks.
                     if c == b'~' || !trimmed[run(c)..].contains('`') {
@@ -151,7 +158,8 @@ pub fn wiki_links_with(src: &str, code: &[Range<usize>]) -> Vec<WikiLink> {
     let b = src.as_bytes();
     let mut i = 0;
     while i + 1 < b.len() {
-        if b[i] == b'[' && b[i + 1] == b'[' && !in_ranges(code, i) && (i == 0 || b[i - 1] != b'\\') {
+        if b[i] == b'[' && b[i + 1] == b'[' && !in_ranges(code, i) && (i == 0 || b[i - 1] != b'\\')
+        {
             let inner_start = i + 2;
             let mut j = inner_start;
             let mut ok = false;
@@ -206,7 +214,12 @@ pub fn md_links_with(src: &str, code: &[Range<usize>]) -> Vec<MdLink> {
     let b = src.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        if b[i] != b'[' || in_ranges(code, i) || (i > 0 && b[i - 1] == b'\\') || (i + 1 < b.len() && b[i + 1] == b'[') || (i > 0 && b[i - 1] == b'[') {
+        if b[i] != b'['
+            || in_ranges(code, i)
+            || (i > 0 && b[i - 1] == b'\\')
+            || (i + 1 < b.len() && b[i + 1] == b'[')
+            || (i > 0 && b[i - 1] == b'[')
+        {
             i += 1;
             continue;
         }
@@ -324,8 +337,10 @@ pub fn apply_edits(src: &str, mut edits: Vec<(Range<usize>, String)>) -> String 
 /// Rewrites each wiki link whose target `map` returns a new target for, keeping any heading and
 /// alias. Returns `None` when nothing changed.
 pub fn rewrite_wiki_targets(src: &str, map: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let edits: Vec<(Range<usize>, String)> =
-        wiki_links(src).into_iter().filter_map(|l| map(&l.target).map(|t| (l.target_range, t))).collect();
+    let edits: Vec<(Range<usize>, String)> = wiki_links(src)
+        .into_iter()
+        .filter_map(|l| map(&l.target).map(|t| (l.target_range, t)))
+        .collect();
     if edits.is_empty() { None } else { Some(apply_edits(src, edits)) }
 }
 
@@ -336,7 +351,8 @@ pub fn rewrite_md_urls(src: &str, map: impl Fn(&str) -> Option<String>) -> Optio
         .filter_map(|l| {
             map(&l.url).map(|u| {
                 // Urls with spaces need the `<…>` form; keep an existing one.
-                let bracketed = l.url_range.start > 0 && src.as_bytes()[l.url_range.start - 1] == b'<';
+                let bracketed =
+                    l.url_range.start > 0 && src.as_bytes()[l.url_range.start - 1] == b'<';
                 let needs = u.contains(' ') && !bracketed;
                 (l.url_range, if needs { format!("<{u}>") } else { u })
             })
@@ -347,8 +363,13 @@ pub fn rewrite_md_urls(src: &str, map: impl Fn(&str) -> Option<String>) -> Optio
 
 /// Whether `url` points outside the workspace (a scheme like `https:` or `mailto:`).
 pub fn is_external(url: &str) -> bool {
-    let Some((scheme, _)) = url.split_once(':') else { return false };
-    scheme.len() > 1 && scheme.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
+    let Some((scheme, _)) = url.split_once(':') else {
+        return false;
+    };
+    scheme.len() > 1
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
 }
 
 /// Pasting a url over selected text links the text: `here` becomes `[here](url)`. `None` when
@@ -359,9 +380,15 @@ pub fn link_paste(text: &str, sel: (usize, usize), pasted: &str) -> Option<crate
     let label = text.get(a..b)?;
     let lone_url = !url.contains(char::is_whitespace)
         && is_external(url)
-        && ["http://", "https://", "ftp://", "mailto:"].iter().any(|p| url.to_ascii_lowercase().starts_with(p));
+        && ["http://", "https://", "ftp://", "mailto:"]
+            .iter()
+            .any(|p| url.to_ascii_lowercase().starts_with(p));
     // Replacing a url with another, or wrapping text that's already markup, is a plain paste.
-    if !lone_url || label.trim().is_empty() || label.contains(['\n', '[', ']']) || is_external(label.trim()) {
+    if !lone_url
+        || label.trim().is_empty()
+        || label.contains(['\n', '[', ']'])
+        || is_external(label.trim())
+    {
         return None;
     }
     // Unbalanced parentheses would end the link early; angle brackets keep the url whole.
@@ -378,7 +405,11 @@ pub fn link_paste(text: &str, sel: (usize, usize), pasted: &str) -> Option<crate
     let trail = &label[label.trim_end().len()..];
     let insert = format!("{lead}[{inner}]({dest}){trail}");
     let caret = a + insert.len() - trail.len();
-    Some(crate::lists::Change { range: a..b, insert, sel: (caret, caret) })
+    Some(crate::lists::Change {
+        range: a..b,
+        insert,
+        sel: (caret, caret),
+    })
 }
 
 /// Percent-decodes `%20`-style escapes in a local url.
@@ -389,7 +420,9 @@ pub fn decode_url(url: &str) -> String {
     while i < b.len() {
         if b[i] == b'%'
             && i + 2 < b.len()
-            && let Some(v) = url.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
+            && let Some(v) = url
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
         {
             out.push(v);
             i += 3;
@@ -409,7 +442,12 @@ mod tests {
     fn paste_over(text: &str, word: &str, url: &str) -> Option<String> {
         let a = text.find(word).unwrap();
         let c = link_paste(text, (a, a + word.len()), url)?;
-        let mut out = format!("{}{}{}", &text[..c.range.start], c.insert, &text[c.range.end..]);
+        let mut out = format!(
+            "{}{}{}",
+            &text[..c.range.start],
+            c.insert,
+            &text[c.range.end..]
+        );
         out.insert(c.sel.0, '|');
         Some(out)
     }
@@ -417,12 +455,35 @@ mod tests {
     #[test]
     fn pasting_a_url_over_text_links_it() {
         let docs = "You can find the docs here.";
-        assert_eq!(paste_over(docs, "here", "https://foobar.com").unwrap(), "You can find the docs [here](https://foobar.com)|.");
-        assert_eq!(paste_over(docs, "here", "  https://foobar.com\n").unwrap(), "You can find the docs [here](https://foobar.com)|.");
-        assert_eq!(paste_over(docs, " here", "https://x.io").unwrap(), "You can find the docs [here](https://x.io)|.");
-        assert_eq!(paste_over(docs, "the docs", "mailto:a@b.c").unwrap(), "You can find [the docs](mailto:a@b.c)| here.");
-        assert_eq!(paste_over("see Rust", "Rust", "https://en.wikipedia.org/wiki/Rust_(language)").unwrap(), "see [Rust](https://en.wikipedia.org/wiki/Rust_(language))|");
-        assert_eq!(paste_over("see Rust", "Rust", "https://x.io/a)b").unwrap(), "see [Rust](<https://x.io/a)b>)|");
+        assert_eq!(
+            paste_over(docs, "here", "https://foobar.com").unwrap(),
+            "You can find the docs [here](https://foobar.com)|."
+        );
+        assert_eq!(
+            paste_over(docs, "here", "  https://foobar.com\n").unwrap(),
+            "You can find the docs [here](https://foobar.com)|."
+        );
+        assert_eq!(
+            paste_over(docs, " here", "https://x.io").unwrap(),
+            "You can find the docs [here](https://x.io)|."
+        );
+        assert_eq!(
+            paste_over(docs, "the docs", "mailto:a@b.c").unwrap(),
+            "You can find [the docs](mailto:a@b.c)| here."
+        );
+        assert_eq!(
+            paste_over(
+                "see Rust",
+                "Rust",
+                "https://en.wikipedia.org/wiki/Rust_(language)"
+            )
+            .unwrap(),
+            "see [Rust](https://en.wikipedia.org/wiki/Rust_(language))|"
+        );
+        assert_eq!(
+            paste_over("see Rust", "Rust", "https://x.io/a)b").unwrap(),
+            "see [Rust](<https://x.io/a)b>)|"
+        );
     }
 
     #[test]
@@ -434,14 +495,18 @@ mod tests {
         assert_eq!(paste_over(docs, "here", "https://a.io https://b.io"), None);
         // Nothing selected, a url replaced by a url, markup, or several lines.
         assert_eq!(link_paste(docs, (5, 5), "https://a.io"), None);
-        assert_eq!(paste_over("go https://old.io now", "https://old.io", "https://new.io"), None);
+        assert_eq!(
+            paste_over("go https://old.io now", "https://old.io", "https://new.io"),
+            None
+        );
         assert_eq!(paste_over("a [[Note]] b", "[[Note]]", "https://a.io"), None);
         assert_eq!(paste_over("one\ntwo", "one\ntwo", "https://a.io"), None);
     }
 
     #[test]
     fn finds_wiki_links_outside_code() {
-        let src = "See [[Alpha]] and [[Beta#Intro|the beta]].\n`[[nope]]`\n```\n[[nope]]\n```\n![[Pic]]";
+        let src =
+            "See [[Alpha]] and [[Beta#Intro|the beta]].\n`[[nope]]`\n```\n[[nope]]\n```\n![[Pic]]";
         let links = wiki_links(src);
         let targets: Vec<_> = links.iter().map(|l| l.target.as_str()).collect();
         assert_eq!(targets, vec!["Alpha", "Beta", "Pic"]);
@@ -454,13 +519,17 @@ mod tests {
     #[test]
     fn rewrites_targets_keeping_heading_and_alias() {
         let src = "[[Old]] [[old#h|x]] [[Other]]";
-        let out = rewrite_wiki_targets(src, |t| t.eq_ignore_ascii_case("old").then(|| "New".to_owned())).unwrap();
+        let out = rewrite_wiki_targets(src, |t| {
+            t.eq_ignore_ascii_case("old").then(|| "New".to_owned())
+        })
+        .unwrap();
         assert_eq!(out, "[[New]] [[New#h|x]] [[Other]]");
     }
 
     #[test]
     fn finds_md_links_and_images() {
-        let src = "![a pic](.assets/x.png) and [doc](<my notes/a b.md> \"t\") and [ext](https://x.y/(z))";
+        let src =
+            "![a pic](.assets/x.png) and [doc](<my notes/a b.md> \"t\") and [ext](https://x.y/(z))";
         let l = md_links(src);
         assert_eq!(l.len(), 3);
         assert!(l[0].image);
@@ -481,7 +550,10 @@ mod tests {
         assert_eq!(split_width("a|b|30"), ("a|b", Some(30)));
         assert_eq!(split_width("a|"), ("a|", None));
         // Renaming the asset keeps the width.
-        let out = rewrite_md_urls(src, |u| (u == ".assets/x.png").then(|| ".assets/y.png".into())).unwrap();
+        let out = rewrite_md_urls(src, |u| {
+            (u == ".assets/x.png").then(|| ".assets/y.png".into())
+        })
+        .unwrap();
         assert_eq!(out, "![](.assets/y.png|412) [a](b|1)");
     }
 

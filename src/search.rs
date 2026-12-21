@@ -25,7 +25,10 @@ pub struct Searcher {
 
 impl Default for Searcher {
     fn default() -> Self {
-        Searcher { matcher: Matcher::new(Config::DEFAULT), buf: Vec::new() }
+        Searcher {
+            matcher: Matcher::new(Config::DEFAULT),
+            buf: Vec::new(),
+        }
     }
 }
 
@@ -42,19 +45,36 @@ impl Searcher {
             }
         }
         let text_query = words.join(" ");
-        let fuzzy = Pattern::new(&text_query, CaseMatching::Smart, Normalization::Smart, AtomKind::Fuzzy);
+        let fuzzy = Pattern::new(
+            &text_query,
+            CaseMatching::Smart,
+            Normalization::Smart,
+            AtomKind::Fuzzy,
+        );
         let query_chars = text_query.chars().filter(|c| !c.is_whitespace()).count() as u32;
         let mut hits = Vec::new();
         for (i, n) in ws.notes.iter().enumerate() {
-            if !tag_filters.iter().all(|f| n.tags.iter().any(|t| t.to_lowercase().starts_with(f.as_str()))) {
+            if !tag_filters.iter().all(|f| {
+                n.tags
+                    .iter()
+                    .any(|t| t.to_lowercase().starts_with(f.as_str()))
+            }) {
                 continue;
             }
             if text_query.is_empty() {
-                hits.push(Hit { note: i, score: 0, title_hits: Vec::new(), snippet: None, line_offset: None });
+                hits.push(Hit {
+                    note: i,
+                    score: 0,
+                    title_hits: Vec::new(),
+                    snippet: None,
+                    line_offset: None,
+                });
                 continue;
             }
             let mut title_hits = Vec::new();
-            let title_score = self.score(&fuzzy, &n.title, Some(&mut title_hits)).map(|s| s * 3);
+            let title_score = self
+                .score(&fuzzy, &n.title, Some(&mut title_hits))
+                .map(|s| s * 3);
             let tags = n.tags.join(" ");
             let meta_score = self
                 .score(&fuzzy, &tags, None)
@@ -78,27 +98,54 @@ impl Searcher {
                 offset += line.len();
             }
             let body_score = best_line.as_ref().map(|b| b.0);
-            let Some(score) = [title_score, meta_score, body_score].into_iter().flatten().max() else { continue };
+            let Some(score) = [title_score, meta_score, body_score]
+                .into_iter()
+                .flatten()
+                .max()
+            else {
+                continue;
+            };
             let (snippet, line_offset) = match best_line {
-                Some((_, off, text, idx)) if title_score.is_none_or(|t| body_score.unwrap_or(0) * 2 > t) || title_hits.is_empty() => {
+                Some((_, off, text, idx))
+                    if title_score.is_none_or(|t| body_score.unwrap_or(0) * 2 > t)
+                        || title_hits.is_empty() =>
+                {
                     let (s, idx) = clip_snippet(text, &idx);
                     (Some((s, idx)), Some(off))
                 }
                 _ => (None, None),
             };
-            hits.push(Hit { note: i, score, title_hits, snippet, line_offset });
+            hits.push(Hit {
+                note: i,
+                score,
+                title_hits,
+                snippet,
+                line_offset,
+            });
         }
         if text_query.is_empty() {
             // No words: most recently updated first.
             hits.sort_by(|a, b| ws.notes[b.note].updated.cmp(&ws.notes[a.note].updated));
         } else {
-            hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| ws.notes[a.note].title.len().cmp(&ws.notes[b.note].title.len())));
+            hits.sort_by(|a, b| {
+                b.score.cmp(&a.score).then_with(|| {
+                    ws.notes[a.note]
+                        .title
+                        .len()
+                        .cmp(&ws.notes[b.note].title.len())
+                })
+            });
         }
         hits.truncate(limit);
         hits
     }
 
-    fn score(&mut self, p: &Pattern, haystack: &str, indices: Option<&mut Vec<u32>>) -> Option<u32> {
+    fn score(
+        &mut self,
+        p: &Pattern,
+        haystack: &str,
+        indices: Option<&mut Vec<u32>>,
+    ) -> Option<u32> {
         let hay = Utf32Str::new(haystack, &mut self.buf);
         match indices {
             Some(idx) => {
@@ -123,7 +170,9 @@ fn clip_snippet(line: &str, idx: &[u32]) -> (String, Vec<u32>) {
         return (chars.into_iter().collect(), idx);
     }
     let first = idx.first().copied().unwrap_or(0) as usize;
-    let start = first.saturating_sub(24).min(chars.len().saturating_sub(SNIPPET_CHARS));
+    let start = first
+        .saturating_sub(24)
+        .min(chars.len().saturating_sub(SNIPPET_CHARS));
     let end = (start + SNIPPET_CHARS).min(chars.len());
     let mut s: String = String::new();
     let mut shift = start as i64;
@@ -150,24 +199,40 @@ mod tests {
     fn titles_rank_above_bodies_and_tags_filter() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = Workspace::open(dir.path()).unwrap();
-        let g = ws.create_note("", "Gardening notes", "tomatoes and basil").unwrap();
+        let g = ws
+            .create_note("", "Gardening notes", "tomatoes and basil")
+            .unwrap();
         let _ = g;
-        let r = ws.create_note("", "Recipes", "A sauce with garden tomatoes").unwrap();
+        let r = ws
+            .create_note("", "Recipes", "A sauce with garden tomatoes")
+            .unwrap();
         let t = ws.notes[r].tags.clone();
         let _ = t;
         let i = ws.index_of("recipes.md").unwrap();
-        ws.save_note(i, "Recipes", &["food".into()], "A sauce with garden tomatoes").unwrap();
+        ws.save_note(
+            i,
+            "Recipes",
+            &["food".into()],
+            "A sauce with garden tomatoes",
+        )
+        .unwrap();
         let mut s = Searcher::default();
         let hits = s.search(&ws, "garden", 10);
         assert_eq!(ws.notes[hits[0].note].title, "Gardening notes");
         assert_eq!(hits.len(), 2);
-        let body_hit = hits.iter().find(|h| ws.notes[h.note].title == "Recipes").unwrap();
+        let body_hit = hits
+            .iter()
+            .find(|h| ws.notes[h.note].title == "Recipes")
+            .unwrap();
         assert!(body_hit.snippet.as_ref().unwrap().0.contains("garden"));
         let hits = s.search(&ws, "#food tomato", 10);
         assert_eq!(hits.len(), 1);
         assert_eq!(ws.notes[hits[0].note].title, "Recipes");
         let hits = s.search(&ws, "gdnts", 10);
-        assert_eq!(ws.notes[hits[0].note].title, "Gardening notes", "fuzzy title match");
+        assert_eq!(
+            ws.notes[hits[0].note].title, "Gardening notes",
+            "fuzzy title match"
+        );
     }
 
     #[test]

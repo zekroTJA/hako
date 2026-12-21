@@ -41,7 +41,9 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     }),
     ("add", |s| {
         demo(s, false);
-        s.overlay = Overlay::Add { mode: AddMode::Clone };
+        s.overlay = Overlay::Add {
+            mode: AddMode::Clone,
+        };
     }),
     ("welcome", |s| {
         s.persist = false;
@@ -68,7 +70,9 @@ fn history(s: &mut App) {
     demo(s, false);
     let root = dir("Personal");
     let now = crate::note::now_secs();
-    let budget = |rows: &str| format!("| Item | Cost |\n|------|-----:|\n{rows}\nBack to [[Garden Planning]].\n");
+    let budget = |rows: &str| {
+        format!("| Item | Cost |\n|------|-----:|\n{rows}\nBack to [[Garden Planning]].\n")
+    };
     let git = |args: &[&str], at: u64| {
         let date = format!("@{at} +0000");
         let _ = std::process::Command::new("git")
@@ -82,12 +86,33 @@ fn history(s: &mut App) {
     let _ = fs::remove_dir_all(root.join(".git"));
     git(&["init", "-q", "-b", "main"], now);
     let versions = [
-        (5 * 86_400, &["garden"][..], "| Seeds | 24 |\n", "Start notes"),
-        (2 * 86_400, &["garden"][..], "| Seeds | 24 |\n| Soil | 60 |\n", "Update projects/garden-budget.md"),
-        (3 * 3600, &["garden", "tools"][..], "| Seeds | 24 |\n| Soil | 60 |\n| Tools | 35 |\n", "Update projects/garden-budget.md"),
+        (
+            5 * 86_400,
+            &["garden"][..],
+            "| Seeds | 24 |\n",
+            "Start notes",
+        ),
+        (
+            2 * 86_400,
+            &["garden"][..],
+            "| Seeds | 24 |\n| Soil | 60 |\n",
+            "Update projects/garden-budget.md",
+        ),
+        (
+            3 * 3600,
+            &["garden", "tools"][..],
+            "| Seeds | 24 |\n| Soil | 60 |\n| Tools | 35 |\n",
+            "Update projects/garden-budget.md",
+        ),
     ];
     for (age, tags, rows, message) in versions {
-        write(&root, "projects/garden-budget.md", "Garden Budget", tags, &budget(rows));
+        write(
+            &root,
+            "projects/garden-budget.md",
+            "Garden Budget",
+            tags,
+            &budget(rows),
+        );
         git(&["add", "-A"], now - age);
         git(&["commit", "-q", "-m", message], now - age);
     }
@@ -148,16 +173,49 @@ See https://example.com for more.\n",
         "# Beds\n\nThree raised beds along the south fence. Tomatoes in the middle, basil around them.\n\n\
 - Bed one: tomatoes, basil\n- Bed two: beans, [[Companion Planting]]\n- Bed three: herbs\n\nBudget lives in [[Garden Budget]].\n",
     );
-    write(root, "projects/garden-budget.md", "Garden Budget", &["garden"], "| Item | Cost |\n|------|-----:|\n| Seeds | 24 |\n| Soil | 60 |\n\nBack to [[Garden Planning]].\n");
-    write(root, "notes/companion-planting.md", "Companion Planting", &["garden", "reference"], "Basil next to tomatoes keeps pests away. See [[Garden Planning]].\n");
-    write(root, "notes/reading-list.md", "Reading List", &["books"], "- *The Overstory*\n- *Braiding Sweetgrass* — ties into [[Companion Planting]]\n");
-    write(root, "notes/ideas.md", "Ideas", &[], "Small things worth trying. Linked from [[Welcome to Hako]].\n");
-    write(root, "journal/2026-12-18.md", "18 December", &["journal"], "Planned the beds today. [[Garden Planning]] is shaping up.\n");
+    write(
+        root,
+        "projects/garden-budget.md",
+        "Garden Budget",
+        &["garden"],
+        "| Item | Cost |\n|------|-----:|\n| Seeds | 24 |\n| Soil | 60 |\n\nBack to [[Garden Planning]].\n",
+    );
+    write(
+        root,
+        "notes/companion-planting.md",
+        "Companion Planting",
+        &["garden", "reference"],
+        "Basil next to tomatoes keeps pests away. See [[Garden Planning]].\n",
+    );
+    write(
+        root,
+        "notes/reading-list.md",
+        "Reading List",
+        &["books"],
+        "- *The Overstory*\n- *Braiding Sweetgrass* — ties into [[Companion Planting]]\n",
+    );
+    write(
+        root,
+        "notes/ideas.md",
+        "Ideas",
+        &[],
+        "Small things worth trying. Linked from [[Welcome to Hako]].\n",
+    );
+    write(
+        root,
+        "journal/2026-12-18.md",
+        "18 December",
+        &["journal"],
+        "Planned the beds today. [[Garden Planning]] is shaping up.\n",
+    );
 }
 
 fn demo(s: &mut App, two: bool) {
     s.persist = false;
-    s.cfg = Config { theme: ThemeMode::Light, ..Config::default() };
+    s.cfg = Config {
+        theme: ThemeMode::Light,
+        ..Config::default()
+    };
     s.spaces.clear();
     s.active = None;
     s.editor = None;
@@ -172,7 +230,13 @@ fn demo(s: &mut App, two: bool) {
         let w = dir("Work");
         let _ = fs::remove_dir_all(&w);
         let _ = fs::create_dir_all(&w);
-        write(&w, "standup.md", "Standup", &["work"], "Notes from the morning standup.\n");
+        write(
+            &w,
+            "standup.md",
+            "Standup",
+            &["work"],
+            "Notes from the morning standup.\n",
+        );
         let _ = s.open_space(&w);
         let r = dir("Research");
         let _ = fs::remove_dir_all(&r);

@@ -37,8 +37,12 @@ fn setup(s: &mut App, waker: Waker) {
     // Make sure every open workspace is a repository and learn about its remote.
     if let Some(g) = &s.git {
         for sp in &s.spaces {
-            g.send(git::Job::Ensure { root: sp.ws.root.clone() });
-            g.send(git::Job::Inspect { root: sp.ws.root.clone() });
+            g.send(git::Job::Ensure {
+                root: sp.ws.root.clone(),
+            });
+            g.send(git::Job::Inspect {
+                root: sp.ws.root.clone(),
+            });
         }
     }
 }
@@ -118,7 +122,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             if m.shift {
                 s.sync_now(i);
             }
-            s.toast(if m.shift { "Committing and syncing…" } else { "Committing…" }, false);
+            s.toast(
+                if m.shift { "Committing and syncing…" } else { "Committing…" },
+                false,
+            );
         }
         true
     } else if ev.is_command('\\') || (ev.is_command('b') && m.shift) {
@@ -155,5 +162,11 @@ fn main() {
         min_size: Some((640.0, 420.0)),
         ..AppSpec::new("Hako", (1180.0, 760.0), init, ui::view)
     };
-    rune::App::new(spec).color_scheme(scheme).on_key_capture(on_key).on_modifiers(on_mods).on_close(on_close).on_quit(on_close).run();
+    rune::App::new(spec)
+        .color_scheme(scheme)
+        .on_key_capture(on_key)
+        .on_modifiers(on_mods)
+        .on_close(on_close)
+        .on_quit(on_close)
+        .run();
 }

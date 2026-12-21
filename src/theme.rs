@@ -40,14 +40,21 @@ impl Theme {
             ThemeMode::Dark => true,
         };
         let accent = hex(&cfg.accent).unwrap_or_else(|| hex("#7c6cf0").expect("valid"));
-        let (bg, fg) = if dark { (hex("#1c1c1f"), hex("#e6e4e0")) } else { (hex("#fdfcfa"), hex("#2b2a28")) };
+        let (bg, fg) = if dark {
+            (hex("#1c1c1f"), hex("#e6e4e0"))
+        } else {
+            (hex("#fdfcfa"), hex("#2b2a28"))
+        };
         let (bg, fg) = (bg.expect("valid"), fg.expect("valid"));
         let mut kit = Kit::from_palette(PaletteSeed { bg, fg, accent });
         kit.c.border_focus = accent;
         let panel = if dark { hex("#19191b") } else { hex("#f6f4f1") }.expect("valid");
         let rail = if dark { hex("#151517") } else { hex("#efece8") }.expect("valid");
         let body = TextStyle::new(BODY_SIZE, 400.0).lh(BODY_SIZE * 1.65);
-        let mono = TextStyle { family: rune::Family::Mono, ..TextStyle::new(14.0, 400.0).lh(14.0 * 1.6) };
+        let mono = TextStyle {
+            family: rune::Family::Mono,
+            ..TextStyle::new(14.0, 400.0).lh(14.0 * 1.6)
+        };
         Theme {
             dark,
             accent,
@@ -103,7 +110,9 @@ impl Theme {
 
 /// A stable pleasant colour for a workspace badge, from its name.
 pub fn badge_color(name: &str, dark: bool) -> Color {
-    let h = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
+    let h = name
+        .bytes()
+        .fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
     let hue = (h % 360) as f32;
     rune::oklch(if dark { 0.62 } else { 0.66 }, 0.11, hue)
 }

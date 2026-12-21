@@ -9,21 +9,49 @@ use std::thread;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Job {
     /// Initialise a repository if the folder isn't one yet.
-    Ensure { root: PathBuf },
+    Ensure {
+        root: PathBuf,
+    },
     /// Stage everything and commit, if anything changed.
-    Commit { root: PathBuf, message: String },
+    Commit {
+        root: PathBuf,
+        message: String,
+    },
     /// Pull (rebasing local commits) and push.
-    Sync { root: PathBuf },
-    SetRemote { root: PathBuf, url: String },
-    Clone { url: String, dest: PathBuf },
+    Sync {
+        root: PathBuf,
+    },
+    SetRemote {
+        root: PathBuf,
+        url: String,
+    },
+    Clone {
+        url: String,
+        dest: PathBuf,
+    },
     /// Read the remote url and last commit.
-    Inspect { root: PathBuf },
+    Inspect {
+        root: PathBuf,
+    },
     /// List the commits that changed note `rel`, following renames.
-    History { root: PathBuf, rel: String },
+    History {
+        root: PathBuf,
+        rel: String,
+    },
     /// Read note `rel` as it was at commit `hash`, where it was stored at `path`.
-    Show { root: PathBuf, rel: String, hash: String, path: String },
+    Show {
+        root: PathBuf,
+        rel: String,
+        hash: String,
+        path: String,
+    },
     /// Commit anything pending, write `content` to `rel` and commit that as `message`.
-    Restore { root: PathBuf, rel: String, content: String, message: String },
+    Restore {
+        root: PathBuf,
+        rel: String,
+        content: String,
+        message: String,
+    },
 }
 
 /// One commit in a note's history.
@@ -39,22 +67,63 @@ pub struct Revision {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
-    Ensured { root: PathBuf, created: bool },
-    Committed { root: PathBuf, summary: Option<String> },
-    Synced { root: PathBuf, pulled: bool, pushed: bool },
-    RemoteSet { root: PathBuf, url: String },
-    Cloned { dest: PathBuf },
-    Inspected { root: PathBuf, remote: Option<String>, last: Option<String>, dirty: bool },
-    History { root: PathBuf, rel: String, revs: Vec<Revision> },
-    Version { root: PathBuf, rel: String, hash: String, content: String },
-    Restored { root: PathBuf, rel: String, summary: Option<String> },
-    Failed { root: PathBuf, job: &'static str, error: String },
+    Ensured {
+        root: PathBuf,
+        created: bool,
+    },
+    Committed {
+        root: PathBuf,
+        summary: Option<String>,
+    },
+    Synced {
+        root: PathBuf,
+        pulled: bool,
+        pushed: bool,
+    },
+    RemoteSet {
+        root: PathBuf,
+        url: String,
+    },
+    Cloned {
+        dest: PathBuf,
+    },
+    Inspected {
+        root: PathBuf,
+        remote: Option<String>,
+        last: Option<String>,
+        dirty: bool,
+    },
+    History {
+        root: PathBuf,
+        rel: String,
+        revs: Vec<Revision>,
+    },
+    Version {
+        root: PathBuf,
+        rel: String,
+        hash: String,
+        content: String,
+    },
+    Restored {
+        root: PathBuf,
+        rel: String,
+        summary: Option<String>,
+    },
+    Failed {
+        root: PathBuf,
+        job: &'static str,
+        error: String,
+    },
 }
 
 impl Job {
     fn root(&self) -> &Path {
         match self {
-            Job::Ensure { root } | Job::Commit { root, .. } | Job::Sync { root } | Job::SetRemote { root, .. } | Job::Inspect { root }
+            Job::Ensure { root }
+            | Job::Commit { root, .. }
+            | Job::Sync { root }
+            | Job::SetRemote { root, .. }
+            | Job::Inspect { root }
             | Job::History { root, .. }
             | Job::Show { root, .. }
             | Job::Restore { root, .. } => root,
@@ -92,7 +161,11 @@ impl Worker {
             .name("hako-git".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
-                    let outcome = run(&job).unwrap_or_else(|error| Outcome::Failed { root: job.root().to_path_buf(), job: job.name(), error });
+                    let outcome = run(&job).unwrap_or_else(|error| Outcome::Failed {
+                        root: job.root().to_path_buf(),
+                        job: job.name(),
+                        error,
+                    });
                     if tx.send(outcome).is_err() {
                         break;
                     }
@@ -117,22 +190,35 @@ fn run(job: &Job) -> Result<Outcome, String> {
     match job {
         Job::Ensure { root } => {
             let created = ensure_repo(root)?;
-            Ok(Outcome::Ensured { root: root.clone(), created })
+            Ok(Outcome::Ensured {
+                root: root.clone(),
+                created,
+            })
         }
         Job::Commit { root, message } => {
             ensure_repo(root)?;
             let summary = commit_all(root, message)?;
-            Ok(Outcome::Committed { root: root.clone(), summary })
+            Ok(Outcome::Committed {
+                root: root.clone(),
+                summary,
+            })
         }
         Job::Sync { root } => {
             ensure_repo(root)?;
             let (pulled, pushed) = sync(root)?;
-            Ok(Outcome::Synced { root: root.clone(), pulled, pushed })
+            Ok(Outcome::Synced {
+                root: root.clone(),
+                pulled,
+                pushed,
+            })
         }
         Job::SetRemote { root, url } => {
             ensure_repo(root)?;
             set_remote(root, url)?;
-            Ok(Outcome::RemoteSet { root: root.clone(), url: url.clone() })
+            Ok(Outcome::RemoteSet {
+                root: root.clone(),
+                url: url.clone(),
+            })
         }
         Job::Clone { url, dest } => {
             clone(url, dest)?;
@@ -143,19 +229,45 @@ fn run(job: &Job) -> Result<Outcome, String> {
             let remote = if repo { remote_url(root) } else { None };
             let last = if repo { last_commit(root) } else { None };
             let dirty = repo && !status(root).unwrap_or_default().is_empty();
-            Ok(Outcome::Inspected { root: root.clone(), remote, last, dirty })
+            Ok(Outcome::Inspected {
+                root: root.clone(),
+                remote,
+                last,
+                dirty,
+            })
         }
-        Job::History { root, rel } => Ok(Outcome::History { root: root.clone(), rel: rel.clone(), revs: history(root, rel)? }),
-        Job::Show { root, rel, hash, path } => {
-            Ok(Outcome::Version { root: root.clone(), rel: rel.clone(), hash: hash.clone(), content: show(root, hash, path)? })
-        }
-        Job::Restore { root, rel, content, message } => {
+        Job::History { root, rel } => Ok(Outcome::History {
+            root: root.clone(),
+            rel: rel.clone(),
+            revs: history(root, rel)?,
+        }),
+        Job::Show {
+            root,
+            rel,
+            hash,
+            path,
+        } => Ok(Outcome::Version {
+            root: root.clone(),
+            rel: rel.clone(),
+            hash: hash.clone(),
+            content: show(root, hash, path)?,
+        }),
+        Job::Restore {
+            root,
+            rel,
+            content,
+            message,
+        } => {
             ensure_repo(root)?;
             // Keep the version being replaced in history first.
             commit_all(root, "")?;
             std::fs::write(root.join(rel), content).map_err(|e| e.to_string())?;
             let summary = commit_all(root, message)?;
-            Ok(Outcome::Restored { root: root.clone(), rel: rel.clone(), summary })
+            Ok(Outcome::Restored {
+                root: root.clone(),
+                rel: rel.clone(),
+                summary,
+            })
         }
     }
 }
@@ -194,7 +306,11 @@ fn ok(c: Command) -> Result<String, String> {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        let err = if err.is_empty() { String::from_utf8_lossy(&out.stdout).trim().to_owned() } else { err };
+        let err = if err.is_empty() {
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        } else {
+            err
+        };
         Err(first_lines(&err))
     }
 }
@@ -202,9 +318,17 @@ fn ok(c: Command) -> Result<String, String> {
 /// The lines of git's stderr worth showing: its warnings (line endings and
 /// the like) are noise next to the actual error.
 fn first_lines(s: &str) -> String {
-    let useful = |l: &&str| !l.trim().is_empty() && !l.starts_with("hint:") && !l.starts_with("warning:");
+    let useful =
+        |l: &&str| !l.trim().is_empty() && !l.starts_with("hint:") && !l.starts_with("warning:");
     let lines: Vec<&str> = s.lines().filter(useful).take(3).collect();
-    if lines.is_empty() { s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_owned() } else { lines.join("\n") }
+    if lines.is_empty() {
+        s.lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .to_owned()
+    } else {
+        lines.join("\n")
+    }
 }
 
 pub fn is_repo(root: &Path) -> bool {
@@ -252,7 +376,10 @@ fn identity_args(root: &Path) -> Vec<String> {
 pub fn status(root: &Path) -> Result<Vec<String>, String> {
     let mut c = git(root);
     c.args(["status", "--porcelain", "-uall"]);
-    Ok(ok(c)?.lines().map(|l| l.get(3..).unwrap_or(l).trim_matches('"').to_owned()).collect())
+    Ok(ok(c)?
+        .lines()
+        .map(|l| l.get(3..).unwrap_or(l).trim_matches('"').to_owned())
+        .collect())
 }
 
 /// Stages everything and commits. `Some(summary)` when a commit was made.
@@ -279,9 +406,14 @@ fn commit_once(root: &Path, message: &str) -> Result<Option<String>, String> {
     let mut add = git(root);
     add.args(["add", "-A"]);
     ok(add)?;
-    let message = if message.trim().is_empty() { auto_message(&changed) } else { message.to_owned() };
+    let message = if message.trim().is_empty() {
+        auto_message(&changed)
+    } else {
+        message.to_owned()
+    };
     let mut c = git(root);
-    c.args(identity_args(root)).args(["commit", "-q", "--no-verify", "-m", &message]);
+    c.args(identity_args(root))
+        .args(["commit", "-q", "--no-verify", "-m", &message]);
     ok(c)?;
     Ok(Some(message))
 }
@@ -352,7 +484,14 @@ pub fn sync(root: &Path) -> Result<(bool, bool), String> {
         if has_commits(root) {
             let before = head(root);
             let mut pull = git(root);
-            pull.args(identity_args(root)).args(["pull", "-q", "--rebase", "--autostash", "origin", &branch]);
+            pull.args(identity_args(root)).args([
+                "pull",
+                "-q",
+                "--rebase",
+                "--autostash",
+                "origin",
+                &branch,
+            ]);
             if let Err(e) = ok(pull) {
                 let mut abort = git(root);
                 abort.args(["rebase", "--abort"]);
@@ -403,7 +542,11 @@ pub fn last_commit(root: &Path) -> Option<String> {
 }
 
 pub fn clone(url: &str, dest: &Path) -> Result<(), String> {
-    if dest.exists() && std::fs::read_dir(dest).map(|mut d| d.next().is_some()).unwrap_or(false) {
+    if dest.exists()
+        && std::fs::read_dir(dest)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false)
+    {
         return Err(format!("{} already exists and isn't empty", dest.display()));
     }
     let parent = dest.parent().ok_or("invalid destination")?;
@@ -415,7 +558,12 @@ pub fn clone(url: &str, dest: &Path) -> Result<(), String> {
 
 /// A folder name for a clone of `url` (`git@host:me/notes.git` → `notes`).
 pub fn repo_name(url: &str) -> String {
-    let tail = url.trim().trim_end_matches('/').rsplit(['/', ':', '\\']).next().unwrap_or("notes");
+    let tail = url
+        .trim()
+        .trim_end_matches('/')
+        .rsplit(['/', ':', '\\'])
+        .next()
+        .unwrap_or("notes");
     let name = tail.strip_suffix(".git").unwrap_or(tail);
     if name.is_empty() { "notes".to_owned() } else { name.to_owned() }
 }
@@ -433,8 +581,14 @@ mod tests {
         let out = "\u{1e}aaa\u{1f}1700000100\u{1f}Rename to b\n\nnotes/b.md\n\u{1e}bbb\u{1f}1700000000\u{1f}Start notes\n\nnotes/a.md\n";
         let revs = parse_log(out);
         assert_eq!(revs.len(), 2);
-        assert_eq!((revs[0].hash.as_str(), revs[0].time, revs[0].path.as_str()), ("aaa", 1_700_000_100, "notes/b.md"));
-        assert_eq!((revs[1].subject.as_str(), revs[1].path.as_str()), ("Start notes", "notes/a.md"));
+        assert_eq!(
+            (revs[0].hash.as_str(), revs[0].time, revs[0].path.as_str()),
+            ("aaa", 1_700_000_100, "notes/b.md")
+        );
+        assert_eq!(
+            (revs[1].subject.as_str(), revs[1].path.as_str()),
+            ("Start notes", "notes/a.md")
+        );
     }
 
     #[test]
@@ -453,9 +607,17 @@ mod tests {
         std::fs::write(root.join("b.md"), format!("{base}two\n")).unwrap();
         commit_all(&root, "second").unwrap();
         let revs = history(&root, "b.md").unwrap();
-        assert_eq!(revs.iter().map(|r| r.subject.as_str()).collect::<Vec<_>>(), ["second", "first"]);
+        assert_eq!(
+            revs.iter().map(|r| r.subject.as_str()).collect::<Vec<_>>(),
+            ["second", "first"]
+        );
         assert_eq!(revs[1].path, "a.md");
-        assert_eq!(show(&root, &revs[1].hash, &revs[1].path).unwrap().replace("\r\n", "\n"), base);
+        assert_eq!(
+            show(&root, &revs[1].hash, &revs[1].path)
+                .unwrap()
+                .replace("\r\n", "\n"),
+            base
+        );
         assert!(history(&root, "never.md").unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -474,7 +636,11 @@ mod tests {
         std::fs::write(a.path().join("one.md"), "hi").unwrap();
         let msg = commit_all(a.path(), "").unwrap();
         assert!(msg.is_some());
-        assert_eq!(commit_all(a.path(), "").unwrap(), None, "nothing left to commit");
+        assert_eq!(
+            commit_all(a.path(), "").unwrap(),
+            None,
+            "nothing left to commit"
+        );
         set_remote(a.path(), remote.path().to_str().unwrap()).unwrap();
         assert_eq!(sync(a.path()).unwrap(), (false, true));
 
@@ -493,7 +659,10 @@ mod tests {
     fn names_clones() {
         assert_eq!(repo_name("git@github.com:me/notes.git"), "notes");
         assert_eq!(repo_name("https://example.com/a/b-c/"), "b-c");
-        assert_eq!(auto_message(&["a.md".into(), "b.md".into(), "c.md".into()]), "Update a.md, b.md and 1 more");
+        assert_eq!(
+            auto_message(&["a.md".into(), "b.md".into(), "c.md".into()]),
+            "Update a.md, b.md and 1 more"
+        );
     }
 }
 
@@ -504,7 +673,16 @@ pub fn history(root: &Path, rel: &str) -> Result<Vec<Revision>, String> {
         return Ok(Vec::new());
     }
     let mut c = git(root);
-    c.args(["-c", "core.quotepath=off", "log", "--follow", "--format=%x1e%H%x1f%ct%x1f%s", "--name-only", "--", rel]);
+    c.args([
+        "-c",
+        "core.quotepath=off",
+        "log",
+        "--follow",
+        "--format=%x1e%H%x1f%ct%x1f%s",
+        "--name-only",
+        "--",
+        rel,
+    ]);
     Ok(parse_log(&ok(c)?))
 }
 
@@ -518,7 +696,12 @@ fn parse_log(out: &str) -> Vec<Revision> {
             let time = head.next()?.parse().ok()?;
             let subject = head.next().unwrap_or("").to_owned();
             let path = lines.next()?.to_owned();
-            Some(Revision { hash, time, subject, path })
+            Some(Revision {
+                hash,
+                time,
+                subject,
+                path,
+            })
         })
         .collect()
 }

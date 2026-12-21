@@ -2,7 +2,9 @@
 //! simulation. Drag the background to pan, scroll to zoom, drag nodes to arrange them, click one
 //! to open it.
 
-use rune::{Cx, Drag, El, LineCap, Phase, Shape, Tx, WheelEvent, canvas, col, el, row, spacer, text};
+use rune::{
+    Cx, Drag, El, LineCap, Phase, Shape, Tx, WheelEvent, canvas, col, el, row, spacer, text,
+};
 use rune_kit::SegmentedControl;
 
 use crate::app::{App, Main};
@@ -93,17 +95,31 @@ fn rebuild(app: &mut App) {
     } else {
         (0..ws.notes.len()).collect()
     };
-    let old: std::collections::HashMap<String, (f32, f32)> =
-        app.graph.nodes.iter().filter_map(|n| ws.notes.get(n.note).map(|e| (e.rel.clone(), (n.x, n.y)))).collect();
-    let pos_of: std::collections::HashMap<usize, usize> = include.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+    let old: std::collections::HashMap<String, (f32, f32)> = app
+        .graph
+        .nodes
+        .iter()
+        .filter_map(|n| ws.notes.get(n.note).map(|e| (e.rel.clone(), (n.x, n.y))))
+        .collect();
+    let pos_of: std::collections::HashMap<usize, usize> =
+        include.iter().enumerate().map(|(k, &i)| (i, k)).collect();
     let mut nodes = Vec::with_capacity(include.len());
     for (k, &i) in include.iter().enumerate() {
         // A sunflower spiral spreads new nodes evenly and deterministically.
         let a = k as f32 * 2.399_963;
         let r = 18.0 * (k as f32 + 0.5).sqrt();
-        let (x, y) = old.get(&ws.notes[i].rel).copied().unwrap_or((r * a.cos(), r * a.sin()));
+        let (x, y) = old
+            .get(&ws.notes[i].rel)
+            .copied()
+            .unwrap_or((r * a.cos(), r * a.sin()));
         let deg = ws.outgoing[i].len() + ws.incoming[i].len();
-        nodes.push(GNode { note: i, x, y, deg, ..GNode::default() });
+        nodes.push(GNode {
+            note: i,
+            x,
+            y,
+            deg,
+            ..GNode::default()
+        });
     }
     let mut edges = Vec::new();
     for &i in &include {
@@ -113,7 +129,10 @@ fn rebuild(app: &mut App) {
             }
         }
     }
-    let fresh = nodes.iter().filter(|n| !old.contains_key(&ws.notes[n.note].rel)).count();
+    let fresh = nodes
+        .iter()
+        .filter(|n| !old.contains_key(&ws.notes[n.note].rel))
+        .count();
     let rev = ws.revision;
     let g = &mut app.graph;
     g.nodes = nodes;
@@ -209,18 +228,43 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
     let to_screen = |x: f32, y: f32| [w * 0.5 + (x + g.pan[0]) * z, h * 0.5 + (y + g.pan[1]) * z];
     let current = s.editor.as_ref().map(|e| e.rel.as_str());
     let Some(sp) = s.space() else { return el() };
-    let current_node = g.nodes.iter().position(|n| sp.ws.notes.get(n.note).map(|e| e.rel.as_str()) == current);
+    let current_node = g
+        .nodes
+        .iter()
+        .position(|n| sp.ws.notes.get(n.note).map(|e| e.rel.as_str()) == current);
     let focus = g.hover.or(current_node);
     let neighbors: Vec<usize> = match focus {
-        Some(f) => g.edges.iter().filter_map(|&(a, b)| if a == f { Some(b) } else if b == f { Some(a) } else { None }).collect(),
+        Some(f) => g
+            .edges
+            .iter()
+            .filter_map(|&(a, b)| {
+                if a == f {
+                    Some(b)
+                } else if b == f {
+                    Some(a)
+                } else {
+                    None
+                }
+            })
+            .collect(),
         None => Vec::new(),
     };
     let mut shape = Shape::new();
     for &(a, b) in &g.edges {
         let (na, nb) = (&g.nodes[a], &g.nodes[b]);
         let lit = focus.is_some_and(|f| f == a || f == b);
-        let color = if lit { t.accent.alpha(0.7) } else { t.text.alpha(if t.dark { 0.16 } else { 0.14 }) };
-        shape = shape.line(to_screen(na.x, na.y), to_screen(nb.x, nb.y), if lit { 1.6 } else { 1.0 }, LineCap::Round, color);
+        let color = if lit {
+            t.accent.alpha(0.7)
+        } else {
+            t.text.alpha(if t.dark { 0.16 } else { 0.14 })
+        };
+        shape = shape.line(
+            to_screen(na.x, na.y),
+            to_screen(nb.x, nb.y),
+            if lit { 1.6 } else { 1.0 },
+            LineCap::Round,
+            color,
+        );
     }
     let mut stage = el()
         .key("graph-canvas")
@@ -229,13 +273,22 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .min_h(0.0)
         .clip_soft(0.0)
         .cursor(rune::Cursor::Grab)
-        .child(canvas(shape).key("graph-edges").absolute(0.0, 0.0).size(w, h).inert())
+        .child(
+            canvas(shape)
+                .key("graph-edges")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .inert(),
+        )
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
             let g = &mut s.graph;
             match d.phase {
                 Phase::Down => g.pan_start = g.pan,
                 _ => {
-                    g.pan = [g.pan_start[0] + d.dx / g.zoom, g.pan_start[1] + d.dy / g.zoom];
+                    g.pan = [
+                        g.pan_start[0] + d.dx / g.zoom,
+                        g.pan_start[1] + d.dy / g.zoom,
+                    ];
                 }
             }
             tx.instant();
@@ -254,7 +307,9 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         });
     let show_all_labels = z >= 0.75 && g.nodes.len() <= 400;
     for (k, n) in g.nodes.iter().enumerate() {
-        let Some(note) = sp.ws.notes.get(n.note) else { continue };
+        let Some(note) = sp.ws.notes.get(n.note) else {
+            continue;
+        };
         let [sx, sy] = to_screen(n.x, n.y);
         if sx < -100.0 || sy < -100.0 || sx > w + 100.0 || sy > h + 100.0 {
             continue;
@@ -282,11 +337,19 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
                 .border(if is_current { 3.0 } else { 0.0 }, t.accent.alpha(0.3))
                 .cursor(rune::Cursor::Pointer)
                 .on_hover_change(move |s: &mut App, over, _| {
-                    s.graph.hover = if over { Some(k) } else if s.graph.hover == Some(k) { None } else { s.graph.hover };
+                    s.graph.hover = if over {
+                        Some(k)
+                    } else if s.graph.hover == Some(k) {
+                        None
+                    } else {
+                        s.graph.hover
+                    };
                 })
                 .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
                     let g = &mut s.graph;
-                    let Some(node) = g.nodes.get_mut(k) else { return };
+                    let Some(node) = g.nodes.get_mut(k) else {
+                        return;
+                    };
                     match d.phase {
                         Phase::Down => {
                             g.drag_start = [node.x, node.y];
@@ -321,7 +384,11 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
                     .w(label_w)
                     .align(rune::Align::Center)
                     .font(t.small())
-                    .color(if is_current || Some(k) == focus { t.text } else { t.text.alpha(if dim { 0.3 } else { 0.62 }) })
+                    .color(if is_current || Some(k) == focus {
+                        t.text
+                    } else {
+                        t.text.alpha(if dim { 0.3 } else { 0.62 })
+                    })
                     .truncate()
                     .inert(),
             );
@@ -342,10 +409,28 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .px(10.0)
         .gap(8.0)
         .items_center()
-        .child(icon_btn(t, "graph-back", &icons::BACK, "Back to the note (Ctrl+G)", false, |s: &mut App, _| s.toggle_graph()))
+        .child(icon_btn(
+            t,
+            "graph-back",
+            &icons::BACK,
+            "Back to the note (Ctrl+G)",
+            false,
+            |s: &mut App, _| s.toggle_graph(),
+        ))
         .child(text("Graph").font(t.ui_medium()).color(t.text))
-        .child(text(format!("{} notes · {} links", g.nodes.len(), g.edges.len())).font(t.small()).color(t.faint).ml(4.0))
+        .child(
+            text(format!("{} notes · {} links", g.nodes.len(), g.edges.len()))
+                .font(t.small())
+                .color(t.faint)
+                .ml(4.0),
+        )
         .child(spacer())
         .child(scope);
-    col().key("main").grow(1.0).h_full().min_w(0.0).child(top).child(stage)
+    col()
+        .key("main")
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .child(top)
+        .child(stage)
 }

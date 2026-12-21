@@ -21,7 +21,12 @@ pub const RAIL_W: f32 = 54.0;
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let t = Theme::new(&s.cfg, cx.system_dark());
     cx.foreground(t.text);
-    let mut root = row().key("root").w_full().h_full().fill(t.bg).child(rail(s, &t));
+    let mut root = row()
+        .key("root")
+        .w_full()
+        .h_full()
+        .fill(t.bg)
+        .child(rail(s, &t));
     if s.spaces.is_empty() {
         root = root.child(welcome(s, &t));
     } else {
@@ -61,10 +66,26 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                         .gap(8.0)
                         .radius(10.0)
                         .max_w(560.0)
-                        .fill(if t.dark { t.panel.mix(t.text, 0.08) } else { t.text.mix(t.bg, 0.04) })
-                        .border(1.0, if toast.error { t.danger.alpha(0.6) } else { t.border })
+                        .fill(if t.dark {
+                            t.panel.mix(t.text, 0.08)
+                        } else {
+                            t.text.mix(t.bg, 0.04)
+                        })
+                        .border(
+                            1.0,
+                            if toast.error { t.danger.alpha(0.6) } else { t.border },
+                        )
                         .shadow(8.0, 24.0, rune::Color::BLACK.alpha(0.18))
-                        .child(text(toast.text.clone()).font(t.ui()).color(if t.dark || toast.error { if toast.error { t.danger.mix(t.text, 0.35) } else { t.text } } else { t.bg }).wrap()),
+                        .child(
+                            text(toast.text.clone())
+                                .font(t.ui())
+                                .color(if t.dark || toast.error {
+                                    if toast.error { t.danger.mix(t.text, 0.35) } else { t.text }
+                                } else {
+                                    t.bg
+                                })
+                                .wrap(),
+                        ),
                 ),
         );
     }
@@ -72,7 +93,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 /// An icon-only button in the app's quiet style.
-pub fn icon_btn(t: &Theme, key: &str, glyph: &'static Icon, label: &str, active: bool, on: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+pub fn icon_btn(
+    t: &Theme,
+    key: &str,
+    glyph: &'static Icon,
+    label: &str,
+    active: bool,
+    on: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
     row()
         .key(key)
         .role("button")
@@ -88,7 +116,13 @@ pub fn icon_btn(t: &Theme, key: &str, glyph: &'static Icon, label: &str, active:
         .on_press(on)
 }
 
-pub fn button(t: &Theme, key: &str, label: &str, primary: bool, on: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+pub fn button(
+    t: &Theme,
+    key: &str,
+    label: &str,
+    primary: bool,
+    on: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
     let fill = if primary { t.accent } else { t.hover };
     row()
         .key(key)
@@ -99,15 +133,26 @@ pub fn button(t: &Theme, key: &str, label: &str, primary: bool, on: impl Fn(&mut
         .center()
         .radius(8.0)
         .fill(fill)
-        .hover_fill(if primary { t.accent.mix(rune::Color::WHITE, 0.1) } else { t.hover.alpha(0.12) })
+        .hover_fill(if primary {
+            t.accent.mix(rune::Color::WHITE, 0.1)
+        } else {
+            t.hover.alpha(0.12)
+        })
         .border(1.0, if primary { t.accent } else { t.border })
         .focusable(true)
-        .child(text(label.to_owned()).font(t.ui_medium()).color(if primary { rune::Color::WHITE } else { t.text }))
+        .child(
+            text(label.to_owned())
+                .font(t.ui_medium())
+                .color(if primary { rune::Color::WHITE } else { t.text }),
+        )
         .on_press(on)
 }
 
 fn initials(name: &str) -> String {
-    let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
     let s: String = match words.as_slice() {
         [] => "?".into(),
         [one] => one.chars().take(2).collect(),
@@ -115,7 +160,10 @@ fn initials(name: &str) -> String {
     };
     let mut c = s.chars();
     match c.next() {
-        Some(f) => f.to_uppercase().chain(c.flat_map(char::to_lowercase)).collect(),
+        Some(f) => f
+            .to_uppercase()
+            .chain(c.flat_map(char::to_lowercase))
+            .collect(),
         None => s,
     }
 }
@@ -137,11 +185,29 @@ fn rail(s: &App, t: &Theme) -> El {
             .fill(if active { color } else { color.alpha(0.82) })
             .motion(rune::tok::motion::SNAPPY)
             .focusable(true)
-            .child(text(initials(sp.name())).font(rune::TextStyle::new(13.0, 650.0)).color(rune::Color::WHITE))
+            .child(
+                text(initials(sp.name()))
+                    .font(rune::TextStyle::new(13.0, 650.0))
+                    .color(rune::Color::WHITE),
+            )
             .on_press(move |s: &mut App, tx: &mut Tx| s.switch_space(i, tx))
             .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.space_menu(i, p, tx));
-        let marker = el().w(3.0).h(if active { 20.0 } else { 0.0 }).radius(2.0).fill(t.text.alpha(0.75)).motion(rune::tok::motion::SNAPPY);
-        badges = badges.child(row().w_full().items_center().child(marker).child(spacer()).child(badge).child(spacer()).child(el().w(3.0)));
+        let marker = el()
+            .w(3.0)
+            .h(if active { 20.0 } else { 0.0 })
+            .radius(2.0)
+            .fill(t.text.alpha(0.75))
+            .motion(rune::tok::motion::SNAPPY);
+        badges = badges.child(
+            row()
+                .w_full()
+                .items_center()
+                .child(marker)
+                .child(spacer())
+                .child(badge)
+                .child(spacer())
+                .child(el().w(3.0)),
+        );
     }
     let add = row()
         .key("ws-add")
@@ -163,12 +229,16 @@ fn rail(s: &App, t: &Theme) -> El {
             let anchor = tx.press_point().map(|p| p.window());
             let _ = s;
             if let Some(anchor) = anchor {
-                tx.popup_menu(menu, anchor, |s: &mut App, picked, tx: &mut Tx| match picked {
-                    Some("create") => s.open_add(AddMode::Create, tx),
-                    Some("clone") => s.open_add(AddMode::Clone, tx),
-                    Some("open") => s.pick_folder(tx),
-                    _ => {}
-                });
+                tx.popup_menu(
+                    menu,
+                    anchor,
+                    |s: &mut App, picked, tx: &mut Tx| match picked {
+                        Some("create") => s.open_add(AddMode::Create, tx),
+                        Some("clone") => s.open_add(AddMode::Clone, tx),
+                        Some("open") => s.pick_folder(tx),
+                        _ => {}
+                    },
+                );
             }
         });
     col()
@@ -183,9 +253,16 @@ fn rail(s: &App, t: &Theme) -> El {
         .items_center()
         .child(badges.child(add))
         .child(spacer())
-        .child(icon_btn(t, "settings", &icons::SETTINGS, "Settings (Ctrl+,)", matches!(s.overlay, Overlay::Settings), |s: &mut App, _| {
-            s.open_settings();
-        }))
+        .child(icon_btn(
+            t,
+            "settings",
+            &icons::SETTINGS,
+            "Settings (Ctrl+,)",
+            matches!(s.overlay, Overlay::Settings),
+            |s: &mut App, _| {
+                s.open_settings();
+            },
+        ))
 }
 
 fn sidebar(s: &App, t: &Theme) -> El {
@@ -196,19 +273,52 @@ fn sidebar(s: &App, t: &Theme) -> El {
         .px(12.0)
         .gap(2.0)
         .items_center()
-        .child(text(sp.name().to_owned()).font(t.ui_medium()).color(t.text).truncate())
+        .child(
+            text(sp.name().to_owned())
+                .font(t.ui_medium())
+                .color(t.text)
+                .truncate(),
+        )
         .child(spacer())
-        .child(icon_btn(t, "sb-search", &icons::SEARCH, "Search (Ctrl+K)", false, |s: &mut App, tx| s.open_search("", tx)))
-        .child(icon_btn(t, "sb-new", &icons::PLUS, "New note (Ctrl+N)", false, |s: &mut App, tx| s.new_note(None, tx)))
-        .child(icon_btn(t, "sb-folder", &icons::FOLDER_PLUS, "New folder", false, |s: &mut App, tx| {
-            let parent = s.current_folder();
-            s.prompt(PromptKind::NewFolder { parent }, "", tx);
-        }));
+        .child(icon_btn(
+            t,
+            "sb-search",
+            &icons::SEARCH,
+            "Search (Ctrl+K)",
+            false,
+            |s: &mut App, tx| s.open_search("", tx),
+        ))
+        .child(icon_btn(
+            t,
+            "sb-new",
+            &icons::PLUS,
+            "New note (Ctrl+N)",
+            false,
+            |s: &mut App, tx| s.new_note(None, tx),
+        ))
+        .child(icon_btn(
+            t,
+            "sb-folder",
+            &icons::FOLDER_PLUS,
+            "New folder",
+            false,
+            |s: &mut App, tx| {
+                let parent = s.current_folder();
+                s.prompt(PromptKind::NewFolder { parent }, "", tx);
+            },
+        ));
     let mut tree = col().key("tree").w_full().px(6.0).pb(16.0).gap(1.0);
     tree = tree_rows(s, t, tree, "", 0);
     let tags = sp.ws.all_tags();
     if !tags.is_empty() {
-        tree = tree.child(text("TAGS").font(t.caps()).color(t.faint).mt(18.0).mb(6.0).px(10.0));
+        tree = tree.child(
+            text("TAGS")
+                .font(t.caps())
+                .color(t.faint)
+                .mt(18.0)
+                .mb(6.0)
+                .px(10.0),
+        );
         let mut wrap = row().flex_wrap().gap(4.0).px(8.0);
         for (tag, n) in tags.into_iter().take(40) {
             let q = format!("#{tag} ");
@@ -258,23 +368,35 @@ fn sidebar(s: &App, t: &Theme) -> El {
 /// Makes `e` accept notes dragged in the sidebar, moving them into `folder`.
 fn note_drop_target(e: El, folder: String) -> El {
     let (f1, f2, f3) = (folder.clone(), folder.clone(), folder);
-    e.accepts_payload(move |s: &App, p: &rune::DragPayload| p.downcast_ref::<NoteDrag>().is_some_and(|d| s.can_drop(d, &f1)))
-        .on_payload_hover(move |s: &mut App, h: &rune::PayloadHover, tx: &mut Tx| s.hover_drop(&f2, h.over(), tx.clock()))
-        .on_payload_drop_as(move |s: &mut App, d: &NoteDrag, _, tx: &mut Tx| s.drop_note(d, &f3, tx))
+    e.accepts_payload(move |s: &App, p: &rune::DragPayload| {
+        p.downcast_ref::<NoteDrag>()
+            .is_some_and(|d| s.can_drop(d, &f1))
+    })
+    .on_payload_hover(move |s: &mut App, h: &rune::PayloadHover, tx: &mut Tx| {
+        s.hover_drop(&f2, h.over(), tx.clock())
+    })
+    .on_payload_drop_as(move |s: &mut App, d: &NoteDrag, _, tx: &mut Tx| s.drop_note(d, &f3, tx))
 }
 
 fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El {
     let Some(sp) = s.space() else { return list };
     let indent = 8.0 + depth as f32 * 14.0;
     let prefix = if folder.is_empty() { String::new() } else { format!("{folder}/") };
-    let subfolders: Vec<&String> =
-        sp.ws.folders.iter().filter(|f| f.starts_with(&prefix) && !f[prefix.len()..].contains('/') && f.len() > prefix.len()).collect();
+    let subfolders: Vec<&String> = sp
+        .ws
+        .folders
+        .iter()
+        .filter(|f| {
+            f.starts_with(&prefix) && !f[prefix.len()..].contains('/') && f.len() > prefix.len()
+        })
+        .collect();
     for f in subfolders {
         let open = sp.expanded.contains(f);
         let name = f.rsplit('/').next().unwrap_or(f).to_owned();
         let (f1, f2) = (f.clone(), f.clone());
         // A drop target, or a folder just revealed from the breadcrumb.
-        let target = s.tree_drop.as_ref().is_some_and(|(d, _)| d == f) || s.folder_flash.as_ref().is_some_and(|(d, _)| d == f);
+        let target = s.tree_drop.as_ref().is_some_and(|(d, _)| d == f)
+            || s.folder_flash.as_ref().is_some_and(|(d, _)| d == f);
         let folder_row = row()
             .key(format!("folder:{f}"))
             .role("treeitem")
@@ -287,12 +409,22 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
             .items_center()
             .radius(6.0)
             .fill(if target { t.selected } else { t.panel.alpha(0.0) })
-            .outline(1.5, 0.0, if target { t.accent.alpha(0.7) } else { t.accent.alpha(0.0) })
+            .outline(
+                1.5,
+                0.0,
+                if target { t.accent.alpha(0.7) } else { t.accent.alpha(0.0) },
+            )
             .hover_fill(if target { t.selected } else { t.hover });
         list = list.child(
             note_drop_target(folder_row, f.clone())
                 .focusable(true)
-                .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 12.0).color(t.faint))
+                .child(
+                    icon(
+                        if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT },
+                        12.0,
+                    )
+                    .color(t.faint),
+                )
                 .child(icon(&icons::FOLDER, 15.0).color(t.muted))
                 .child(text(name).font(t.ui()).color(t.text.alpha(0.85)).truncate())
                 .on_press(move |s: &mut App| {
@@ -310,7 +442,12 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
         }
     }
     let current = s.editor.as_ref().map(|e| e.rel.as_str());
-    let mut notes: Vec<&crate::workspace::NoteEntry> = sp.ws.notes.iter().filter(|n| n.folder() == folder).collect();
+    let mut notes: Vec<&crate::workspace::NoteEntry> = sp
+        .ws
+        .notes
+        .iter()
+        .filter(|n| n.folder() == folder)
+        .collect();
     notes.sort_by_key(|n| n.title.to_lowercase());
     for n in notes {
         let selected = current == Some(n.rel.as_str());
@@ -342,13 +479,24 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
                 .fill(if selected { t.selected } else { t.panel.alpha(0.0) })
                 .hover_fill(if selected { t.selected } else { t.hover })
                 .focusable(true)
-                .child(text(title).font(t.ui()).color(if selected { t.text } else { t.text.alpha(0.78) }).truncate())
+                .child(
+                    text(title)
+                        .font(t.ui())
+                        .color(if selected { t.text } else { t.text.alpha(0.78) })
+                        .truncate(),
+                )
                 .on_press(move |s: &mut App, tx: &mut Tx| s.open_note(&r1, tx))
                 .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.note_menu(&r2, p, tx)),
         );
     }
     if depth == 0 && sp.ws.notes.is_empty() && sp.ws.folders.is_empty() {
-        list = list.child(text("No notes yet").font(t.ui()).color(t.faint).px(10.0).py(8.0));
+        list = list.child(
+            text("No notes yet")
+                .font(t.ui())
+                .color(t.faint)
+                .px(10.0)
+                .py(8.0),
+        );
     }
     list
 }
@@ -356,15 +504,28 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
 fn git_footer(s: &App, t: &Theme) -> El {
     let Some(sp) = s.space() else { return el() };
     let g = &sp.git;
-    let editing = s.editor.as_ref().is_some_and(|e| e.body_dirty || e.title_dirty);
+    let editing = s
+        .editor
+        .as_ref()
+        .is_some_and(|e| e.body_dirty || e.title_dirty);
     let (status, color) = if let Some(err) = &g.error {
-        (err.lines().next().unwrap_or("Git error").to_owned(), t.danger)
+        (
+            err.lines().next().unwrap_or("Git error").to_owned(),
+            t.danger,
+        )
     } else if g.busy > 0 {
         ("Saving history…".to_owned(), t.muted)
     } else if editing {
         ("Editing…".to_owned(), t.muted)
     } else if g.dirty || sp.commit_due.is_some() {
-        (if s.cfg.auto_commit { "Changes will be committed".to_owned() } else { "Uncommitted changes".to_owned() }, t.muted)
+        (
+            if s.cfg.auto_commit {
+                "Changes will be committed".to_owned()
+            } else {
+                "Uncommitted changes".to_owned()
+            },
+            t.muted,
+        )
     } else {
         ("All changes committed".to_owned(), t.faint)
     };
@@ -388,21 +549,35 @@ fn git_footer(s: &App, t: &Theme) -> El {
                 .child(text(status).font(t.small()).color(color).truncate())
                 .child(text(sub).font(t.small()).color(t.faint).truncate()),
         )
-        .child(icon_btn(t, "git-commit", &icons::COMMIT, "Commit now (Ctrl+S)", false, |s: &mut App, tx| {
-            if tx.mods().shift {
-                s.prompt(PromptKind::Commit, "", tx);
-            } else if let Some(i) = s.active {
-                s.commit_now(i, String::new());
-            }
-        }));
+        .child(icon_btn(
+            t,
+            "git-commit",
+            &icons::COMMIT,
+            "Commit now (Ctrl+S)",
+            false,
+            |s: &mut App, tx| {
+                if tx.mods().shift {
+                    s.prompt(PromptKind::Commit, "", tx);
+                } else if let Some(i) = s.active {
+                    s.commit_now(i, String::new());
+                }
+            },
+        ));
     if g.remote.is_some() {
-        r = r.child(icon_btn(t, "git-sync", &icons::SYNC, "Sync now (Ctrl+Shift+S)", false, |s: &mut App, _| {
-            if let Some(i) = s.active {
-                s.flush();
-                s.commit_now(i, String::new());
-                s.sync_now(i);
-            }
-        }));
+        r = r.child(icon_btn(
+            t,
+            "git-sync",
+            &icons::SYNC,
+            "Sync now (Ctrl+Shift+S)",
+            false,
+            |s: &mut App, _| {
+                if let Some(i) = s.active {
+                    s.flush();
+                    s.commit_now(i, String::new());
+                    s.sync_now(i);
+                }
+            },
+        ));
     }
     r
 }
@@ -415,15 +590,41 @@ fn welcome(s: &App, t: &Theme) -> El {
         .h_full()
         .center()
         .gap(10.0)
-        .child(text("Hako").font(rune::TextStyle::new(40.0, 720.0).tracking(-0.8)).color(t.text))
-        .child(text("A quiet place for your notes. Plain markdown, versioned with git.").font(t.body).color(t.muted))
+        .child(
+            text("Hako")
+                .font(rune::TextStyle::new(40.0, 720.0).tracking(-0.8))
+                .color(t.text),
+        )
+        .child(
+            text("A quiet place for your notes. Plain markdown, versioned with git.")
+                .font(t.body)
+                .color(t.muted),
+        )
         .child(
             row()
                 .mt(22.0)
                 .gap(10.0)
-                .child(button(t, "welcome-create", "Create workspace", true, |s: &mut App, tx| s.open_add(AddMode::Create, tx)))
-                .child(button(t, "welcome-open", "Open folder…", false, |s: &mut App, tx| s.pick_folder(tx)))
-                .child(button(t, "welcome-clone", "Clone from remote…", false, |s: &mut App, tx| s.open_add(AddMode::Clone, tx))),
+                .child(button(
+                    t,
+                    "welcome-create",
+                    "Create workspace",
+                    true,
+                    |s: &mut App, tx| s.open_add(AddMode::Create, tx),
+                ))
+                .child(button(
+                    t,
+                    "welcome-open",
+                    "Open folder…",
+                    false,
+                    |s: &mut App, tx| s.pick_folder(tx),
+                ))
+                .child(button(
+                    t,
+                    "welcome-clone",
+                    "Clone from remote…",
+                    false,
+                    |s: &mut App, tx| s.open_add(AddMode::Clone, tx),
+                )),
         )
 }
 
@@ -443,9 +644,15 @@ fn overlay(s: &App, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
 /// A maximized image over the darkened window, fitted to it. A click or Escape closes it.
 fn lightbox(s: &App, cx: &mut Cx<App>) -> Option<El> {
     let p = s.lightbox.as_ref()?;
-    let Some(crate::app::Media::Image(img)) = s.media.get(p) else { return None };
-    let [vw, vh] = cx.layout_with("root", |r| [r[2], r[3]]).unwrap_or([1180.0, 760.0]);
-    let [iw, ih] = img.intrinsic_size().map_or([vw, vh], |[w, h]| [w.max(1.0), h.max(1.0)]);
+    let Some(crate::app::Media::Image(img)) = s.media.get(p) else {
+        return None;
+    };
+    let [vw, vh] = cx
+        .layout_with("root", |r| [r[2], r[3]])
+        .unwrap_or([1180.0, 760.0]);
+    let [iw, ih] = img
+        .intrinsic_size()
+        .map_or([vw, vh], |[w, h]| [w.max(1.0), h.max(1.0)]);
     let scale = ((vw - 96.0) / iw).min((vh - 96.0) / ih).max(0.01);
     let close = |s: &mut App| s.lightbox = None;
     Some(
@@ -460,7 +667,14 @@ fn lightbox(s: &App, cx: &mut Cx<App>) -> Option<El> {
             .on_escape(move |s: &mut App, _| close(s))
             .on_press(close)
             .cursor(rune::Cursor::ZoomOut)
-            .child(el().key("lightbox-img").size(iw * scale, ih * scale).radius(6.0).pixels(img.pixels()).role("img").inert()),
+            .child(
+                el().key("lightbox-img")
+                    .size(iw * scale, ih * scale)
+                    .radius(6.0)
+                    .pixels(img.pixels())
+                    .role("img")
+                    .inert(),
+            ),
     )
 }
 
@@ -487,7 +701,11 @@ pub fn card(t: &Theme, key: &str, width: f32) -> El {
         .radius(14.0)
         .fill(if t.dark { t.panel.mix(t.text, 0.03) } else { t.bg })
         .border(1.0, t.border)
-        .shadow(18.0, 48.0, rune::Color::BLACK.alpha(if t.dark { 0.5 } else { 0.18 }))
+        .shadow(
+            18.0,
+            48.0,
+            rune::Color::BLACK.alpha(if t.dark { 0.5 } else { 0.18 }),
+        )
         .on_press(|_: &mut App| {})
 }
 

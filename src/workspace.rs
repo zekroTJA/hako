@@ -76,9 +76,15 @@ fn is_hidden(name: &str) -> bool {
 impl Workspace {
     pub fn open(root: &Path) -> io::Result<Workspace> {
         if !root.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} is not a folder", root.display())));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} is not a folder", root.display()),
+            ));
         }
-        let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string());
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.display().to_string());
         let mut ws = Workspace {
             root: root.to_path_buf(),
             name,
@@ -157,7 +163,13 @@ impl Workspace {
             return Some(i);
         }
         let lower = with_md.to_lowercase();
-        self.notes.iter().position(|n| n.rel.to_lowercase() == lower || n.rel.rsplit('/').next().is_some_and(|f| f.to_lowercase() == lower))
+        self.notes.iter().position(|n| {
+            n.rel.to_lowercase() == lower
+                || n.rel
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|f| f.to_lowercase() == lower)
+        })
     }
 
     /// How a link to note `i` is written: its title, or its path when another note shares it.
@@ -174,11 +186,17 @@ impl Workspace {
         let mut counts: HashMap<String, (String, usize)> = HashMap::new();
         for n in &self.notes {
             for t in &n.tags {
-                counts.entry(t.to_lowercase()).or_insert_with(|| (t.clone(), 0)).1 += 1;
+                counts
+                    .entry(t.to_lowercase())
+                    .or_insert_with(|| (t.clone(), 0))
+                    .1 += 1;
             }
         }
         let mut v: Vec<(String, usize)> = counts.into_values().collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        v.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+        });
         v
     }
 
@@ -240,7 +258,13 @@ impl Workspace {
     /// Saves note `i`'s title, tags and body. A new title renames the file (to the slug of the
     /// title) and rewrites links to it in every other note. Returns the note's index afterwards
     /// and the paths of other notes whose text changed.
-    pub fn save_note(&mut self, i: usize, title: &str, tags: &[String], body: &str) -> io::Result<(usize, Vec<String>)> {
+    pub fn save_note(
+        &mut self,
+        i: usize,
+        title: &str,
+        tags: &[String],
+        body: &str,
+    ) -> io::Result<(usize, Vec<String>)> {
         let title = title.trim();
         let title = if title.is_empty() { "Untitled" } else { title };
         let old = self.notes[i].clone();
@@ -258,7 +282,10 @@ impl Workspace {
             meta.created = note::now_iso();
         }
         meta.updated = note::now_iso();
-        let file = NoteFile { meta, body: body.to_owned() };
+        let file = NoteFile {
+            meta,
+            body: body.to_owned(),
+        };
         let mut touched = Vec::new();
         let mut rel = old.rel.clone();
         if renamed {
@@ -268,7 +295,11 @@ impl Workspace {
                 fs::rename(self.path_of(&old.rel), self.path_of(&new_rel))?;
                 rel = new_rel;
             }
-            let new_target = if self.by_title.get(&title.to_lowercase()).is_some_and(|&j| j != i) {
+            let new_target = if self
+                .by_title
+                .get(&title.to_lowercase())
+                .is_some_and(|&j| j != i)
+            {
                 rel.trim_end_matches(".md").to_owned()
             } else {
                 title.to_owned()
@@ -285,7 +316,13 @@ impl Workspace {
     /// Rewrites links in other notes that point at note `i` (found while the index still has
     /// its old title and path): wiki links to `new_wiki` (when given; path-style wiki links move
     /// with the file either way) and relative markdown links to the new path.
-    fn rewrite_links_to(&mut self, i: usize, old_rel: &str, new_rel: &str, new_wiki: Option<&str>) -> io::Result<Vec<String>> {
+    fn rewrite_links_to(
+        &mut self,
+        i: usize,
+        old_rel: &str,
+        new_rel: &str,
+        new_wiki: Option<&str>,
+    ) -> io::Result<Vec<String>> {
         let old_title = self.notes[i].title.clone();
         let mut touched = Vec::new();
         for j in 0..self.notes.len() {
@@ -316,7 +353,10 @@ impl Workspace {
             });
             let new_body = rewritten_md.or(rewritten_wiki);
             if let Some(new_body) = new_body {
-                let mut file = NoteFile { meta: self.notes[j].meta.clone(), body: new_body };
+                let mut file = NoteFile {
+                    meta: self.notes[j].meta.clone(),
+                    body: new_body,
+                };
                 file.meta.updated = note::now_iso();
                 fs::write(self.path_of(&self.notes[j].rel), file.serialize())?;
                 let rel = self.notes[j].rel.clone();
@@ -354,7 +394,10 @@ impl Workspace {
             Some(relative_url(folder, &target)).filter(|n| n != u)
         });
         let body = own.unwrap_or(old.body.clone());
-        let file = NoteFile { meta: old.meta.clone(), body };
+        let file = NoteFile {
+            meta: old.meta.clone(),
+            body,
+        };
         fs::write(self.path_of(&new_rel), file.serialize())?;
         self.notes[i] = entry_from(new_rel.clone(), file);
         self.notes.sort_by(|a, b| a.rel.cmp(&b.rel));
@@ -376,7 +419,11 @@ impl Workspace {
     }
 
     pub fn create_folder(&mut self, parent: &str, name: &str) -> io::Result<String> {
-        let clean: String = name.trim().chars().map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c }).collect();
+        let clean: String = name
+            .trim()
+            .chars()
+            .map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c })
+            .collect();
         let clean = clean.trim_matches(['.', ' ']).to_owned();
         let clean = if clean.is_empty() { "New folder".to_owned() } else { clean };
         let mut rel = join_rel(parent, &clean);
@@ -396,11 +443,17 @@ impl Workspace {
         if from == to || to.starts_with(&format!("{from}/")) {
             return Ok(Vec::new());
         }
-        let inside: Vec<String> =
-            self.notes.iter().filter(|n| n.rel.starts_with(&format!("{from}/"))).map(|n| n.rel.clone()).collect();
+        let inside: Vec<String> = self
+            .notes
+            .iter()
+            .filter(|n| n.rel.starts_with(&format!("{from}/")))
+            .map(|n| n.rel.clone())
+            .collect();
         let mut touched = Vec::new();
         for rel in inside {
-            let Some(i) = self.index_of(&rel) else { continue };
+            let Some(i) = self.index_of(&rel) else {
+                continue;
+            };
             let sub = parent_of(&rel)[from.len()..].trim_start_matches('/');
             let dest = join_rel(to, sub);
             let (_, t) = self.move_note(i, &dest)?;
@@ -423,7 +476,15 @@ impl Workspace {
         let mut folders: Vec<String> = self
             .folders
             .iter()
-            .map(|f| if f == from { to.to_owned() } else if let Some(rest) = f.strip_prefix(&prefix) { join_rel(to, rest) } else { f.clone() })
+            .map(|f| {
+                if f == from {
+                    to.to_owned()
+                } else if let Some(rest) = f.strip_prefix(&prefix) {
+                    join_rel(to, rest)
+                } else {
+                    f.clone()
+                }
+            })
             .collect();
         folders.sort();
         folders.dedup();
@@ -450,8 +511,14 @@ impl Workspace {
     pub fn import_asset(&self, src: &Path) -> io::Result<String> {
         let dir = self.root.join(ASSETS_DIR);
         fs::create_dir_all(&dir)?;
-        let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let stem = src
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let ext = src
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
         let base = slugify(&stem);
         // The same file dropped twice reuses the first copy.
         let src_len = fs::metadata(src)?.len();
@@ -460,7 +527,9 @@ impl Workspace {
             let name = if ext.is_empty() { name } else { format!("{name}.{ext}") };
             let dest = dir.join(&name);
             if dest.exists() {
-                if fs::metadata(&dest).map(|m| m.len()).ok() == Some(src_len) && same_contents(src, &dest) {
+                if fs::metadata(&dest).map(|m| m.len()).ok() == Some(src_len)
+                    && same_contents(src, &dest)
+                {
                     return Ok(format!("{ASSETS_DIR}/{name}"));
                 }
                 continue;
@@ -501,7 +570,8 @@ impl Workspace {
             return None;
         }
         let decoded = links::decode_url(url);
-        let from_note = normalize_rel(&join_rel(parent_of(note_rel), &decoded)).map(|r| self.path_of(&r));
+        let from_note =
+            normalize_rel(&join_rel(parent_of(note_rel), &decoded)).map(|r| self.path_of(&r));
         if let Some(p) = from_note.as_ref().filter(|p| p.exists()) {
             return Some(p.clone());
         }
@@ -545,8 +615,15 @@ pub fn relative_url(from_dir: &str, target: &str) -> String {
 
 fn entry_from(rel: String, mut file: NoteFile) -> NoteEntry {
     file.body = note::normalize_body(&file.body);
-    let title = if file.meta.title.trim().is_empty() { derive_title(&rel, &file.body) } else { file.meta.title.clone() };
-    let link_targets = links::wiki_links(&file.body).into_iter().map(|l| l.target).collect();
+    let title = if file.meta.title.trim().is_empty() {
+        derive_title(&rel, &file.body)
+    } else {
+        file.meta.title.clone()
+    };
+    let link_targets = links::wiki_links(&file.body)
+        .into_iter()
+        .map(|l| l.target)
+        .collect();
     NoteEntry {
         rel,
         title,
@@ -570,10 +647,17 @@ fn derive_title(rel: &str, body: &str) -> String {
         }
     }
     let name = rel.rsplit('/').next().unwrap_or(rel);
-    name.strip_suffix(".md").unwrap_or(name).replace(['-', '_'], " ")
+    name.strip_suffix(".md")
+        .unwrap_or(name)
+        .replace(['-', '_'], " ")
 }
 
-fn scan(root: &Path, rel: &str, notes: &mut Vec<NoteEntry>, folders: &mut Vec<String>) -> io::Result<()> {
+fn scan(
+    root: &Path,
+    rel: &str,
+    notes: &mut Vec<NoteEntry>,
+    folders: &mut Vec<String>,
+) -> io::Result<()> {
     let dir = if rel.is_empty() { root.to_path_buf() } else { root.join(rel) };
     for entry in fs::read_dir(&dir)? {
         let entry = entry?;
@@ -590,7 +674,9 @@ fn scan(root: &Path, rel: &str, notes: &mut Vec<NoteEntry>, folders: &mut Vec<St
             folders.push(child.clone());
             scan(root, &child, notes, folders)?;
         } else if ty.is_file() && name.to_lowercase().ends_with(".md") {
-            let Ok(src) = fs::read_to_string(entry.path()) else { continue };
+            let Ok(src) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
             notes.push(entry_from(child, NoteFile::parse(&src)));
         }
     }
@@ -615,7 +701,10 @@ mod tests {
         let b = ws.create_note("", "My First Note!", "").unwrap();
         assert_eq!(ws.notes[b].rel, "my-first-note-2.md");
         assert_eq!(ws.resolve("my first note"), ws.index_of("my-first-note.md"));
-        assert_eq!(ws.resolve("my-first-note-2"), ws.index_of("my-first-note-2.md"));
+        assert_eq!(
+            ws.resolve("my-first-note-2"),
+            ws.index_of("my-first-note-2.md")
+        );
     }
 
     #[test]
@@ -623,7 +712,8 @@ mod tests {
         let (_d, mut ws) = ws();
         let target = ws.create_note("", "Alpha", "").unwrap();
         let _ = target;
-        ws.create_note("", "Linker", "See [[Alpha]] and [[alpha#Part|this]].").unwrap();
+        ws.create_note("", "Linker", "See [[Alpha]] and [[alpha#Part|this]].")
+            .unwrap();
         let i = ws.resolve("Alpha").unwrap();
         assert_eq!(ws.incoming[i].len(), 1);
         let (i, touched) = ws.save_note(i, "Beta Release", &[], "").unwrap();
@@ -631,7 +721,10 @@ mod tests {
         assert!(!ws.path_of("alpha.md").exists());
         assert_eq!(touched, vec!["linker.md".to_owned()]);
         let linker = &ws.notes[ws.index_of("linker.md").unwrap()];
-        assert_eq!(linker.body, "See [[Beta Release]] and [[Beta Release#Part|this]].\n");
+        assert_eq!(
+            linker.body,
+            "See [[Beta Release]] and [[Beta Release#Part|this]].\n"
+        );
         assert_eq!(ws.incoming[i].len(), 1);
         let on_disk = fs::read_to_string(ws.path_of("linker.md")).unwrap();
         assert!(on_disk.contains("[[Beta Release]]"));
@@ -643,15 +736,25 @@ mod tests {
         fs::create_dir_all(d.path().join(".assets")).unwrap();
         fs::write(d.path().join(".assets/pic.png"), b"x").unwrap();
         let i = ws.create_note("", "Pics", "![p](.assets/pic.png)").unwrap();
-        ws.create_note("", "Refs", "[[pics]], [[pics.md]] and [md](pics.md)").unwrap();
+        ws.create_note("", "Refs", "[[pics]], [[pics.md]] and [md](pics.md)")
+            .unwrap();
         let (i, _) = ws.move_note(i, "deep/er").unwrap();
         assert_eq!(ws.notes[i].rel, "deep/er/pics.md");
         assert_eq!(ws.notes[i].body, "![p](../../.assets/pic.png)\n");
-        assert!(ws.resolve_url(&ws.notes[i].rel, "../../.assets/pic.png").unwrap().exists());
+        assert!(
+            ws.resolve_url(&ws.notes[i].rel, "../../.assets/pic.png")
+                .unwrap()
+                .exists()
+        );
         let refs = &ws.notes[ws.index_of("refs.md").unwrap()];
         // Title links still resolve after a move; path links follow the file.
-        assert_eq!(refs.body, "[[pics]], [[deep/er/pics]] and [md](deep/er/pics.md)\n");
-        assert!(ws.folders.contains(&"deep".to_owned()) && ws.folders.contains(&"deep/er".to_owned()));
+        assert_eq!(
+            refs.body,
+            "[[pics]], [[deep/er/pics]] and [md](deep/er/pics.md)\n"
+        );
+        assert!(
+            ws.folders.contains(&"deep".to_owned()) && ws.folders.contains(&"deep/er".to_owned())
+        );
     }
 
     #[test]
@@ -661,7 +764,11 @@ mod tests {
         ws.create_note("a/b", "Two", "[[One]]").unwrap();
         ws.move_folder("a", "z").unwrap();
         let rels: Vec<_> = ws.notes.iter().map(|n| n.rel.clone()).collect();
-        assert!(ws.index_of("z/one.md").is_some(), "{rels:?} {:?}", ws.folders);
+        assert!(
+            ws.index_of("z/one.md").is_some(),
+            "{rels:?} {:?}",
+            ws.folders
+        );
         assert!(ws.index_of("z/b/two.md").is_some());
         assert!(!ws.folders.iter().any(|f| f.starts_with('a')));
     }

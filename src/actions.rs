@@ -17,7 +17,10 @@ pub struct NoteDrag(pub String);
 impl App {
     /// The folder new notes go in: the open note's.
     pub fn current_folder(&self) -> String {
-        self.editor.as_ref().map(|e| workspace::parent_of(&e.rel).to_owned()).unwrap_or_default()
+        self.editor
+            .as_ref()
+            .map(|e| workspace::parent_of(&e.rel).to_owned())
+            .unwrap_or_default()
     }
 
     pub fn new_note(&mut self, folder: Option<String>, tx: &mut Tx) {
@@ -68,7 +71,9 @@ impl App {
     /// Ctrl/Cmd-click or Ctrl/Cmd-Enter in the editor: follow the link or toggle the task under
     /// the caret.
     pub fn activate_at_caret(&mut self, tx: &mut Tx) -> bool {
-        let Some(at) = self.editor.as_ref().map(|e| e.body.focus) else { return false };
+        let Some(at) = self.editor.as_ref().map(|e| e.body.focus) else {
+            return false;
+        };
         self.activate_at(at, tx)
     }
 
@@ -77,7 +82,12 @@ impl App {
     pub fn click_task(&mut self, at: usize, tx: &mut Tx) -> bool {
         let task = self.editor.as_ref().is_some_and(|e| {
             e.decor.borrow().as_ref().is_some_and(|(_, d)| {
-                d.links.iter().any(|l| l.range.start <= at && at < l.range.end && l.rendered && l.kind == LinkKind::Task)
+                d.links.iter().any(|l| {
+                    l.range.start <= at
+                        && at < l.range.end
+                        && l.rendered
+                        && l.kind == LinkKind::Task
+                })
             })
         });
         task && self.activate_at(at, tx)
@@ -85,13 +95,21 @@ impl App {
 
     pub fn activate_at(&mut self, at: usize, tx: &mut Tx) -> bool {
         let Some(e) = &self.editor else { return false };
-        let hit = e.decor.borrow().as_ref().and_then(|(_, d)| d.link_at(at).cloned());
+        let hit = e
+            .decor
+            .borrow()
+            .as_ref()
+            .and_then(|(_, d)| d.link_at(at).cloned());
         let hit = hit.or_else(|| {
             // No cached styling yet: wiki links are still findable.
             crate::links::wiki_links(&e.body.text)
                 .into_iter()
                 .find(|l| l.range.start <= at && at <= l.range.end)
-                .map(|l| crate::live::LinkHit { range: l.range, kind: LinkKind::Wiki(l.target), rendered: false })
+                .map(|l| crate::live::LinkHit {
+                    range: l.range,
+                    kind: LinkKind::Wiki(l.target),
+                    rendered: false,
+                })
         });
         match hit.map(|h| (h.range, h.kind)) {
             Some((_, LinkKind::Wiki(t))) => {
@@ -124,14 +142,19 @@ impl App {
         let sp = self.space()?;
         let e = self.editor.as_ref()?;
         let p = sp.ws.resolve_url(&e.rel, url)?;
-        let rel = p.strip_prefix(&sp.ws.root).ok().map(|r| r.to_string_lossy().replace('\\', "/"));
+        let rel = p
+            .strip_prefix(&sp.ws.root)
+            .ok()
+            .map(|r| r.to_string_lossy().replace('\\', "/"));
         let note = rel.filter(|r| sp.ws.index_of(r).is_some());
         Some((note, p))
     }
 
     pub fn toggle_task(&mut self, r: std::ops::Range<usize>, tx: &mut Tx) {
         let Some(e) = &mut self.editor else { return };
-        let Some(marker) = e.body.text.get(r.clone()) else { return };
+        let Some(marker) = e.body.text.get(r.clone()) else {
+            return;
+        };
         let next = if marker.contains('x') || marker.contains('X') { "[ ]" } else { "[x]" };
         let caret = e.body.focus;
         e.body.set_selection(r.start, r.end);
@@ -150,7 +173,10 @@ impl App {
         let mut inserted = Vec::new();
         let mut skipped = 0;
         for p in paths {
-            let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let ext = p
+                .extension()
+                .map(|x| x.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
             if !MEDIA_EXTS.contains(&ext.as_str()) {
                 skipped += 1;
                 continue;
@@ -158,17 +184,27 @@ impl App {
             match self.spaces[ai].ws.import_asset(p) {
                 Ok(asset) => {
                     let url = relative_url(workspace::parent_of(&e.rel), &asset);
-                    let alt = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let alt = p
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
                     inserted.push(format!("![{alt}]({url})"));
                 }
                 Err(err) => {
-                    self.toast = Some(crate::app::Toast { text: format!("Couldn't copy {}: {err}", p.display()), error: true, until: self.clock + 5.0 });
+                    self.toast = Some(crate::app::Toast {
+                        text: format!("Couldn't copy {}: {err}", p.display()),
+                        error: true,
+                        until: self.clock + 5.0,
+                    });
                 }
             }
         }
         self.insert_embeds(&inserted, tx);
         if skipped > 0 {
-            self.toast(format!("Only images and videos can be embedded ({skipped} skipped)"), true);
+            self.toast(
+                format!("Only images and videos can be embedded ({skipped} skipped)"),
+                true,
+            );
         }
     }
 
@@ -176,7 +212,12 @@ impl App {
     /// `![` starts.
     pub fn set_image_width(&mut self, at: usize, width: u32, tx: &mut Tx) {
         let Some(e) = &mut self.editor else { return };
-        let Some(l) = crate::links::md_links(&e.body.text).into_iter().find(|l| l.image && l.range.start == at) else { return };
+        let Some(l) = crate::links::md_links(&e.body.text)
+            .into_iter()
+            .find(|l| l.image && l.range.start == at)
+        else {
+            return;
+        };
         let r = l.width_range;
         let new = format!("|{width}");
         if e.body.text[r.clone()] == new {
@@ -224,7 +265,9 @@ impl App {
 
     pub fn delete_note(&mut self, rel: &str, tx: &mut Tx) {
         let Some(ai) = self.active else { return };
-        let Some(i) = self.spaces[ai].ws.index_of(rel) else { return };
+        let Some(i) = self.spaces[ai].ws.index_of(rel) else {
+            return;
+        };
         let open = self.editor.as_ref().is_some_and(|e| e.rel == rel);
         if open {
             self.editor = None;
@@ -250,7 +293,9 @@ impl App {
     pub fn move_note(&mut self, rel: &str, folder: &str, tx: &mut Tx) {
         let Some(ai) = self.active else { return };
         self.flush();
-        let Some(i) = self.spaces[ai].ws.index_of(rel) else { return };
+        let Some(i) = self.spaces[ai].ws.index_of(rel) else {
+            return;
+        };
         match self.spaces[ai].ws.move_note(i, folder) {
             // The sidebar shows the result; no confirmation needed.
             Ok((i, _)) => {
@@ -290,7 +335,9 @@ impl App {
 
     /// Whether dropping `drag` on `folder` would move anything.
     pub fn can_drop(&self, drag: &NoteDrag, folder: &str) -> bool {
-        self.space().is_some_and(|sp| sp.ws.index_of(&drag.0).is_some()) && workspace::parent_of(&drag.0) != folder
+        self.space()
+            .is_some_and(|sp| sp.ws.index_of(&drag.0).is_some())
+            && workspace::parent_of(&drag.0) != folder
     }
 
     pub fn create_folder(&mut self, parent: &str, name: &str) {
@@ -310,7 +357,11 @@ impl App {
     pub fn rename_folder(&mut self, from: &str, name: &str, tx: &mut Tx) {
         let Some(ai) = self.active else { return };
         self.flush();
-        let clean: String = name.trim().chars().map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c }).collect();
+        let clean: String = name
+            .trim()
+            .chars()
+            .map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c })
+            .collect();
         if clean.is_empty() {
             return;
         }
@@ -327,7 +378,15 @@ impl App {
                 let renamed: Vec<String> = sp
                     .expanded
                     .iter()
-                    .map(|f| if f == from { to.clone() } else if let Some(r) = f.strip_prefix(&format!("{from}/")) { workspace::join_rel(&to, r) } else { f.clone() })
+                    .map(|f| {
+                        if f == from {
+                            to.clone()
+                        } else if let Some(r) = f.strip_prefix(&format!("{from}/")) {
+                            workspace::join_rel(&to, r)
+                        } else {
+                            f.clone()
+                        }
+                    })
                     .collect();
                 sp.expanded = renamed.into_iter().collect();
                 self.schedule_commit(ai);
@@ -338,7 +397,10 @@ impl App {
 
     pub fn delete_folder(&mut self, rel: &str, tx: &mut Tx) {
         let Some(ai) = self.active else { return };
-        let open_inside = self.editor.as_ref().is_some_and(|e| e.rel.starts_with(&format!("{rel}/")));
+        let open_inside = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.rel.starts_with(&format!("{rel}/")));
         if open_inside {
             self.editor = None;
             self.spaces[ai].current = None;
@@ -346,7 +408,9 @@ impl App {
         match self.spaces[ai].ws.delete_folder(rel) {
             Ok(()) => {
                 self.schedule_commit(ai);
-                if open_inside && let Some(n) = self.spaces[ai].ws.notes.first().map(|n| n.rel.clone()) {
+                if open_inside
+                    && let Some(n) = self.spaces[ai].ws.notes.first().map(|n| n.rel.clone())
+                {
                     self.open_note(&n, tx);
                 }
             }
@@ -373,17 +437,21 @@ impl App {
             .separator()
             .item(PopupItem::new("delete", "Delete…"));
         let rel = rel.to_owned();
-        tx.popup_menu(menu, press, move |s: &mut App, picked, tx: &mut Tx| match picked {
-            Some("open") => s.open_note(&rel, tx),
-            Some("reveal") => {
-                if let Some(sp) = s.space() {
-                    let _ = tx.reveal_path(sp.ws.path_of(&rel));
+        tx.popup_menu(
+            menu,
+            press,
+            move |s: &mut App, picked, tx: &mut Tx| match picked {
+                Some("open") => s.open_note(&rel, tx),
+                Some("reveal") => {
+                    if let Some(sp) = s.space() {
+                        let _ = tx.reveal_path(sp.ws.path_of(&rel));
+                    }
                 }
-            }
-            Some("delete") => s.overlay = Overlay::Confirm(Confirm::DeleteNote(rel.clone())),
-            Some(m) if m.starts_with("move:") => s.move_note(&rel, &m["move:".len()..], tx),
-            _ => {}
-        });
+                Some("delete") => s.overlay = Overlay::Confirm(Confirm::DeleteNote(rel.clone())),
+                Some(m) if m.starts_with("move:") => s.move_note(&rel, &m["move:".len()..], tx),
+                _ => {}
+            },
+        );
     }
 
     pub fn folder_menu(&mut self, rel: &str, press: PointerPress, tx: &mut Tx) {
@@ -395,21 +463,31 @@ impl App {
             .separator()
             .item(PopupItem::new("delete", "Delete…"));
         let rel = rel.to_owned();
-        tx.popup_menu(menu, press, move |s: &mut App, picked, tx: &mut Tx| match picked {
-            Some("note") => s.new_note(Some(rel.clone()), tx),
-            Some("folder") => s.prompt(PromptKind::NewFolder { parent: rel.clone() }, "", tx),
-            Some("rename") => {
-                let name = rel.rsplit('/').next().unwrap_or(&rel).to_owned();
-                s.prompt(PromptKind::RenameFolder { from: rel.clone() }, &name, tx);
-            }
-            Some("reveal") => {
-                if let Some(sp) = s.space() {
-                    let _ = tx.reveal_path(sp.ws.path_of(&rel));
+        tx.popup_menu(
+            menu,
+            press,
+            move |s: &mut App, picked, tx: &mut Tx| match picked {
+                Some("note") => s.new_note(Some(rel.clone()), tx),
+                Some("folder") => s.prompt(
+                    PromptKind::NewFolder {
+                        parent: rel.clone(),
+                    },
+                    "",
+                    tx,
+                ),
+                Some("rename") => {
+                    let name = rel.rsplit('/').next().unwrap_or(&rel).to_owned();
+                    s.prompt(PromptKind::RenameFolder { from: rel.clone() }, &name, tx);
                 }
-            }
-            Some("delete") => s.overlay = Overlay::Confirm(Confirm::DeleteFolder(rel.clone())),
-            _ => {}
-        });
+                Some("reveal") => {
+                    if let Some(sp) = s.space() {
+                        let _ = tx.reveal_path(sp.ws.path_of(&rel));
+                    }
+                }
+                Some("delete") => s.overlay = Overlay::Confirm(Confirm::DeleteFolder(rel.clone())),
+                _ => {}
+            },
+        );
     }
 
     pub fn space_menu(&mut self, i: usize, press: PointerPress, tx: &mut Tx) {
@@ -420,18 +498,24 @@ impl App {
             .item(PopupItem::new("sync", "Sync now").enabled(sp.git.remote.is_some()))
             .separator()
             .item(PopupItem::new("close", "Close workspace…"));
-        tx.popup_menu(menu, press, move |s: &mut App, picked, tx: &mut Tx| match picked {
-            Some("reveal") => {
-                let _ = tx.reveal_path(&root);
-            }
-            Some("sync") => {
-                if let Some(i) = s.spaces.iter().position(|x| x.ws.root == root) {
-                    s.sync_now(i);
+        tx.popup_menu(
+            menu,
+            press,
+            move |s: &mut App, picked, tx: &mut Tx| match picked {
+                Some("reveal") => {
+                    let _ = tx.reveal_path(&root);
                 }
-            }
-            Some("close") => s.overlay = Overlay::Confirm(Confirm::CloseWorkspace(root.clone())),
-            _ => {}
-        });
+                Some("sync") => {
+                    if let Some(i) = s.spaces.iter().position(|x| x.ws.root == root) {
+                        s.sync_now(i);
+                    }
+                }
+                Some("close") => {
+                    s.overlay = Overlay::Confirm(Confirm::CloseWorkspace(root.clone()))
+                }
+                _ => {}
+            },
+        );
     }
 
     pub fn prompt(&mut self, kind: PromptKind, initial: &str, tx: &mut Tx) {
@@ -443,7 +527,10 @@ impl App {
     }
 
     pub fn submit_prompt(&mut self, tx: &mut Tx) {
-        let Overlay::Prompt { kind, edit } = std::mem::replace(&mut self.overlay, Overlay::None) else { return };
+        let Overlay::Prompt { kind, edit } = std::mem::replace(&mut self.overlay, Overlay::None)
+        else {
+            return;
+        };
         let value = edit.text.trim().to_owned();
         match kind {
             PromptKind::NewFolder { parent } => {
@@ -461,7 +548,9 @@ impl App {
     }
 
     pub fn confirm(&mut self, tx: &mut Tx) {
-        let Overlay::Confirm(c) = std::mem::replace(&mut self.overlay, Overlay::None) else { return };
+        let Overlay::Confirm(c) = std::mem::replace(&mut self.overlay, Overlay::None) else {
+            return;
+        };
         match c {
             Confirm::DeleteNote(rel) => self.delete_note(&rel, tx),
             Confirm::DeleteFolder(rel) => self.delete_folder(&rel, tx),
@@ -470,13 +559,18 @@ impl App {
     }
 
     pub fn close_space(&mut self, root: &Path, tx: &mut Tx) {
-        let Some(i) = self.spaces.iter().position(|s| s.ws.root == root) else { return };
+        let Some(i) = self.spaces.iter().position(|s| s.ws.root == root) else {
+            return;
+        };
         if self.active == Some(i) {
             self.flush();
         }
         let sp = &self.spaces[i];
         if self.cfg.auto_commit && (sp.git.dirty || sp.commit_due.is_some()) {
-            let _ = git::Worker::run_now(&Job::Commit { root: sp.ws.root.clone(), message: String::new() });
+            let _ = git::Worker::run_now(&Job::Commit {
+                root: sp.ws.root.clone(),
+                message: String::new(),
+            });
         }
         self.spaces.remove(i);
         self.cfg.workspaces.retain(|w| w.path != root);
@@ -504,12 +598,18 @@ impl App {
         self.add.name = TextEdit::new("");
         self.add.url = TextEdit::new("");
         self.overlay = Overlay::Add { mode };
-        tx.focus(if mode == AddMode::Clone { "add-url" } else { "add-name" }, false);
+        tx.focus(
+            if mode == AddMode::Clone { "add-url" } else { "add-name" },
+            false,
+        );
     }
 
     /// A workspace from an existing folder chosen in the system dialog.
     pub fn pick_folder(&mut self, tx: &mut Tx) {
-        let opts = FileDialogOptions { title: "Open a folder as a workspace".into(), ..Default::default() };
+        let opts = FileDialogOptions {
+            title: "Open a folder as a workspace".into(),
+            ..Default::default()
+        };
         tx.open_folder(opts, |s: &mut App, result, tx: &mut Tx| match result {
             Ok(Some(path)) => s.add_space(&path, tx),
             Ok(None) => {}
@@ -534,9 +634,16 @@ impl App {
             self.add.error = Some("Give the workspace a name".to_owned());
             return;
         }
-        let safe: String = name.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c }).collect();
+        let safe: String = name
+            .chars()
+            .map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c })
+            .collect();
         let path = Config::default_parent().join(safe.trim());
-        if path.exists() && std::fs::read_dir(&path).map(|mut d| d.next().is_some()).unwrap_or(false) {
+        if path.exists()
+            && std::fs::read_dir(&path)
+                .map(|mut d| d.next().is_some())
+                .unwrap_or(false)
+        {
             self.add.error = Some(format!("{} already exists", path.display()));
             return;
         }
@@ -613,12 +720,17 @@ impl App {
         };
         let q = self.search.query.text.clone();
         self.search.hits = self.search.searcher.search(&self.spaces[ai].ws, &q, 60);
-        self.search.sel = self.search.sel.min(self.search.hits.len().saturating_sub(1));
+        self.search.sel = self
+            .search
+            .sel
+            .min(self.search.hits.len().saturating_sub(1));
     }
 
     /// Opens search hit `i`, placing the caret on its matching line.
     pub fn open_hit(&mut self, i: usize, tx: &mut Tx) {
-        let Some(hit) = self.search.hits.get(i).cloned() else { return };
+        let Some(hit) = self.search.hits.get(i).cloned() else {
+            return;
+        };
         let Some(sp) = self.space() else { return };
         let rel = sp.ws.notes[hit.note].rel.clone();
         self.overlay = Overlay::None;
@@ -630,7 +742,10 @@ impl App {
     }
 
     pub fn open_settings(&mut self) {
-        let remote = self.space().and_then(|s| s.git.remote.clone()).unwrap_or_default();
+        let remote = self
+            .space()
+            .and_then(|s| s.git.remote.clone())
+            .unwrap_or_default();
         self.settings.remote = TextEdit::new(remote);
         self.settings.accent = TextEdit::new(self.cfg.accent.clone());
         self.settings.delay = TextEdit::new(self.cfg.auto_commit_delay.to_string());

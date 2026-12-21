@@ -2,10 +2,13 @@
 //! markdown editor with embedded media, and the notes linking here.
 
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use rune::{Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon, row, spacer, text, text_input};
+use rune::{
+    Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon,
+    row, spacer, text, text_input,
+};
 use rune_kit::syntax::SyntaxTheme;
 
 use crate::app::{App, Editor, Media};
@@ -24,8 +27,20 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
             .center()
             .gap(12.0)
             .child(text("No note open").font(t.ui_medium()).color(t.muted))
-            .child(crate::ui::button(t, "empty-new", "New note", true, |s: &mut App, tx| s.new_note(None, tx)));
-        return col().key("main").grow(1.0).h_full().min_w(0.0).child(top).child(empty);
+            .child(crate::ui::button(
+                t,
+                "empty-new",
+                "New note",
+                true,
+                |s: &mut App, tx| s.new_note(None, tx),
+            ));
+        return col()
+            .key("main")
+            .grow(1.0)
+            .h_full()
+            .min_w(0.0)
+            .child(top)
+            .child(empty);
     };
     // An old version picked in the history panel shows read-only in place of the note.
     let preview = s.preview();
@@ -46,7 +61,14 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
     if !ro {
         column = column.child(backlinks(s, e, t));
     }
-    let mut scroller = col().key("note-scroll").w_full().grow(1.0).min_h(0.0).items_center().child(column).scroll(ScrollSpec::default());
+    let mut scroller = col()
+        .key("note-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .child(column)
+        .scroll(ScrollSpec::default());
     if !ro {
         scroller = scroller
             .on_drop_files(|s: &mut App, paths, tx: &mut Tx| {
@@ -74,7 +96,11 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
                 .inert()
                 .fill(t.accent.alpha(0.06))
                 .border(2.0, t.accent.alpha(0.5))
-                .child(text("Drop images or videos to embed them").font(t.ui_medium()).color(t.accent)),
+                .child(
+                    text("Drop images or videos to embed them")
+                        .font(t.ui_medium())
+                        .color(t.accent),
+                ),
         );
     }
     if let Some(popup) = complete_popup(s, e, t, cx) {
@@ -107,26 +133,48 @@ fn version_banner(s: &App, t: &Theme) -> Option<El> {
         .fill(t.accent.alpha(0.08))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.accent.alpha(0.18))
         .child(icon(&icons::HISTORY, 15.0).color(t.accent))
-        .child(text(format!("Version from {when}")).font(t.ui_medium()).color(t.text).help(crate::history::stamp(rev.time)))
+        .child(
+            text(format!("Version from {when}"))
+                .font(t.ui_medium())
+                .color(t.text)
+                .help(crate::history::stamp(rev.time)),
+        )
         .child(text(status).font(t.small()).color(t.faint))
         .child(spacer())
-        .child(crate::ui::button(t, "history-back", "Back to current", false, |s: &mut App, tx: &mut Tx| {
-            // The button goes away with the banner; don't let focus fall to the title.
-            tx.blur();
-            s.close_preview();
-        }));
+        .child(crate::ui::button(
+            t,
+            "history-back",
+            "Back to current",
+            false,
+            |s: &mut App, tx: &mut Tx| {
+                // The button goes away with the banner; don't let focus fall to the title.
+                tx.blur();
+                s.close_preview();
+            },
+        ));
     if s.preview().is_some() && !s.history.restoring {
-        bar = bar.child(crate::ui::button(t, "history-restore", "Restore this version", true, |s: &mut App, tx: &mut Tx| {
-            tx.blur();
-            s.restore_version();
-        }));
+        bar = bar.child(crate::ui::button(
+            t,
+            "history-restore",
+            "Restore this version",
+            true,
+            |s: &mut App, tx: &mut Tx| {
+                tx.blur();
+                s.restore_version();
+            },
+        ));
     }
     Some(bar)
 }
 
 /// The note's folder path; each segment reveals that folder in the sidebar.
 fn crumbs(s: &App, t: &Theme) -> El {
-    let mut list = row().key("crumbs").ml(6.0).gap(2.0).items_center().min_w(0.0);
+    let mut list = row()
+        .key("crumbs")
+        .ml(6.0)
+        .gap(2.0)
+        .items_center()
+        .min_w(0.0);
     let Some(e) = &s.editor else { return list };
     let folder = crate::workspace::parent_of(&e.rel);
     let mut acc = String::new();
@@ -148,7 +196,12 @@ fn crumbs(s: &App, t: &Theme) -> El {
                 .hover_fill(t.hover)
                 .focusable(true)
                 .cursor(rune::Cursor::Pointer)
-                .child(text(part.to_owned()).font(t.small()).color(t.faint).truncate())
+                .child(
+                    text(part.to_owned())
+                        .font(t.small())
+                        .color(t.faint)
+                        .truncate(),
+                )
                 .on_press(move |s: &mut App, tx: &mut Tx| s.reveal_folder(&path, tx)),
         );
     }
@@ -163,10 +216,17 @@ fn top_bar(s: &App, t: &Theme) -> El {
         .px(10.0)
         .gap(2.0)
         .items_center()
-        .child(icon_btn(t, "toggle-sidebar", &icons::SIDEBAR, "Toggle sidebar (Ctrl+\\)", false, |s: &mut App, _| {
-            s.cfg.sidebar_open = !s.cfg.sidebar_open;
-            s.save_config();
-        }))
+        .child(icon_btn(
+            t,
+            "toggle-sidebar",
+            &icons::SIDEBAR,
+            "Toggle sidebar (Ctrl+\\)",
+            false,
+            |s: &mut App, _| {
+                s.cfg.sidebar_open = !s.cfg.sidebar_open;
+                s.save_config();
+            },
+        ))
         .child(crumbs(s, t))
         .child(spacer())
         .child(save_dot(s, t))
@@ -181,12 +241,29 @@ fn top_bar(s: &App, t: &Theme) -> El {
                 s.save_config();
             },
         ))
-        .child(icon_btn(t, "open-graph", &icons::GRAPH, "Graph (Ctrl+G)", s.main == crate::app::Main::Graph, |s: &mut App, _| s.toggle_graph()))
-        .child(icon_btn(t, "toggle-history", &icons::HISTORY, "Version history (Ctrl+H)", s.cfg.history_open, |s: &mut App, _| s.toggle_history()))
+        .child(icon_btn(
+            t,
+            "open-graph",
+            &icons::GRAPH,
+            "Graph (Ctrl+G)",
+            s.main == crate::app::Main::Graph,
+            |s: &mut App, _| s.toggle_graph(),
+        ))
+        .child(icon_btn(
+            t,
+            "toggle-history",
+            &icons::HISTORY,
+            "Version history (Ctrl+H)",
+            s.cfg.history_open,
+            |s: &mut App, _| s.toggle_history(),
+        ))
 }
 
 fn save_dot(s: &App, t: &Theme) -> El {
-    let dirty = s.editor.as_ref().is_some_and(|e| e.body_dirty || e.title_dirty);
+    let dirty = s
+        .editor
+        .as_ref()
+        .is_some_and(|e| e.body_dirty || e.title_dirty);
     el().key("save-dot")
         .size(6.0, 6.0)
         .radius(3.0)
@@ -197,7 +274,13 @@ fn save_dot(s: &App, t: &Theme) -> El {
 
 fn title_field(e: &Editor, t: &Theme, ro: bool) -> El {
     if ro {
-        return text(e.title.text.clone()).key("note-title").font(t.title()).color(t.text).w_full().truncate().selectable(true);
+        return text(e.title.text.clone())
+            .key("note-title")
+            .font(t.title())
+            .color(t.text)
+            .w_full()
+            .truncate()
+            .selectable(true);
     }
     text_input(&e.title, t.title())
         .key("note-title")
@@ -217,7 +300,14 @@ fn title_field(e: &Editor, t: &Theme, ro: bool) -> El {
 }
 
 fn tags_row(e: &Editor, t: &Theme, ro: bool) -> El {
-    let mut r = row().key("tags").flex_wrap().gap(6.0).items_center().mt(6.0).mb(18.0).min_h(26.0);
+    let mut r = row()
+        .key("tags")
+        .flex_wrap()
+        .gap(6.0)
+        .items_center()
+        .mt(6.0)
+        .mb(18.0)
+        .min_h(26.0);
     r = r.child(icon(&icons::TAG, 13.0).color(t.faint).mr(2.0));
     for (i, tag) in e.tags.iter().enumerate() {
         let chip = row()
@@ -229,35 +319,43 @@ fn tags_row(e: &Editor, t: &Theme, ro: bool) -> El {
             .items_center()
             .radius(11.0)
             .fill(t.accent.alpha(0.12))
-            .child(text(tag.clone()).font(t.small()).color(t.accent.mix(t.text, 0.25)));
+            .child(
+                text(tag.clone())
+                    .font(t.small())
+                    .color(t.accent.mix(t.text, 0.25)),
+            );
         if ro {
             r = r.child(chip);
             continue;
         }
         r = r.child(
             chip.child(
-                    row()
-                        .key(format!("chip-x-{tag}"))
-                        .role("button")
-                        .label(format!("Remove tag {tag}"))
-                        .size(16.0, 16.0)
-                        .center()
-                        .radius(8.0)
-                        .hover_fill(t.accent.alpha(0.2))
-                        .child(icon(&icons::CLOSE, 10.0).color(t.muted))
-                        .on_press(move |s: &mut App, tx: &mut Tx| {
-                            if let Some(e) = &mut s.editor
-                                && i < e.tags.len()
-                            {
-                                e.tags.remove(i);
-                                s.tags_changed(tx);
-                            }
-                        }),
-                ),
+                row()
+                    .key(format!("chip-x-{tag}"))
+                    .role("button")
+                    .label(format!("Remove tag {tag}"))
+                    .size(16.0, 16.0)
+                    .center()
+                    .radius(8.0)
+                    .hover_fill(t.accent.alpha(0.2))
+                    .child(icon(&icons::CLOSE, 10.0).color(t.muted))
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        if let Some(e) = &mut s.editor
+                            && i < e.tags.len()
+                        {
+                            e.tags.remove(i);
+                            s.tags_changed(tx);
+                        }
+                    }),
+            ),
         );
     }
     if ro {
-        return if e.tags.is_empty() { r.child(text("No tags").font(t.small()).color(t.faint)) } else { r };
+        return if e.tags.is_empty() {
+            r.child(text("No tags").font(t.small()).color(t.faint))
+        } else {
+            r
+        };
     }
     r.child(
         text_input(&e.tag_input, t.small())
@@ -267,12 +365,18 @@ fn tags_row(e: &Editor, t: &Theme, ro: bool) -> El {
             .single_line()
             .color(t.text)
             .caret(t.accent, t.selected)
-            .placeholder(if e.tags.is_empty() { "Add tags…" } else { "Add…" }, t.faint)
+            .placeholder(
+                if e.tags.is_empty() { "Add tags…" } else { "Add…" },
+                t.faint,
+            )
             .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.tag_input))
             .on_submit(|s: &mut App, tx: &mut Tx| add_tags(s, tx))
             .on_input_change(|s: &mut App, tx: &mut Tx| {
                 // A typed comma or space finishes the tag.
-                if s.editor.as_ref().is_some_and(|e| e.tag_input.text.ends_with([',', ' '])) {
+                if s.editor
+                    .as_ref()
+                    .is_some_and(|e| e.tag_input.text.ends_with([',', ' ']))
+                {
                     add_tags(s, tx);
                 }
             })
@@ -292,7 +396,12 @@ fn tags_row(e: &Editor, t: &Theme, ro: bool) -> El {
 
 fn add_tags(s: &mut App, tx: &mut Tx) {
     let Some(e) = &mut s.editor else { return };
-    let new: Vec<String> = e.tag_input.text.split([',', ' ']).map(str::to_owned).collect();
+    let new: Vec<String> = e
+        .tag_input
+        .text
+        .split([',', ' '])
+        .map(str::to_owned)
+        .collect();
     let mut tags = e.tags.clone();
     tags.extend(new);
     let tags = crate::note::normalize_tags(tags);
@@ -326,7 +435,15 @@ fn decor(s: &App, e: &Editor, t: &Theme) -> Rc<Decor> {
     }
     let syntax = SyntaxTheme::from_kit(&t.kit);
     let resolves = |target: &str| s.space().is_some_and(|sp| sp.ws.resolve(target).is_some());
-    let d = Rc::new(live::decorate(&e.body.text, sel, peek, raw, &t.live_style(), &syntax, &resolves));
+    let d = Rc::new(live::decorate(
+        &e.body.text,
+        sel,
+        peek,
+        raw,
+        &t.live_style(),
+        &syntax,
+        &resolves,
+    ));
     *e.decor.borrow_mut() = Some((key, d.clone()));
     d
 }
@@ -337,7 +454,10 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
     let raw = s.cfg.raw_editor;
     let d = decor(s, e, t);
     let style = if raw { t.mono } else { t.body };
-    let width = cx.layout_with("column", |r| (r[2] / 8.0).round() * 8.0).unwrap_or(COLUMN) - 96.0;
+    let width = cx
+        .layout_with("column", |r| (r[2] / 8.0).round() * 8.0)
+        .unwrap_or(COLUMN)
+        - 96.0;
     let mut input = text_input(&e.body, style)
         .key("note-body")
         .label("Note")
@@ -346,46 +466,79 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         .return_inserts_newline(true)
         .color(t.text)
         .caret(t.accent, t.selected)
-        .placeholder(if ro { "This version was empty." } else { "Start writing…  Type [[ to link a note, or drop an image here." }, t.faint)
+        .placeholder(
+            if ro {
+                "This version was empty."
+            } else {
+                "Start writing…  Type [[ to link a note, or drop an image here."
+            },
+            t.faint,
+        )
         .strikes(d.strikes.clone())
         .line_fills(d.fills.clone())
         .line_layouts(hang_layouts(&e.body.text, &d, cx));
     if ro {
-        input = input.selectable(true).decorations(d.spans.clone()).replace_ranges(if raw { Vec::new() } else { d.replaced.clone() });
+        input = input
+            .selectable(true)
+            .decorations(d.spans.clone())
+            .replace_ranges(if raw { Vec::new() } else { d.replaced.clone() });
         if !raw {
             input = input.conceal(d.concealed.clone());
             for (n, emb) in d.embeds.iter().enumerate() {
-                input = input.line_widget_auto(emb.at, embed_widget(s, e, t, emb, n, width.max(200.0), indent_of(&e.body.text, emb.at, cx), false));
+                input = input.line_widget_auto(
+                    emb.at,
+                    embed_widget(
+                        s,
+                        e,
+                        t,
+                        emb,
+                        n,
+                        width.max(200.0),
+                        indent_of(&e.body.text, emb.at, cx),
+                        false,
+                    ),
+                );
             }
         }
         return input;
     }
     input = input
         .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.body))
-        .on_input_paste(|s: &mut App, content: &rune::ClipboardContent, tx: &mut Tx| {
-            // Copied media files and images are saved to `.assets` and embedded at the caret.
-            let is_media = |p: &std::path::PathBuf| {
-                p.extension().is_some_and(|x| crate::live::MEDIA_EXTS.contains(&x.to_string_lossy().to_lowercase().as_str()))
-            };
-            if content.files().iter().any(is_media) {
-                let files = content.files().to_vec();
-                s.drop_files(&files, tx);
-                return true;
-            }
-            // Office apps put a picture of copied text next to it; that pastes as text.
-            if let Some(img) = content.image().filter(|_| content.text().trim().is_empty()) {
-                s.paste_image(img.png(), tx);
-                return true;
-            }
-            // A url pasted over selected text links the text.
-            let Some(e) = &mut s.editor else { return false };
-            let Some(c) = crate::links::link_paste(&e.body.text, (e.body.anchor, e.body.focus), content.text()) else { return false };
-            e.body.set_selection(c.range.start, c.range.end);
-            e.body.insert(&c.insert);
-            e.body.set_selection(c.sel.0, c.sel.1);
-            s.body_changed(tx);
-            true
-        })
+        .on_input_paste(
+            |s: &mut App, content: &rune::ClipboardContent, tx: &mut Tx| {
+                // Copied media files and images are saved to `.assets` and embedded at the caret.
+                let is_media = |p: &std::path::PathBuf| {
+                    p.extension().is_some_and(|x| {
+                        crate::live::MEDIA_EXTS
+                            .contains(&x.to_string_lossy().to_lowercase().as_str())
+                    })
+                };
+                if content.files().iter().any(is_media) {
+                    let files = content.files().to_vec();
+                    s.drop_files(&files, tx);
+                    return true;
+                }
+                // Office apps put a picture of copied text next to it; that pastes as text.
+                if let Some(img) = content.image().filter(|_| content.text().trim().is_empty()) {
+                    s.paste_image(img.png(), tx);
+                    return true;
+                }
+                // A url pasted over selected text links the text.
+                let Some(e) = &mut s.editor else { return false };
+                let Some(c) = crate::links::link_paste(
+                    &e.body.text,
+                    (e.body.anchor, e.body.focus),
+                    content.text(),
+                ) else {
+                    return false;
+                };
+                e.body.set_selection(c.range.start, c.range.end);
+                e.body.insert(&c.insert);
+                e.body.set_selection(c.sel.0, c.sel.1);
+                s.body_changed(tx);
+                true
+            },
+        )
         .on_input_change(|s: &mut App, tx: &mut Tx| {
             // Offsets move with the edit: an image's revealed markup hides again.
             if let Some(e) = &mut s.editor {
@@ -410,7 +563,9 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             if p.clicks() != 1 || m.shift || m.alt {
                 return false;
             }
-            let Some(at) = p.glyph_offset() else { return false };
+            let Some(at) = p.glyph_offset() else {
+                return false;
+            };
             if m.cmd { s.activate_at(at, tx) } else { s.click_task(at, tx) }
         });
     let (mut spans, mut concealed) = (d.spans.clone(), d.concealed.clone());
@@ -425,7 +580,16 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
     } else {
         input = input.conceal(concealed).replace_ranges(replaced);
         for (n, emb) in d.embeds.iter().enumerate() {
-            let w = embed_widget(s, e, t, emb, n, width.max(200.0), indent_of(&e.body.text, emb.at, cx), true);
+            let w = embed_widget(
+                s,
+                e,
+                t,
+                emb,
+                n,
+                width.max(200.0),
+                indent_of(&e.body.text, emb.at, cx),
+                true,
+            );
             input = input.line_widget_auto(emb.at, w);
         }
     }
@@ -445,11 +609,19 @@ fn follow_cue(
     replaced: &mut Vec<(std::ops::Range<usize>, String)>,
 ) -> bool {
     let Some(at) = e.hover else { return false };
-    let Some(link) = d.links.iter().find(|l| l.kind != live::LinkKind::Task && l.range.start <= at && at < l.range.end) else { return false };
+    let Some(link) = d
+        .links
+        .iter()
+        .find(|l| l.kind != live::LinkKind::Task && l.range.start <= at && at < l.range.end)
+    else {
+        return false;
+    };
     let r = link.range.clone();
     const ARROW: &str = "↗\u{2009}";
     // The hidden opening `[[` / `[` becomes the arrow, outside the tinted label.
-    let opening = (!raw).then(|| concealed.iter().position(|c| c.start == r.start)).flatten();
+    let opening = (!raw)
+        .then(|| concealed.iter().position(|c| c.start == r.start))
+        .flatten();
     let label_start = match opening {
         Some(i) => {
             let c = concealed.remove(i);
@@ -459,7 +631,9 @@ fn follow_cue(
         }
         // Bare URLs and raw mode have no hidden opening: draw the arrow before the first character.
         None => {
-            let Some(ch) = e.body.text[r.start..].chars().next() else { return false };
+            let Some(ch) = e.body.text[r.start..].chars().next() else {
+                return false;
+            };
             let end = r.start + ch.len_utf8();
             replaced.retain(|(x, _)| x.end <= r.start || x.start >= end);
             replaced.push((r.start..end, format!("{ARROW}{ch}")));
@@ -479,8 +653,14 @@ fn face_style(t: &Theme, face: Face, raw: bool) -> TextStyle {
     let base = if raw { t.mono } else { t.body };
     match face {
         Face::Body => base,
-        Face::Bold => TextStyle { weight: 700.0, ..base },
-        Face::Mono => TextStyle { family: rune::Family::Mono, ..base },
+        Face::Bold => TextStyle {
+            weight: 700.0,
+            ..base
+        },
+        Face::Mono => TextStyle {
+            family: rune::Family::Mono,
+            ..base
+        },
     }
 }
 
@@ -490,10 +670,19 @@ fn probe_key(s: &str, face: Face) -> String {
 
 /// The probes for indentation (a space, a tab) and for every list marker in `d`.
 fn probes(t: &Theme, d: &Decor, raw: bool) -> Vec<El> {
-    let mut want: Vec<(String, Face)> = vec![(String::new(), Face::Body), (" ".into(), Face::Body), ("\t".into(), Face::Body)];
+    let mut want: Vec<(String, Face)> = vec![
+        (String::new(), Face::Body),
+        (" ".into(), Face::Body),
+        ("\t".into(), Face::Body),
+    ];
     // Blank pieces add up from the space and tab probes; others need their own, and the `x`
     // alone in their face.
-    for (s, face) in d.hangs.iter().flat_map(|h| &h.prefix).filter(|(s, _)| !is_blank(s)) {
+    for (s, face) in d
+        .hangs
+        .iter()
+        .flat_map(|h| &h.prefix)
+        .filter(|(s, _)| !is_blank(s))
+    {
         for p in [(String::new(), *face), (s.clone(), *face)] {
             if !want.contains(&p) {
                 want.push(p);
@@ -501,7 +690,14 @@ fn probes(t: &Theme, d: &Decor, raw: bool) -> Vec<El> {
         }
     }
     want.into_iter()
-        .map(|(s, face)| text(format!("{s}x")).key(probe_key(&s, face)).font(face_style(t, face, raw)).absolute(0.0, 0.0).opacity(0.0).inert())
+        .map(|(s, face)| {
+            text(format!("{s}x"))
+                .key(probe_key(&s, face))
+                .font(face_style(t, face, raw))
+                .absolute(0.0, 0.0)
+                .opacity(0.0)
+                .inert()
+        })
         .collect()
 }
 
@@ -515,7 +711,10 @@ fn text_width(s: &str, face: Face, cx: &Cx<App>) -> Option<f32> {
     let w = |s: &str, face: Face| cx.layout_with(&probe_key(s, face), |r| r[2]);
     if is_blank(s) {
         let x = w("", Face::Body)?;
-        let (space, tab) = ((w(" ", Face::Body)? - x).max(0.0), (w("\t", Face::Body)? - x).max(0.0));
+        let (space, tab) = (
+            (w(" ", Face::Body)? - x).max(0.0),
+            (w("\t", Face::Body)? - x).max(0.0),
+        );
         return Some(s.chars().map(|c| if c == '\t' { tab } else { space }).sum());
     }
     Some((w(s, face)? - w("", face)?).max(0.0))
@@ -524,10 +723,17 @@ fn text_width(s: &str, face: Face, cx: &Cx<App>) -> Option<f32> {
 /// How far right the body text starts on the line holding byte `at`: the width of the line's
 /// leading spaces and tabs (up to `at`).
 fn indent_of(text: &str, at: usize, cx: &Cx<App>) -> f32 {
-    let start = text.as_bytes()[..at.min(text.len())].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let start = text.as_bytes()[..at.min(text.len())]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
     let lead = &text[start..at.min(text.len())];
     let lead = &lead[..lead.len() - lead.trim_start_matches([' ', '\t']).len()];
-    if lead.is_empty() { 0.0 } else { text_width(lead, Face::Body, cx).unwrap_or(0.0) }
+    if lead.is_empty() {
+        0.0
+    } else {
+        text_width(lead, Face::Body, cx).unwrap_or(0.0)
+    }
 }
 
 /// Per source line: a list item's wrapped lines start under its text, past the marker.
@@ -538,9 +744,19 @@ fn hang_layouts(text: &str, d: &Decor, cx: &Cx<App>) -> Vec<rune::LineLayout> {
         if h.line_start < at {
             continue;
         }
-        line += text.as_bytes()[at..h.line_start].iter().filter(|&&b| b == b'\n').count();
+        line += text.as_bytes()[at..h.line_start]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
         at = h.line_start;
-        let Some(w) = h.prefix.iter().map(|(s, f)| text_width(s, *f, cx)).sum::<Option<f32>>() else { continue };
+        let Some(w) = h
+            .prefix
+            .iter()
+            .map(|(s, f)| text_width(s, *f, cx))
+            .sum::<Option<f32>>()
+        else {
+            continue;
+        };
         if out.len() <= line {
             out.resize(line + 1, rune::LineLayout::default());
         }
@@ -552,35 +768,78 @@ fn hang_layouts(text: &str, d: &Decor, cx: &Cx<App>) -> Vec<rune::LineLayout> {
 /// The widget for an embed: a rule, or an image or video. `interactive` is off for a read-only
 /// old version, which has no buttons or resize corner.
 #[allow(clippy::too_many_arguments)]
-fn embed_widget(s: &App, e: &Editor, t: &Theme, emb: &live::Embed, n: usize, width: f32, indent: f32, interactive: bool) -> El {
+fn embed_widget(
+    s: &App,
+    e: &Editor,
+    t: &Theme,
+    emb: &live::Embed,
+    n: usize,
+    width: f32,
+    indent: f32,
+    interactive: bool,
+) -> El {
     let key = format!("embed-{n}");
     match &emb.widget {
-        Widget::Rule => row().key(key).w_full().h(22.0).items_center().child(el().w_full().h(1.0).fill(t.border.alpha(0.9))),
-        Widget::Media { url, alt, width: asked } => {
+        Widget::Rule => row()
+            .key(key)
+            .w_full()
+            .h(22.0)
+            .items_center()
+            .child(el().w_full().h(1.0).fill(t.border.alpha(0.9))),
+        Widget::Media {
+            url,
+            alt,
+            width: asked,
+        } => {
             let at = emb.at;
             // Lined up with its indented markup, and no wider than what's left of the column.
             let width = (width - indent).max(48.0);
             let path = e.embeds.get(url).cloned().flatten();
             let media = path.as_ref().and_then(|p| s.media.get(p));
             // Mid-resize, the width being dragged to; else the one the markup asks for.
-            let asked = e.resize.filter(|r| r.0 == at).map(|r| r.1).or(asked.map(|w| w as f32));
+            let asked = e
+                .resize
+                .filter(|r| r.0 == at)
+                .map(|r| r.1)
+                .or(asked.map(|w| w as f32));
             let (child, w, h) = media_el(t, &key, url, alt, path.as_ref(), media, width, asked);
             let mut child = child;
             let image = matches!(media, Some(Media::Image(_)));
             let video = matches!(media, Some(Media::Video(_)));
             if interactive && (image || video) {
-                child = media_frame(e, &key, at, child, w, h, width, image.then(|| path.clone()).flatten());
+                child = media_frame(
+                    e,
+                    &key,
+                    at,
+                    child,
+                    w,
+                    h,
+                    width,
+                    image.then(|| path.clone()).flatten(),
+                );
             }
             if let Some(p) = path.clone().filter(|p| p.exists()) {
-                child = child.on_secondary_press(move |_: &mut App, press, tx: &mut Tx| media_menu(&p, video, press, tx));
+                child = child.on_secondary_press(move |_: &mut App, press, tx: &mut Tx| {
+                    media_menu(&p, video, press, tx)
+                });
             }
             if emb.cover {
                 // Drawn over its (hidden, empty) markup line, so the image follows the text above
                 // without a gap: one line less is reserved below it, and it's pulled up by a line.
                 let line = t.body.line_height;
-                col().key(key).w_full().h((h + 8.0 - line).max(1.0)).child(child.absolute(indent, -line))
+                col()
+                    .key(key)
+                    .w_full()
+                    .h((h + 8.0 - line).max(1.0))
+                    .child(child.absolute(indent, -line))
             } else {
-                col().key(key).w_full().pl(indent).pt(4.0).pb(8.0).child(child)
+                col()
+                    .key(key)
+                    .w_full()
+                    .pl(indent)
+                    .pt(4.0)
+                    .pb(8.0)
+                    .child(child)
             }
         }
     }
@@ -590,7 +849,16 @@ fn embed_widget(s: &App, e: &Editor, t: &Theme, emb: &live::Embed, n: usize, wid
 /// that shows the markdown line above it and (for an image) one that maximizes it; bottom
 /// right, for an image, a corner that resizes it. `image` is the image's file.
 #[allow(clippy::too_many_arguments)]
-fn media_frame(e: &Editor, key: &str, at: usize, media: El, w: f32, h: f32, column: f32, image: Option<PathBuf>) -> El {
+fn media_frame(
+    e: &Editor,
+    key: &str,
+    at: usize,
+    media: El,
+    w: f32,
+    h: f32,
+    column: f32,
+    image: Option<PathBuf>,
+) -> El {
     let shown = e.peek == Some(at);
     let resizing = e.resize.is_some_and(|r| r.0 == at);
     let controls = e.media_hover == Some(at) || shown || resizing;
@@ -624,15 +892,24 @@ fn media_frame(e: &Editor, key: &str, at: usize, media: El, w: f32, h: f32, colu
             .cursor(rune::Cursor::Pointer)
             .child(icon(glyph, 15.0).color(rune::Color::WHITE))
     };
-    let mut bar = row().gap(6.0).child(btn("markup", &icons::CODE, if shown { "Hide markdown" } else { "Show markdown" }, shown).on_press(
-        move |s: &mut App, _: &mut Tx| {
+    let mut bar = row().gap(6.0).child(
+        btn(
+            "markup",
+            &icons::CODE,
+            if shown { "Hide markdown" } else { "Show markdown" },
+            shown,
+        )
+        .on_press(move |s: &mut App, _: &mut Tx| {
             if let Some(e) = &mut s.editor {
                 e.peek = if e.peek == Some(at) { None } else { Some(at) };
             }
-        },
-    ));
+        }),
+    );
     if let Some(p) = image.clone() {
-        bar = bar.child(btn("max", &icons::MAXIMIZE, "Maximize", false).on_press(move |s: &mut App, _: &mut Tx| s.lightbox = Some(p.clone())));
+        bar = bar.child(
+            btn("max", &icons::MAXIMIZE, "Maximize", false)
+                .on_press(move |s: &mut App, _: &mut Tx| s.lightbox = Some(p.clone())),
+        );
     }
     frame = frame.child(bar.absolute(8.0, 8.0));
     if image.is_some() {
@@ -674,34 +951,61 @@ fn media_frame(e: &Editor, key: &str, at: usize, media: El, w: f32, h: f32, colu
 /// Right-click on an embedded image or video.
 fn media_menu(path: &std::path::Path, video: bool, press: rune::PointerPress, tx: &mut Tx) {
     let menu = rune::PopupMenu::new()
-        .item(rune::PopupItem::new("open", if video { "Open video" } else { "Open image" }))
+        .item(rune::PopupItem::new(
+            "open",
+            if video { "Open video" } else { "Open image" },
+        ))
         .item(rune::PopupItem::new("folder", "Open containing folder"));
     // Rebuilt from components so it uses native separators (Explorer's /select needs them).
     let path: std::path::PathBuf = path.components().collect();
-    tx.popup_menu(menu, press, move |_: &mut App, picked, tx: &mut Tx| match picked {
-        // In the system's default viewer.
-        Some("open") => {
-            let _ = tx.open_path(&path);
-        }
-        // The assets folder in the file manager, with this file selected.
-        Some("folder") => {
-            let _ = tx.reveal_path(&path);
-        }
-        _ => {}
-    });
+    tx.popup_menu(
+        menu,
+        press,
+        move |_: &mut App, picked, tx: &mut Tx| match picked {
+            // In the system's default viewer.
+            Some("open") => {
+                let _ = tx.open_path(&path);
+            }
+            // The assets folder in the file manager, with this file selected.
+            Some("folder") => {
+                let _ = tx.reveal_path(&path);
+            }
+            _ => {}
+        },
+    );
 }
 
 /// An embed's image or video (or a placeholder), and its size. An image is `asked` points wide
 /// (else its own width), and never wider than the column.
 #[allow(clippy::too_many_arguments)]
-fn media_el(t: &Theme, key: &str, url: &str, alt: &str, path: Option<&PathBuf>, media: Option<&Media>, width: f32, asked: Option<f32>) -> (El, f32, f32) {
+fn media_el(
+    t: &Theme,
+    key: &str,
+    url: &str,
+    alt: &str,
+    path: Option<&PathBuf>,
+    media: Option<&Media>,
+    width: f32,
+    asked: Option<f32>,
+) -> (El, f32, f32) {
     let alt = alt.to_owned();
     match media {
         Some(Media::Image(img)) => {
-            let (iw, ih) = img.intrinsic_size().map_or((width, width * 0.5), |[w, h]| (w.max(1.0), h.max(1.0)));
+            let (iw, ih) = img
+                .intrinsic_size()
+                .map_or((width, width * 0.5), |[w, h]| (w.max(1.0), h.max(1.0)));
             let w = asked.unwrap_or(iw).min(width).max(1.0);
             let h = w * ih / iw;
-            (el().key(format!("{key}-img")).size(w, h).radius(6.0).pixels(img.pixels()).label(alt).role("img"), w, h)
+            (
+                el().key(format!("{key}-img"))
+                    .size(w, h)
+                    .radius(6.0)
+                    .pixels(img.pixels())
+                    .label(alt)
+                    .role("img"),
+                w,
+                h,
+            )
         }
         Some(Media::Video(player)) => {
             let w = width.min(640.0);
@@ -726,9 +1030,13 @@ fn media_el(t: &Theme, key: &str, url: &str, alt: &str, path: Option<&PathBuf>, 
                         .radius(22.0)
                         .fill(rune::Color::BLACK.alpha(if playing { 0.0 } else { 0.45 }))
                         .hover_fill(rune::Color::BLACK.alpha(0.55))
-                        .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 18.0).color(rune::Color::WHITE.alpha(if playing { 0.0 } else { 1.0 })))
+                        .child(
+                            icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 18.0)
+                                .color(rune::Color::WHITE.alpha(if playing { 0.0 } else { 1.0 })),
+                        )
                         .on_press(move |s: &mut App| {
-                            if let Some(Media::Video(pl)) = p.as_ref().and_then(|p| s.media.get(p)) {
+                            if let Some(Media::Video(pl)) = p.as_ref().and_then(|p| s.media.get(p))
+                            {
                                 if pl.is_playing() { pl.pause() } else { pl.play() }
                             }
                         }),
@@ -746,19 +1054,38 @@ fn media_el(t: &Theme, key: &str, url: &str, alt: &str, path: Option<&PathBuf>, 
                 .radius(8.0)
                 .border(1.0, t.border)
                 .child(icon(&icons::IMAGE, 15.0).color(t.faint))
-                .child(text(format!("Missing file: {url}")).font(t.small()).color(t.faint).truncate()),
+                .child(
+                    text(format!("Missing file: {url}"))
+                        .font(t.small())
+                        .color(t.faint)
+                        .truncate(),
+                ),
             width,
             36.0,
         ),
-        _ => (el().key(format!("{key}-loading")).w(width.min(320.0)).h(120.0).radius(6.0).fill(t.code_bg), width.min(320.0), 120.0),
+        _ => (
+            el().key(format!("{key}-loading"))
+                .w(width.min(320.0))
+                .h(120.0)
+                .radius(6.0)
+                .fill(t.code_bg),
+            width.min(320.0),
+            120.0,
+        ),
     }
 }
 
 fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let has_popup = s.editor.as_ref().is_some_and(|e| e.complete.as_ref().is_some_and(|c| !c.hits.is_empty() || !c.query.is_empty()));
+    let has_popup = s.editor.as_ref().is_some_and(|e| {
+        e.complete
+            .as_ref()
+            .is_some_and(|c| !c.hits.is_empty() || !c.query.is_empty())
+    });
     if has_popup && !ev.mods.cmd {
         let Some(e) = &mut s.editor else { return false };
-        let Some(c) = &mut e.complete else { return false };
+        let Some(c) = &mut e.complete else {
+            return false;
+        };
         match ev.key {
             Key::Down => {
                 c.sel = (c.sel + 1).min(c.hits.len().saturating_sub(1));
@@ -793,7 +1120,11 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && let Some(e) = &mut s.editor
     {
         let (a, b) = e.body.range();
-        if a == b && a > 0 && e.body.text.as_bytes()[a - 1] == b'[' && !e.body.text[a..].starts_with("]]") {
+        if a == b
+            && a > 0
+            && e.body.text.as_bytes()[a - 1] == b'['
+            && !e.body.text[a..].starts_with("]]")
+        {
             e.body.insert("[]]");
             e.body.set_caret(a + 1);
             s.body_changed(tx);
@@ -813,13 +1144,19 @@ pub fn list_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let Some(e) = &mut s.editor else { return false };
     // Enter and Tab pick from the `[[` popup while it's open.
-    if !e.body.focused || e.complete.as_ref().is_some_and(|c| !c.hits.is_empty() || !c.query.is_empty()) {
+    if !e.body.focused
+        || e.complete
+            .as_ref()
+            .is_some_and(|c| !c.hits.is_empty() || !c.query.is_empty())
+    {
         return false;
     }
     let (a, b) = e.body.range();
     let change = match ev.key {
         Key::Enter if !ev.mods.shift && a == b => crate::lists::enter(&e.body.text, a),
-        Key::Tab => crate::lists::indent(&e.body.text, (e.body.anchor, e.body.focus), ev.mods.shift),
+        Key::Tab => {
+            crate::lists::indent(&e.body.text, (e.body.anchor, e.body.focus), ev.mods.shift)
+        }
         _ => None,
     };
     let Some(c) = change else { return false };
@@ -836,10 +1173,20 @@ fn complete_popup(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> Option<El
     let c = e.complete.as_ref()?;
     let caret = cx.caret("note-body")?;
     let sp = s.space()?;
-    let mut list = col().key("complete").w(320.0).py(4.0).radius(10.0).fill(if t.dark { t.panel.mix(t.text, 0.05) } else { t.bg }).border(1.0, t.border);
+    let mut list = col()
+        .key("complete")
+        .w(320.0)
+        .py(4.0)
+        .radius(10.0)
+        .fill(if t.dark { t.panel.mix(t.text, 0.05) } else { t.bg })
+        .border(1.0, t.border);
     list = list.shadow(10.0, 28.0, rune::Color::BLACK.alpha(0.2));
     if c.hits.is_empty() {
-        let label = if c.query.trim().is_empty() { "Type to find a note".to_owned() } else { format!("Enter creates a link to “{}”", c.query.trim()) };
+        let label = if c.query.trim().is_empty() {
+            "Type to find a note".to_owned()
+        } else {
+            format!("Enter creates a link to “{}”", c.query.trim())
+        };
         list = list.child(text(label).font(t.small()).color(t.faint).px(12.0).py(8.0));
     }
     for (i, &n) in c.hits.iter().enumerate() {
@@ -860,24 +1207,38 @@ fn complete_popup(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> Option<El
                 .fill(if sel { t.selected } else { t.bg.alpha(0.0) })
                 .hover_fill(t.hover)
                 .child(icon(&icons::NOTE, 14.0).color(t.faint))
-                .child(text(note.title.clone()).font(t.ui()).color(t.text).truncate())
+                .child(
+                    text(note.title.clone())
+                        .font(t.ui())
+                        .color(t.text)
+                        .truncate(),
+                )
                 .child(spacer())
                 .child(text(folder).font(t.small()).color(t.faint).truncate())
                 .on_press(move |s: &mut App, tx: &mut Tx| s.accept_complete(Some(n), tx)),
         );
     }
-    Some(list.anchored_rect(caret, Side::Bottom, Align::Start, 6.0).keeps_text_selection())
+    Some(
+        list.anchored_rect(caret, Side::Bottom, Align::Start, 6.0)
+            .keeps_text_selection(),
+    )
 }
 
 fn backlinks(s: &App, e: &Editor, t: &Theme) -> El {
     let Some(sp) = s.space() else { return el() };
-    let Some(i) = sp.ws.index_of(&e.rel) else { return el() };
+    let Some(i) = sp.ws.index_of(&e.rel) else {
+        return el();
+    };
     let incoming = &sp.ws.incoming[i];
     let mut section = col().key("backlinks").w_full().mt(56.0).gap(6.0);
     let heading = if incoming.is_empty() {
         "No notes link here yet".to_owned()
     } else {
-        format!("{} linked mention{}", incoming.len(), if incoming.len() == 1 { "" } else { "s" })
+        format!(
+            "{} linked mention{}",
+            incoming.len(),
+            if incoming.len() == 1 { "" } else { "s" }
+        )
     };
     section = section.child(
         row()
@@ -895,8 +1256,16 @@ fn backlinks(s: &App, e: &Editor, t: &Theme) -> El {
         let context = n
             .body
             .lines()
-            .find(|l| crate::links::wiki_links(l).iter().any(|w| sp.ws.resolve(&w.target) == Some(i)))
-            .map(|l| l.trim().trim_start_matches(['-', '*', '>', '#', ' ']).to_owned())
+            .find(|l| {
+                crate::links::wiki_links(l)
+                    .iter()
+                    .any(|w| sp.ws.resolve(&w.target) == Some(i))
+            })
+            .map(|l| {
+                l.trim()
+                    .trim_start_matches(['-', '*', '>', '#', ' '])
+                    .to_owned()
+            })
             .unwrap_or_default();
         let rel = n.rel.clone();
         let mut card = col()
@@ -916,7 +1285,14 @@ fn backlinks(s: &App, e: &Editor, t: &Theme) -> El {
             .on_press(move |s: &mut App, tx: &mut Tx| s.open_note(&rel, tx));
         if !context.is_empty() {
             let spans = link_spans(&context, t);
-            card = card.child(text(context).font(TextStyle::new(12.5, 420.0).lh(18.0)).color(t.muted).spans(spans).max_lines(2).wrap());
+            card = card.child(
+                text(context)
+                    .font(TextStyle::new(12.5, 420.0).lh(18.0))
+                    .color(t.muted)
+                    .spans(spans)
+                    .max_lines(2)
+                    .wrap(),
+            );
         }
         section = section.child(card);
     }
@@ -925,5 +1301,8 @@ fn backlinks(s: &App, e: &Editor, t: &Theme) -> El {
 
 /// Accent spans over `[[links]]` in a plain context line.
 fn link_spans(line: &str, t: &Theme) -> Vec<Span> {
-    crate::links::wiki_links(line).into_iter().map(|l| Span::new(l.range.start, l.range.end).color(t.accent)).collect()
+    crate::links::wiki_links(line)
+        .into_iter()
+        .map(|l| Span::new(l.range.start, l.range.end).color(t.accent))
+        .collect()
 }

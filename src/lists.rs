@@ -40,17 +40,26 @@ const TAB: usize = 4;
 
 fn parse_item(line: &str) -> Option<Item> {
     let ws = line.len() - line.trim_start_matches([' ', '\t']).len();
-    let indent = line[..ws].chars().map(|c| if c == '\t' { TAB } else { 1 }).sum();
+    let indent = line[..ws]
+        .chars()
+        .map(|c| if c == '\t' { TAB } else { 1 })
+        .sum();
     let rest = &line[ws..];
     let (marker, mlen) = match rest.chars().next()? {
         c @ ('-' | '*' | '+') => (Marker::Bullet(c), 1),
         c if c.is_ascii_digit() => {
             let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            let delim = rest[digits..].chars().next().filter(|c| matches!(c, '.' | ')'))?;
+            let delim = rest[digits..]
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '.' | ')'))?;
             if digits > 9 {
                 return None;
             }
-            (Marker::Number(rest[..digits].parse().ok()?, delim), digits + 1)
+            (
+                Marker::Number(rest[..digits].parse().ok()?, delim),
+                digits + 1,
+            )
         }
         _ => return None,
     };
@@ -66,11 +75,20 @@ fn parse_item(line: &str) -> Option<Item> {
     }
     let mut content = ws + mlen + spaces;
     let tail = &line[content..];
-    let task = tail.len() >= 3 && matches!(&tail[..3], "[ ]" | "[x]" | "[X]") && (tail.len() == 3 || tail[3..].starts_with(' '));
+    let task = tail.len() >= 3
+        && matches!(&tail[..3], "[ ]" | "[x]" | "[X]")
+        && (tail.len() == 3 || tail[3..].starts_with(' '));
     if task {
         content += 3 + usize::from(tail.len() > 3);
     }
-    Some(Item { indent, ws, marker, content, marker_w: mlen + spaces.max(1), task })
+    Some(Item {
+        indent,
+        ws,
+        marker,
+        content,
+        marker_w: mlen + spaces.max(1),
+        task,
+    })
 }
 
 /// The start of the line holding byte `at`.
@@ -84,7 +102,12 @@ fn line_end(text: &str, at: usize) -> usize {
 
 /// Whether the line starting at `start` is inside a fenced code block.
 fn in_code(text: &str, start: usize) -> bool {
-    text[..start].lines().filter(|l| l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~")).count() % 2 == 1
+    text[..start]
+        .lines()
+        .filter(|l| l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~"))
+        .count()
+        % 2
+        == 1
 }
 
 /// Enter with the caret at `at` (no selection). `None` lets the editor insert a plain newline.
@@ -101,15 +124,27 @@ pub fn enter(text: &str, at: usize) -> Option<Change> {
         if item.indent > 0 {
             return indent(text, (at, at), true);
         }
-        return Some(Change { range: start..end, insert: String::new(), sel: (start, start) });
+        return Some(Change {
+            range: start..end,
+            insert: String::new(),
+            sel: (start, start),
+        });
     }
     let marker = match item.marker {
         Marker::Bullet(c) => c.to_string(),
         Marker::Number(n, d) => format!("{}{d}", n + 1),
     };
-    let prefix = format!("\n{}{marker} {}", &line[..item.ws], if item.task { "[ ] " } else { "" });
+    let prefix = format!(
+        "\n{}{marker} {}",
+        &line[..item.ws],
+        if item.task { "[ ] " } else { "" }
+    );
     let caret = at + prefix.len();
-    Some(Change { range: at..at, insert: prefix, sel: (caret, caret) })
+    Some(Change {
+        range: at..at,
+        insert: prefix,
+        sel: (caret, caret),
+    })
 }
 
 /// Tab (`out` false) or Shift+Tab (`out` true) with the selection `sel`. `None` when the caret
@@ -122,14 +157,25 @@ pub fn indent(text: &str, sel: (usize, usize), out: bool) -> Option<Change> {
         return None;
     }
     let item = parse_item(&text[first..line_end(text, first)])?;
-    let noop = Some(Change { range: a..a, insert: String::new(), sel });
+    let noop = Some(Change {
+        range: a..a,
+        insert: String::new(),
+        sel,
+    });
     // Earlier lines of the same list, nearest first.
-    let above = || text[..first.saturating_sub(1)].rsplit('\n').take_while(|l| !l.trim().is_empty()).filter_map(parse_item);
+    let above = || {
+        text[..first.saturating_sub(1)]
+            .rsplit('\n')
+            .take_while(|l| !l.trim().is_empty())
+            .filter_map(parse_item)
+    };
     let target = if out {
         if item.indent == 0 {
             return noop;
         }
-        above().find(|p| p.indent < item.indent).map_or(0, |p| p.indent)
+        above()
+            .find(|p| p.indent < item.indent)
+            .map_or(0, |p| p.indent)
     } else {
         // Nest under the item just above at this level, lining up with its text. The first item
         // of a list has nothing to nest under.
@@ -140,13 +186,19 @@ pub fn indent(text: &str, sel: (usize, usize), out: bool) -> Option<Change> {
     };
     let delta = target as isize - item.indent as isize;
     // The selected lines, plus the items nested under the last one.
-    let last = line_start(text, if b > a && text[..b].ends_with('\n') { b - 1 } else { b });
+    let last = line_start(
+        text,
+        if b > a && text[..b].ends_with('\n') { b - 1 } else { b },
+    );
     let mut end = line_end(text, last);
     while end < text.len() {
         let next_end = line_end(text, end + 1);
         let l = &text[end + 1..next_end];
         let w = l.len() - l.trim_start_matches([' ', '\t']).len();
-        let width: usize = l[..w].chars().map(|c| if c == '\t' { TAB } else { 1 }).sum();
+        let width: usize = l[..w]
+            .chars()
+            .map(|c| if c == '\t' { TAB } else { 1 })
+            .sum();
         if l.trim().is_empty() || width <= item.indent {
             break;
         }
@@ -161,14 +213,22 @@ pub fn indent(text: &str, sel: (usize, usize), out: bool) -> Option<Change> {
             out_text.push('\n');
         }
         let ws = l.len() - l.trim_start_matches([' ', '\t']).len();
-        let width: usize = l[..ws].chars().map(|c| if c == '\t' { TAB } else { 1 }).sum();
-        let new_ws = if l.trim().is_empty() { ws } else { (width as isize + delta).max(0) as usize };
+        let width: usize = l[..ws]
+            .chars()
+            .map(|c| if c == '\t' { TAB } else { 1 })
+            .sum();
+        let new_ws =
+            if l.trim().is_empty() { ws } else { (width as isize + delta).max(0) as usize };
         let line_new_start = first + out_text.len();
         out_text.push_str(&" ".repeat(new_ws));
         out_text.push_str(&l[ws..]);
         // Inside the whitespace a position snaps to the new indent's end; after it, it keeps its
         // offset into the text.
-        let snap = |p: usize| (pos..=pos + l.len()).contains(&p).then(|| line_new_start + new_ws + (p - pos).saturating_sub(ws));
+        let snap = |p: usize| {
+            (pos..=pos + l.len())
+                .contains(&p)
+                .then(|| line_new_start + new_ws + (p - pos).saturating_sub(ws))
+        };
         if let Some(v) = snap(a) {
             na = v;
         }
@@ -178,13 +238,22 @@ pub fn indent(text: &str, sel: (usize, usize), out: bool) -> Option<Change> {
         pos += l.len() + 1;
     }
     let sel = if sel.0 <= sel.1 { (na, nb) } else { (nb, na) };
-    Some(Change { range: first..end, insert: out_text, sel })
+    Some(Change {
+        range: first..end,
+        insert: out_text,
+        sel,
+    })
 }
 
 /// Applies `c` to `text` (for tests and callers working on plain strings).
 #[cfg(test)]
 fn apply(text: &str, c: &Change) -> String {
-    format!("{}{}{}", &text[..c.range.start], c.insert, &text[c.range.end..])
+    format!(
+        "{}{}{}",
+        &text[..c.range.start],
+        c.insert,
+        &text[c.range.end..]
+    )
 }
 
 #[cfg(test)]
@@ -213,7 +282,10 @@ mod tests {
     #[test]
     fn enter_continues_items() {
         assert_eq!(press_enter("- one|").unwrap(), "- one\n- |");
-        assert_eq!(press_enter("  * one|\nafter").unwrap(), "  * one\n  * |\nafter");
+        assert_eq!(
+            press_enter("  * one|\nafter").unwrap(),
+            "  * one\n  * |\nafter"
+        );
         assert_eq!(press_enter("9. nine|").unwrap(), "9. nine\n10. |");
         assert_eq!(press_enter("1) a|").unwrap(), "1) a\n2) |");
         assert_eq!(press_enter("- [x] done|").unwrap(), "- [x] done\n- [ ] |");
@@ -242,7 +314,10 @@ mod tests {
     fn tab_nests_under_the_item_above() {
         assert_eq!(press_tab("- a\n- b|", false).unwrap(), "- a\n  - b|");
         assert_eq!(press_tab("1. a\n2. b|", false).unwrap(), "1. a\n   2. b|");
-        assert_eq!(press_tab("- a\n  - b\n  - c|", false).unwrap(), "- a\n  - b\n    - c|");
+        assert_eq!(
+            press_tab("- a\n  - b\n  - c|", false).unwrap(),
+            "- a\n  - b\n    - c|"
+        );
         // The first item has nothing to nest under: nothing happens, but Tab is used up.
         assert_eq!(press_tab("- a|", false).unwrap(), "- a|");
         assert_eq!(press_tab("text\n\n- a|", false).unwrap(), "text\n\n- a|");
@@ -252,14 +327,23 @@ mod tests {
 
     #[test]
     fn tab_moves_nested_items_along() {
-        assert_eq!(press_tab("- a\n- b|\n  - c\n- d", false).unwrap(), "- a\n  - b|\n    - c\n- d");
-        assert_eq!(press_tab("- a\n  - b|\n    - c\n- d", true).unwrap(), "- a\n- b|\n  - c\n- d");
+        assert_eq!(
+            press_tab("- a\n- b|\n  - c\n- d", false).unwrap(),
+            "- a\n  - b|\n    - c\n- d"
+        );
+        assert_eq!(
+            press_tab("- a\n  - b|\n    - c\n- d", true).unwrap(),
+            "- a\n- b|\n  - c\n- d"
+        );
     }
 
     #[test]
     fn shift_tab_moves_out_a_level() {
         assert_eq!(press_tab("- a\n  - b|", true).unwrap(), "- a\n- b|");
-        assert_eq!(press_tab("- a\n  - b\n    - c|", true).unwrap(), "- a\n  - b\n  - c|");
+        assert_eq!(
+            press_tab("- a\n  - b\n    - c|", true).unwrap(),
+            "- a\n  - b\n  - c|"
+        );
         assert_eq!(press_tab("- a|", true).unwrap(), "- a|");
         assert_eq!(press_tab("\t- a|", true).unwrap(), "- a|");
     }

@@ -30,7 +30,8 @@ impl App {
     /// open note).
     pub fn preview(&self) -> Option<&Editor> {
         let p = self.history.preview.as_ref()?;
-        (self.cfg.history_open && self.main == Main::Editor && self.editor.as_ref()?.rel == p.rel).then_some(p)
+        (self.cfg.history_open && self.main == Main::Editor && self.editor.as_ref()?.rel == p.rel)
+            .then_some(p)
     }
 
     /// The revision picked in the list.
@@ -45,7 +46,9 @@ impl App {
         if !self.cfg.history_open || self.main != Main::Editor {
             return false;
         }
-        let (Some(sp), Some(e)) = (self.space(), &self.editor) else { return false };
+        let (Some(sp), Some(e)) = (self.space(), &self.editor) else {
+            return false;
+        };
         let of = (sp.ws.root.clone(), e.rel.clone());
         let switched = self.history.of.as_ref() != Some(&of);
         if switched {
@@ -60,15 +63,24 @@ impl App {
         if !self.history.stale || self.history.loading {
             return switched;
         }
-        let Some(g) = &self.git_read else { return switched };
+        let Some(g) = &self.git_read else {
+            return switched;
+        };
         self.history.stale = false;
         self.history.loading = true;
-        g.send(Job::History { root: of.0, rel: of.1 });
+        g.send(Job::History {
+            root: of.0,
+            rel: of.1,
+        });
         true
     }
 
     pub fn history_loaded(&mut self, root: &Path, rel: &str, revs: Result<Vec<Revision>, String>) {
-        let ours = self.history.of.as_ref().is_some_and(|(r, n)| r == root && n == rel);
+        let ours = self
+            .history
+            .of
+            .as_ref()
+            .is_some_and(|(r, n)| r == root && n == rel);
         self.history.loading = false;
         if !ours {
             return;
@@ -77,7 +89,12 @@ impl App {
             Ok(revs) => {
                 self.history.error = None;
                 // A picked version that's no longer listed (history rewritten by a pull) closes.
-                if self.history.selected.as_ref().is_some_and(|h| !revs.iter().any(|r| &r.hash == h)) {
+                if self
+                    .history
+                    .selected
+                    .as_ref()
+                    .is_some_and(|h| !revs.iter().any(|r| &r.hash == h))
+                {
                     self.close_preview();
                 }
                 self.history.revs = revs;
@@ -98,19 +115,32 @@ impl App {
         if self.history.selected.as_deref() == Some(hash) || self.history.restoring {
             return;
         }
-        let Some(rev) = self.history.revs.iter().find(|r| r.hash == hash).cloned() else { return };
-        let Some((root, rel)) = self.history.of.clone() else { return };
+        let Some(rev) = self.history.revs.iter().find(|r| r.hash == hash).cloned() else {
+            return;
+        };
+        let Some((root, rel)) = self.history.of.clone() else {
+            return;
+        };
         // Edits made so far belong to the current version, which stays one click away.
         self.flush();
         self.history.selected = Some(rev.hash.clone());
         self.history.preview = None;
         if let Some(g) = &self.git_read {
-            g.send(Job::Show { root, rel, hash: rev.hash, path: rev.path });
+            g.send(Job::Show {
+                root,
+                rel,
+                hash: rev.hash,
+                path: rev.path,
+            });
         }
     }
 
     pub fn version_loaded(&mut self, root: &Path, rel: &str, hash: &str, content: &str) {
-        let ours = self.history.of.as_ref().is_some_and(|(r, n)| r == root && n == rel);
+        let ours = self
+            .history
+            .of
+            .as_ref()
+            .is_some_and(|(r, n)| r == root && n == rel);
         if !ours || self.history.selected.as_deref() != Some(hash) {
             return;
         }
@@ -118,7 +148,11 @@ impl App {
         let Some(i) = sp.ws.index_of(rel) else { return };
         let file = NoteFile::parse(content);
         // Old files without front matter have no title of their own.
-        let title = if file.meta.title.trim().is_empty() { sp.ws.notes[i].title.clone() } else { file.meta.title.clone() };
+        let title = if file.meta.title.trim().is_empty() {
+            sp.ws.notes[i].title.clone()
+        } else {
+            file.meta.title.clone()
+        };
         let body = note::normalize_body(&file.body);
         let mut e = Editor::load(rel, &title, &file.meta.tags, &body);
         resolve_embeds(&sp.ws, &mut e);
@@ -131,30 +165,47 @@ impl App {
         if self.history.restoring {
             return;
         }
-        let (Some(ai), Some(p), Some(rev)) = (self.active, &self.history.preview, self.selected_rev()) else { return };
+        let (Some(ai), Some(p), Some(rev)) =
+            (self.active, &self.history.preview, self.selected_rev())
+        else {
+            return;
+        };
         let (tags, body) = (p.tags.clone(), p.body.text.clone());
         let when = stamp(rev.time);
         self.flush();
         let Some(e) = &self.editor else { return };
         let rel = e.rel.clone();
         let sp = &mut self.spaces[ai];
-        let Some(i) = sp.ws.index_of(&rel) else { return };
+        let Some(i) = sp.ws.index_of(&rel) else {
+            return;
+        };
         let mut meta = sp.ws.notes[i].meta.clone();
         meta.tags = note::normalize_tags(tags);
         meta.updated = note::now_iso();
-        let content = NoteFile { meta, body: note::normalize_body(&body) }.serialize();
+        let content = NoteFile {
+            meta,
+            body: note::normalize_body(&body),
+        }
+        .serialize();
         let message = format!("Restore {rel} to the version from {when}");
         let Some(g) = &self.git else { return };
         // The worker commits what's pending first, so the version being replaced stays in history.
         sp.commit_due = None;
         sp.git.busy += 1;
-        g.send(Job::Restore { root: sp.ws.root.clone(), rel, content, message });
+        g.send(Job::Restore {
+            root: sp.ws.root.clone(),
+            rel,
+            content,
+            message,
+        });
         self.history.restoring = true;
     }
 
     pub fn restored(&mut self, root: &Path, rel: &str, summary: Option<String>, tx: &mut Tx) {
         self.history.restoring = false;
-        let Some(i) = self.spaces.iter().position(|s| s.ws.root == root) else { return };
+        let Some(i) = self.spaces.iter().position(|s| s.ws.root == root) else {
+            return;
+        };
         let sp = &mut self.spaces[i];
         sp.git.error = None;
         sp.git.dirty = sp.commit_due.is_some();

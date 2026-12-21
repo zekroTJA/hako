@@ -250,9 +250,23 @@ impl App {
             main: Main::Editor,
             overlay: Overlay::None,
             lightbox: None,
-            search: SearchUi { query: TextEdit::new(""), hits: Vec::new(), sel: 0, searcher: Searcher::default() },
-            add: AddUi { name: TextEdit::new(""), url: TextEdit::new(""), error: None, busy: false },
-            settings: SettingsUi { remote: TextEdit::new(""), accent: TextEdit::new(""), delay: TextEdit::new("") },
+            search: SearchUi {
+                query: TextEdit::new(""),
+                hits: Vec::new(),
+                sel: 0,
+                searcher: Searcher::default(),
+            },
+            add: AddUi {
+                name: TextEdit::new(""),
+                url: TextEdit::new(""),
+                error: None,
+                busy: false,
+            },
+            settings: SettingsUi {
+                remote: TextEdit::new(""),
+                accent: TextEdit::new(""),
+                delay: TextEdit::new(""),
+            },
             graph: Graph::default(),
             git: None,
             git_read: None,
@@ -272,10 +286,15 @@ impl App {
         let open = app.cfg.open.clone();
         for path in open {
             if let Err(e) = app.open_space(&path) {
-                app.startup_errors.push(format!("Couldn't open {}: {e}", path.display()));
+                app.startup_errors
+                    .push(format!("Couldn't open {}: {e}", path.display()));
             }
         }
-        let active = app.cfg.active.clone().and_then(|p| app.spaces.iter().position(|s| s.ws.root == p));
+        let active = app
+            .cfg
+            .active
+            .clone()
+            .and_then(|p| app.spaces.iter().position(|s| s.ws.root == p));
         if let Some(i) = active.or(if app.spaces.is_empty() { None } else { Some(0) }) {
             app.activate(i, None);
         }
@@ -294,8 +313,11 @@ impl App {
         self.cfg.open = self.spaces.iter().map(|s| s.ws.root.clone()).collect();
         self.cfg.active = self.space().map(|s| s.ws.root.clone());
         for i in 0..self.spaces.len() {
-            let (root, current, expanded) =
-                (self.spaces[i].ws.root.clone(), self.spaces[i].current.clone(), self.spaces[i].expanded.iter().cloned().collect());
+            let (root, current, expanded) = (
+                self.spaces[i].ws.root.clone(),
+                self.spaces[i].current.clone(),
+                self.spaces[i].expanded.iter().cloned().collect(),
+            );
             let w = self.cfg.workspace_mut(&root);
             w.last_note = current;
             w.expanded = expanded;
@@ -306,7 +328,11 @@ impl App {
     }
 
     pub fn toast(&mut self, text: impl Into<String>, error: bool) {
-        self.toast = Some(Toast { text: text.into(), error, until: self.clock + if error { 6.0 } else { 2.5 } });
+        self.toast = Some(Toast {
+            text: text.into(),
+            error,
+            until: self.clock + if error { 6.0 } else { 2.5 },
+        });
     }
 
     /// Opens (or focuses) the workspace at `path`. Returns its index.
@@ -319,7 +345,10 @@ impl App {
         if !wc.name.is_empty() {
             ws.name = wc.name.clone();
         }
-        let current = wc.last_note.filter(|r| ws.index_of(r).is_some()).or_else(|| ws.notes.first().map(|n| n.rel.clone()));
+        let current = wc
+            .last_note
+            .filter(|r| ws.index_of(r).is_some())
+            .or_else(|| ws.notes.first().map(|n| n.rel.clone()));
         self.spaces.push(Space {
             ws,
             current,
@@ -330,8 +359,12 @@ impl App {
         });
         let i = self.spaces.len() - 1;
         if let Some(g) = &self.git {
-            g.send(Job::Ensure { root: path.to_path_buf() });
-            g.send(Job::Inspect { root: path.to_path_buf() });
+            g.send(Job::Ensure {
+                root: path.to_path_buf(),
+            });
+            g.send(Job::Inspect {
+                root: path.to_path_buf(),
+            });
         }
         Ok(i)
     }
@@ -380,7 +413,10 @@ impl App {
         if let Some(sp) = self.space_mut() {
             // Reveal the note's folders in the sidebar.
             let mut acc = String::new();
-            for part in crate::workspace::parent_of(rel).split('/').filter(|p| !p.is_empty()) {
+            for part in crate::workspace::parent_of(rel)
+                .split('/')
+                .filter(|p| !p.is_empty())
+            {
                 acc = crate::workspace::join_rel(&acc, part);
                 sp.expanded.insert(acc.clone());
             }
@@ -449,8 +485,14 @@ impl App {
             return;
         }
         let sp = &mut self.spaces[ai];
-        let Some(i) = sp.ws.index_of(&e.rel) else { return };
-        let title = if with_title && e.title_dirty { e.title.text.clone() } else { sp.ws.notes[i].title.clone() };
+        let Some(i) = sp.ws.index_of(&e.rel) else {
+            return;
+        };
+        let title = if with_title && e.title_dirty {
+            e.title.text.clone()
+        } else {
+            sp.ws.notes[i].title.clone()
+        };
         match sp.ws.save_note(i, &title, &e.tags, &e.body.text) {
             Ok((i, touched)) => {
                 let saved = &sp.ws.notes[i];
@@ -498,7 +540,10 @@ impl App {
         sp.commit_due = None;
         if let Some(g) = &self.git {
             sp.git.busy += 1;
-            g.send(Job::Commit { root: sp.ws.root.clone(), message });
+            g.send(Job::Commit {
+                root: sp.ws.root.clone(),
+                message,
+            });
         }
     }
 
@@ -510,7 +555,9 @@ impl App {
         if let Some(g) = &self.git {
             sp.git.busy += 1;
             sp.next_pull = self.clock + self.cfg.sync_interval.max(1) as f64 * 60.0;
-            g.send(Job::Sync { root: sp.ws.root.clone() });
+            g.send(Job::Sync {
+                root: sp.ws.root.clone(),
+            });
         }
     }
 
@@ -542,7 +589,9 @@ impl App {
             title_blurred = e.title_focused && !title_focused_now;
             e.title_focused = title_focused_now;
         }
-        if title_due.is_some_and(|d| clock >= d) || (title_blurred && self.editor.as_ref().is_some_and(|e| e.title_dirty)) {
+        if title_due.is_some_and(|d| clock >= d)
+            || (title_blurred && self.editor.as_ref().is_some_and(|e| e.title_dirty))
+        {
             self.flush_with(true);
             self.update_title(tx);
             changed = true;
@@ -603,7 +652,11 @@ impl App {
             }
         }
         changed |= self.load_media();
-        if self.media.values().any(|m| matches!(m, Media::Video(p) if p.is_playing())) {
+        if self
+            .media
+            .values()
+            .any(|m| matches!(m, Media::Video(p) if p.is_playing()))
+        {
             tx.wake_after(std::time::Duration::from_millis(33));
             changed = true;
         }
@@ -614,7 +667,11 @@ impl App {
     }
 
     fn drain_git(&mut self, tx: &mut Tx) -> bool {
-        let outcomes: Vec<Outcome> = [&self.git, &self.git_read].into_iter().flatten().flat_map(|g| g.outcomes.try_iter()).collect();
+        let outcomes: Vec<Outcome> = [&self.git, &self.git_read]
+            .into_iter()
+            .flatten()
+            .flat_map(|g| g.outcomes.try_iter())
+            .collect();
         if outcomes.is_empty() {
             return false;
         }
@@ -641,7 +698,12 @@ impl App {
                     self.commit_now(i, "Start notes".to_owned());
                 }
             }
-            Outcome::Inspected { root, remote, last, dirty } => {
+            Outcome::Inspected {
+                root,
+                remote,
+                last,
+                dirty,
+            } => {
                 if let Some(i) = self.space_index(&root) {
                     let sp = &mut self.spaces[i];
                     sp.git.remote = remote;
@@ -669,7 +731,11 @@ impl App {
                     }
                 }
             }
-            Outcome::Synced { root, pulled, pushed } => {
+            Outcome::Synced {
+                root,
+                pulled,
+                pushed,
+            } => {
                 busy_done(self, &root);
                 if let Some(i) = self.space_index(&root) {
                     self.spaces[i].git.error = None;
@@ -707,7 +773,12 @@ impl App {
                 }
             }
             Outcome::History { root, rel, revs } => self.history_loaded(&root, &rel, Ok(revs)),
-            Outcome::Version { root, rel, hash, content } => self.version_loaded(&root, &rel, &hash, &content),
+            Outcome::Version {
+                root,
+                rel,
+                hash,
+                content,
+            } => self.version_loaded(&root, &rel, &hash, &content),
             Outcome::Restored { root, rel, summary } => {
                 busy_done(self, &root);
                 self.restored(&root, &rel, summary, tx);
@@ -807,8 +878,13 @@ impl App {
     fn load_media(&mut self) -> bool {
         let Some(e) = &self.editor else { return false };
         let shown = [Some(e), self.history.preview.as_ref()];
-        let mut wanted: Vec<PathBuf> =
-            shown.iter().flatten().flat_map(|e| e.embeds.values().flatten()).filter(|p| !self.media.contains_key(*p)).cloned().collect();
+        let mut wanted: Vec<PathBuf> = shown
+            .iter()
+            .flatten()
+            .flat_map(|e| e.embeds.values().flatten())
+            .filter(|p| !self.media.contains_key(*p))
+            .cloned()
+            .collect();
         wanted.dedup();
         if wanted.is_empty() {
             return false;
@@ -831,7 +907,12 @@ impl App {
         }
         // Keep memory bounded: forget media no open note uses once there's a lot of it.
         if self.media.len() > 64 {
-            let keep: Vec<PathBuf> = shown.iter().flatten().flat_map(|e| e.embeds.values().flatten()).cloned().collect();
+            let keep: Vec<PathBuf> = shown
+                .iter()
+                .flatten()
+                .flat_map(|e| e.embeds.values().flatten())
+                .cloned()
+                .collect();
             self.media.retain(|p, _| keep.contains(p));
         }
         true
@@ -846,7 +927,10 @@ impl App {
         let line_start = text[..a].rfind('\n').map_or(0, |i| i + 1);
         let before = &text[line_start..a];
         let found = if a == b && e.body.focused {
-            before.rfind("[[").filter(|&i| !before[i + 2..].contains("]]") && !before[i + 2..].contains('|')).map(|i| line_start + i + 2)
+            before
+                .rfind("[[")
+                .filter(|&i| !before[i + 2..].contains("]]") && !before[i + 2..].contains('|'))
+                .map(|i| line_start + i + 2)
         } else {
             None
         };
@@ -861,8 +945,17 @@ impl App {
         // Title matches first; this is for linking, not full-text search.
         hits.sort_by_key(|h| std::cmp::Reverse((h.title_hits.len() > 0 || query.is_empty()) as u8));
         let hits: Vec<usize> = hits.into_iter().take(8).map(|h| h.note).collect();
-        let sel = e.complete.as_ref().filter(|c| c.start == start).map_or(0, |c| c.sel.min(hits.len().saturating_sub(1)));
-        e.complete = Some(Complete { start, query, hits, sel });
+        let sel = e
+            .complete
+            .as_ref()
+            .filter(|c| c.start == start)
+            .map_or(0, |c| c.sel.min(hits.len().saturating_sub(1)));
+        e.complete = Some(Complete {
+            start,
+            query,
+            hits,
+            sel,
+        });
     }
 
     /// Finishes the `[[` link with note `note` (or the typed text when `None`).
@@ -894,7 +987,10 @@ impl App {
         }
         for sp in &self.spaces {
             if sp.git.dirty || sp.commit_due.is_some() {
-                let _ = git::Worker::run_now(&Job::Commit { root: sp.ws.root.clone(), message: String::new() });
+                let _ = git::Worker::run_now(&Job::Commit {
+                    root: sp.ws.root.clone(),
+                    message: String::new(),
+                });
             }
         }
     }
