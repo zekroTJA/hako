@@ -522,7 +522,7 @@ impl App {
         let mut edit = TextEdit::new(initial);
         edit.set_selection(0, edit.text.len());
         edit.focused = true;
-        self.overlay = Overlay::Prompt { kind, edit };
+        self.overlay = Overlay::Prompt { kind, edit: Box::new(edit) };
         tx.focus("prompt-input", false);
     }
 

@@ -144,7 +144,7 @@ pub enum Overlay {
     Settings,
     Add { mode: AddMode },
     Confirm(Confirm),
-    Prompt { kind: PromptKind, edit: TextEdit },
+    Prompt { kind: PromptKind, edit: Box<TextEdit> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -939,7 +939,7 @@ impl App {
         let mut hits = self.search.searcher.search(ws, &query, 40);
         hits.retain(|h| ws.notes[h.note].rel != e.rel);
         // Title matches first; this is for linking, not full-text search.
-        hits.sort_by_key(|h| std::cmp::Reverse((h.title_hits.len() > 0 || query.is_empty()) as u8));
+        hits.sort_by_key(|h| std::cmp::Reverse((!h.title_hits.is_empty() || query.is_empty()) as u8));
         let hits: Vec<usize> = hits.into_iter().take(8).map(|h| h.note).collect();
         let sel = e
             .complete

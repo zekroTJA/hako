@@ -568,6 +568,58 @@ pub fn repo_name(url: &str) -> String {
     if name.is_empty() { "notes".to_owned() } else { name.to_owned() }
 }
 
+/// The commits that changed `rel`, newest first, following it across renames. Empty when the
+/// folder isn't a repository yet or the note was never committed.
+pub fn history(root: &Path, rel: &str) -> Result<Vec<Revision>, String> {
+    if !is_repo(root) || !has_commits(root) {
+        return Ok(Vec::new());
+    }
+    let mut c = git(root);
+    c.args([
+        "-c",
+        "core.quotepath=off",
+        "log",
+        "--follow",
+        "--format=%x1e%H%x1f%ct%x1f%s",
+        "--name-only",
+        "--",
+        rel,
+    ]);
+    Ok(parse_log(&ok(c)?))
+}
+
+/// Parses `git log --format=%x1e%H%x1f%ct%x1f%s --name-only` output.
+fn parse_log(out: &str) -> Vec<Revision> {
+    out.split('\u{1e}')
+        .filter_map(|rec| {
+            let mut lines = rec.lines().map(str::trim).filter(|l| !l.is_empty());
+            let mut head = lines.next()?.split('\u{1f}');
+            let hash = head.next()?.to_owned();
+            let time = head.next()?.parse().ok()?;
+            let subject = head.next().unwrap_or("").to_owned();
+            let path = lines.next()?.to_owned();
+            Some(Revision {
+                hash,
+                time,
+                subject,
+                path,
+            })
+        })
+        .collect()
+}
+
+/// The contents of `path` at commit `hash`.
+pub fn show(root: &Path, hash: &str, path: &str) -> Result<String, String> {
+    let mut c = git(root);
+    c.args(["show", &format!("{hash}:{path}")]);
+    let out = output(c)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(first_lines(&String::from_utf8_lossy(&out.stderr)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,57 +715,5 @@ mod tests {
             auto_message(&["a.md".into(), "b.md".into(), "c.md".into()]),
             "Update a.md, b.md and 1 more"
         );
-    }
-}
-
-/// The commits that changed `rel`, newest first, following it across renames. Empty when the
-/// folder isn't a repository yet or the note was never committed.
-pub fn history(root: &Path, rel: &str) -> Result<Vec<Revision>, String> {
-    if !is_repo(root) || !has_commits(root) {
-        return Ok(Vec::new());
-    }
-    let mut c = git(root);
-    c.args([
-        "-c",
-        "core.quotepath=off",
-        "log",
-        "--follow",
-        "--format=%x1e%H%x1f%ct%x1f%s",
-        "--name-only",
-        "--",
-        rel,
-    ]);
-    Ok(parse_log(&ok(c)?))
-}
-
-/// Parses `git log --format=%x1e%H%x1f%ct%x1f%s --name-only` output.
-fn parse_log(out: &str) -> Vec<Revision> {
-    out.split('\u{1e}')
-        .filter_map(|rec| {
-            let mut lines = rec.lines().map(str::trim).filter(|l| !l.is_empty());
-            let mut head = lines.next()?.split('\u{1f}');
-            let hash = head.next()?.to_owned();
-            let time = head.next()?.parse().ok()?;
-            let subject = head.next().unwrap_or("").to_owned();
-            let path = lines.next()?.to_owned();
-            Some(Revision {
-                hash,
-                time,
-                subject,
-                path,
-            })
-        })
-        .collect()
-}
-
-/// The contents of `path` at commit `hash`.
-pub fn show(root: &Path, hash: &str, path: &str) -> Result<String, String> {
-    let mut c = git(root);
-    c.args(["show", &format!("{hash}:{path}")]);
-    let out = output(c)?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(first_lines(&String::from_utf8_lossy(&out.stderr)))
     }
 }

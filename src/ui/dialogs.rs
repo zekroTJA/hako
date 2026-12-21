@@ -509,7 +509,7 @@ pub fn prompt(t: &Theme, kind: &PromptKind, edit: &TextEdit) -> El {
         .caret(t.accent, t.selected)
         .placeholder(placeholder, t.faint)
         .on_edit_opt(|s: &mut App| match &mut s.overlay {
-            Overlay::Prompt { edit, .. } => Some(edit),
+            Overlay::Prompt { edit, .. } => Some(&mut **edit),
             _ => None,
         })
         .on_submit(|s: &mut App, tx: &mut Tx| s.submit_prompt(tx));

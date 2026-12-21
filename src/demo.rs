@@ -1,12 +1,15 @@
 //! Named scenes for headless snapshots (`--scene demo`): a sample workspace in a temp folder.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::app::{AddMode, App, Main, Overlay};
 use crate::config::{Config, ThemeMode};
 
-pub const SCENES: &[(&str, fn(&mut App))] = &[
+/// A scene's name and the function that sets it up.
+pub type Scene = (&'static str, fn(&mut App));
+
+pub const SCENES: &[Scene] = &[
     ("demo", |s| demo(s, false)),
     ("dark", |s| {
         demo(s, false);
@@ -128,7 +131,7 @@ fn dir(name: &str) -> PathBuf {
     std::env::temp_dir().join("hako-demo").join(name)
 }
 
-fn write(root: &PathBuf, rel: &str, title: &str, tags: &[&str], body: &str) {
+fn write(root: &Path, rel: &str, title: &str, tags: &[&str], body: &str) {
     let mut n = crate::note::NoteFile::new(title);
     n.meta.tags = tags.iter().map(|t| (*t).to_owned()).collect();
     n.meta.created = "2026-12-01T09:00:00Z".into();

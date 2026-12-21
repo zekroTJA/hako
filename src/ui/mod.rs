@@ -428,10 +428,10 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
                 .child(icon(&icons::FOLDER, 15.0).color(t.muted))
                 .child(text(name).font(t.ui()).color(t.text.alpha(0.85)).truncate())
                 .on_press(move |s: &mut App| {
-                    if let Some(sp) = s.space_mut() {
-                        if !sp.expanded.remove(&f1) {
-                            sp.expanded.insert(f1.clone());
-                        }
+                    if let Some(sp) = s.space_mut()
+                        && !sp.expanded.remove(&f1)
+                    {
+                        sp.expanded.insert(f1.clone());
                     }
                     s.save_config();
                 })

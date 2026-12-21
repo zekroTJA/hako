@@ -422,12 +422,7 @@ fn code_block_decor(cx: &mut Ctx, r: Range<usize>, lang: Option<String>, syntax:
         let code = &text[content_start..content_end];
         let lang = lang.filter(|l| !l.is_empty());
         let ranges = Highlighter::builtin().highlight(lang.as_deref(), code);
-        cx.d.spans.extend(
-            syntax
-                .spans(&ranges, content_start)
-                .into_iter()
-                .map(Span::from),
-        );
+        cx.d.spans.extend(syntax.spans(&ranges, content_start));
     }
 }
 
