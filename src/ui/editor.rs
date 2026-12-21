@@ -10,6 +10,7 @@ use rune::{
     row, spacer, text, text_input,
 };
 use rune_kit::syntax::SyntaxTheme;
+use rune_kit::ScrollBar;
 
 use crate::app::{App, Editor, Media};
 use crate::live::{self, Decor, Face, Widget};
@@ -77,6 +78,8 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
             })
             .on_drop_hover(|s: &mut App, over, _| s.drop_hover = over);
     }
+    // Always shown while the note overflows, rather than only while scrolling.
+    let scroller = scroller.scroll_bar_styled(rune_kit::ScrollBarStyle::from_kit(&t.kit).always_visible());
     let mut pane = col().key("main").grow(1.0).h_full().min_w(0.0).child(top);
     if let Some(b) = version_banner(s, t) {
         pane = pane.child(b);

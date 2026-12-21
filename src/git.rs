@@ -315,6 +315,22 @@ fn ok(c: Command) -> Result<String, String> {
     }
 }
 
+/// Runs a network command, retrying once when the server turned its credentials away. A
+/// credential helper can hand out a stored OAuth token that has since expired (Git Credential
+/// Manager's generic provider doesn't check); git then erases it, and the retry gets a fresh
+/// one from the refresh token. Without this the first sync after a while always failed.
+fn ok_net(make: impl Fn() -> Command) -> Result<String, String> {
+    match ok(make()) {
+        Err(e) if auth_failed(&e) => ok(make()),
+        r => r,
+    }
+}
+
+fn auth_failed(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    e.contains("authentication failed") || e.contains("failed to authenticate")
+}
+
 /// The lines of git's stderr worth showing: its warnings (line endings and
 /// the like) are noise next to the actual error.
 fn first_lines(s: &str) -> String {
@@ -473,26 +489,28 @@ pub fn sync(root: &Path) -> Result<(bool, bool), String> {
         return Err("No remote repository is set for this workspace".to_owned());
     }
     let branch = branch(root)?;
-    let mut fetch = git(root);
-    fetch.args(["fetch", "-q", "origin"]);
-    ok(fetch)?;
-    let mut ls = git(root);
-    ls.args(["ls-remote", "--heads", "origin", &branch]);
-    let remote_has_branch = !ok(ls)?.is_empty();
+    ok_net(|| {
+        let mut c = git(root);
+        c.args(["fetch", "-q", "origin"]);
+        c
+    })?;
+    let remote_has_branch = !ok_net(|| {
+        let mut c = git(root);
+        c.args(["ls-remote", "--heads", "origin", &branch]);
+        c
+    })?
+    .is_empty();
     let mut pulled = false;
     if remote_has_branch {
         if has_commits(root) {
             let before = head(root);
-            let mut pull = git(root);
-            pull.args(identity_args(root)).args([
-                "pull",
-                "-q",
-                "--rebase",
-                "--autostash",
-                "origin",
-                &branch,
-            ]);
-            if let Err(e) = ok(pull) {
+            let pull = ok_net(|| {
+                let mut c = git(root);
+                c.args(identity_args(root))
+                    .args(["pull", "-q", "--rebase", "--autostash", "origin", &branch]);
+                c
+            });
+            if let Err(e) = pull {
                 let mut abort = git(root);
                 abort.args(["rebase", "--abort"]);
                 let _ = ok(abort);
@@ -520,9 +538,11 @@ pub fn sync(root: &Path) -> Result<(bool, bool), String> {
             true
         };
         if ahead {
-            let mut push = git(root);
-            push.args(["push", "-q", "-u", "origin", &branch]);
-            ok(push)?;
+            ok_net(|| {
+                let mut c = git(root);
+                c.args(["push", "-q", "-u", "origin", &branch]);
+                c
+            })?;
             pushed = true;
         }
     }
@@ -551,9 +571,12 @@ pub fn clone(url: &str, dest: &Path) -> Result<(), String> {
     }
     let parent = dest.parent().ok_or("invalid destination")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let mut c = git(parent);
-    c.arg("clone").arg("-q").arg(url).arg(dest);
-    ok(c).map(|_| ())
+    ok_net(|| {
+        let mut c = git(parent);
+        c.arg("clone").arg("-q").arg(url).arg(dest);
+        c
+    })
+    .map(|_| ())
 }
 
 /// A folder name for a clone of `url` (`git@host:me/notes.git` → `notes`).
@@ -705,6 +728,14 @@ mod tests {
         assert_eq!(sync(&b).unwrap(), (false, true));
         assert_eq!(sync(a.path()).unwrap(), (true, false));
         assert!(a.path().join("two.md").exists());
+    }
+
+    #[test]
+    fn recognises_rejected_credentials() {
+        assert!(auth_failed(
+            "remote: Failed to authenticate user\nfatal: Authentication failed for 'https://example.com/me/notes.git/'"
+        ));
+        assert!(!auth_failed("fatal: unable to access 'https://example.com/': Could not resolve host"));
     }
 
     #[test]
