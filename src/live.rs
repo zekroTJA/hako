@@ -246,6 +246,11 @@ pub fn decorate(text: &str, sel: Option<(usize, usize)>, raw: bool, st: &Style, 
 fn heading(cx: &mut Ctx, r: Range<usize>, level: HeadingLevel) {
     let level = level as u8;
     let text = &cx.text[r.clone()];
+    // Only `#` headings. A line underlined with `=` or `-` (a setext heading) stays plain text:
+    // a stray `-` under a line shouldn't turn it into a heading.
+    if !text.trim_start_matches([' ', '\t']).starts_with('#') {
+        return;
+    }
     let end = r.start + text.trim_end_matches(['\n', '\r']).len();
     let size = if cx.raw { cx.st.body_size } else { heading_size(level, cx.st.body_size) };
     cx.d.spans.push(Span::new(r.start, end).size(size).weight(if level <= 2 { 680.0 } else { 640.0 }));
@@ -495,6 +500,17 @@ mod tests {
     fn deco(text: &str, sel: Option<(usize, usize)>) -> Decor {
         let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
         decorate(text, sel, false, &st(), &syntax, &|t| t == "Known")
+    }
+
+    #[test]
+    fn only_hash_lines_are_headings() {
+        for text in ["foo\n-\n", "foo\n- \n", "foo\n---\n", "foo\n=\n", "foo\n===\n"] {
+            let d = deco(text, None);
+            assert!(d.spans.is_empty() && d.concealed.is_empty(), "{text:?} was styled: {:?}", d.spans);
+        }
+        let d = deco("# foo\n", None);
+        assert!(!d.spans.is_empty());
+        assert_eq!(concealed_text("# foo\n", &d), "foo\n");
     }
 
     #[test]
