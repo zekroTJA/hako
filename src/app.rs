@@ -46,10 +46,6 @@ pub struct Space {
 }
 
 impl Space {
-    pub fn root(&self) -> &Path {
-        &self.ws.root
-    }
-
     pub fn name(&self) -> &str {
         &self.ws.name
     }

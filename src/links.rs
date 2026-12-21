@@ -16,19 +16,6 @@ pub struct WikiLink {
     pub embed: bool,
 }
 
-impl WikiLink {
-    /// What the link shows when rendered: its alias, else its target (and heading).
-    pub fn label(&self) -> String {
-        if let Some(a) = &self.alias {
-            return a.clone();
-        }
-        match &self.heading {
-            Some(h) => format!("{} › {}", self.target, h),
-            None => self.target.clone(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct MdLink {
     /// `[text](url)` including a leading `!` for an image.

@@ -77,7 +77,6 @@ impl Theme {
 
     pub fn live_style(&self) -> live::Style {
         live::Style {
-            text: self.text,
             muted: self.muted,
             faint: self.faint,
             accent: self.accent,

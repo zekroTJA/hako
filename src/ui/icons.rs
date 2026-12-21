@@ -98,16 +98,6 @@ icon!(
     r#"<path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>"#
 );
 icon!(
-    MORE,
-    "hako-more",
-    r#"<circle cx="3.75" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.25" cy="8" r="1.1" fill="currentColor"/>"#
-);
-icon!(
-    CLOUD,
-    "hako-cloud",
-    r#"<path d="M4.6 12.25H11.6A2.65 2.65 0 0 0 11.9 6.97A4 4 0 0 0 4.2 6.6A2.85 2.85 0 0 0 4.6 12.25Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#
-);
-icon!(
     BACK,
     "hako-back",
     r#"<path d="M9.75 4.5L6.25 8L9.75 11.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#

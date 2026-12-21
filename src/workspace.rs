@@ -21,7 +21,6 @@ pub struct NoteEntry {
     pub title: String,
     pub tags: Vec<String>,
     pub body: String,
-    pub created: String,
     pub updated: String,
     /// The parsed front matter as read, so saving keeps keys Hako doesn't use.
     pub meta: note::Meta,
@@ -628,7 +627,6 @@ fn entry_from(rel: String, mut file: NoteFile) -> NoteEntry {
         rel,
         title,
         tags: file.meta.tags.clone(),
-        created: file.meta.created.clone(),
         updated: file.meta.updated.clone(),
         link_targets,
         body: file.body,

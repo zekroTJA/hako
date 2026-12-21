@@ -10,7 +10,7 @@ pub mod search;
 
 use std::path::Path;
 
-use rune::{Cursor, Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
+use rune::{Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 
 use crate::actions::NoteDrag;
 use crate::app::{AddMode, App, Main, Overlay, PromptKind};
@@ -718,8 +718,4 @@ pub fn path_label(p: &Path) -> String {
         }
     }
     s
-}
-
-pub fn cursor_pointer(e: El) -> El {
-    e.cursor(Cursor::Pointer)
 }

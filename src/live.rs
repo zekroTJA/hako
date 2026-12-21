@@ -15,7 +15,6 @@ use crate::links;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Style {
-    pub text: Color,
     pub muted: Color,
     pub faint: Color,
     pub accent: Color,
@@ -728,7 +727,6 @@ mod tests {
 
     fn st() -> Style {
         Style {
-            text: Color::BLACK,
             muted: Color::BLACK,
             faint: Color::BLACK,
             accent: Color::BLACK,
