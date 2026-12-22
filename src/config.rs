@@ -57,6 +57,8 @@ pub struct Config {
     pub sync_interval: u32,
     /// Open notes in the raw markdown editor instead of live preview.
     pub raw_editor: bool,
+    /// Where new and cloned workspaces go; `None` is `~/Documents/Hako`.
+    pub workspace_dir: Option<PathBuf>,
     pub sidebar_open: bool,
     pub sidebar_width: f32,
     /// The version history panel is shown beside the editor.
@@ -78,6 +80,7 @@ impl Default for Config {
             auto_commit_delay: 300,
             sync_interval: 5,
             raw_editor: false,
+            workspace_dir: None,
             sidebar_open: true,
             sidebar_width: 248.0,
             history_open: false,
@@ -193,7 +196,15 @@ impl Config {
         self.workspaces.last_mut().expect("pushed")
     }
 
-    /// Where new workspaces (and clones) go by default: `~/Documents/Hako`.
+    /// Where new workspaces (and clones) go: the chosen folder, else [`Config::default_parent`].
+    pub fn workspace_parent(&self) -> PathBuf {
+        self.workspace_dir
+            .clone()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(Self::default_parent)
+    }
+
+    /// The built-in place for new workspaces: `~/Documents/Hako`.
     pub fn default_parent() -> PathBuf {
         dirs::document_dir()
             .or_else(dirs::home_dir)
@@ -224,6 +235,18 @@ mod tests {
         assert!(c.workspaces[0].auto_sync);
         assert_eq!(parse_hex("#7c6cf0"), Some([0x7c, 0x6c, 0xf0]));
         assert_eq!(parse_hex("nope"), None);
+        assert_eq!(c.workspace_parent(), Config::default_parent());
+    }
+
+    #[test]
+    fn workspace_dir_overrides_the_default_parent() {
+        let mut c = Config {
+            workspace_dir: Some(PathBuf::from("/data/notes")),
+            ..Config::default()
+        };
+        assert_eq!(c.workspace_parent(), PathBuf::from("/data/notes"));
+        c.workspace_dir = Some(PathBuf::new());
+        assert_eq!(c.workspace_parent(), Config::default_parent());
     }
 
     #[test]

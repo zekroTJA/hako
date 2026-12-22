@@ -4,7 +4,7 @@ use rune::{El, TextEdit, Tx, col, el, row, spacer, text, text_input};
 use rune_kit::{SegmentedControl, Switch};
 
 use crate::app::{AddMode, App, Confirm, Overlay, PromptKind};
-use crate::config::{ACCENTS, Config, ThemeMode, WorkspaceSettings};
+use crate::config::{ACCENTS, ThemeMode, WorkspaceSettings};
 use crate::theme::Theme;
 use crate::ui::{button, card, path_label};
 
@@ -179,6 +179,16 @@ pub fn settings(s: &App, t: &Theme) -> El {
             "Raw markdown",
             "Show every markdown character instead of the live preview (Ctrl+E).",
             raw,
+        ))
+        .child(section(t, "Workspaces"))
+        .child(setting(
+            t,
+            "Default location",
+            &format!(
+                "New and cloned workspaces go in {}.",
+                path_label(&s.cfg.workspace_parent())
+            ),
+            workspace_dir(s, t),
         ));
     if let Some(sp) = s.space() {
         let root = sp.ws.root.clone();
@@ -214,6 +224,20 @@ pub fn settings(s: &App, t: &Theme) -> El {
         .child(body)
         .scroll(rune::ScrollSpec::default());
     card(t, "settings", 560.0).child(scroll)
+}
+
+/// The buttons that pick (or reset) the folder new workspaces go into.
+fn workspace_dir(s: &App, t: &Theme) -> El {
+    let mut r = row().gap(8.0).items_center();
+    if s.cfg.workspace_dir.is_some() {
+        r = r.child(button(t, "workspace-dir-reset", "Reset", false, |s: &mut App, _| {
+            s.cfg.workspace_dir = None;
+            s.save_config();
+        }));
+    }
+    r.child(button(t, "workspace-dir", "Choose…", false, |s: &mut App, tx| {
+        s.pick_workspace_dir(tx)
+    }))
 }
 
 /// Where a workspace lives and where its settings are kept.
@@ -366,7 +390,7 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
         s.open_add(if i == 0 { AddMode::Create } else { AddMode::Clone }, tx)
     })
     .build(k);
-    let parent = Config::default_parent();
+    let parent = s.cfg.workspace_parent();
     let mut body = col()
         .key("add-body")
         .w_full()

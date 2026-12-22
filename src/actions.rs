@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use rune::{FileDialogOptions, PointerPress, PopupItem, PopupMenu, TextEdit, Tx};
 
 use crate::app::{AddMode, App, Confirm, Main, Overlay, PromptKind};
-use crate::config::Config;
 use crate::git::{self, Job};
 use crate::live::{LinkKind, MEDIA_EXTS};
 use crate::workspace::{self, relative_url};
@@ -622,6 +621,23 @@ impl App {
         });
     }
 
+    /// Asks for the folder new and cloned workspaces go into.
+    pub fn pick_workspace_dir(&mut self, tx: &mut Tx) {
+        let opts = FileDialogOptions {
+            title: "Choose where new workspaces go".into(),
+            directory: Some(self.cfg.workspace_parent()).filter(|p| p.is_dir()),
+            ..Default::default()
+        };
+        tx.open_folder(opts, |s: &mut App, result, _: &mut Tx| match result {
+            Ok(Some(path)) => {
+                s.cfg.workspace_dir = Some(path);
+                s.save_config();
+            }
+            Ok(None) => {}
+            Err(e) => s.toast(format!("Couldn't open the folder dialog: {e}"), true),
+        });
+    }
+
     pub fn add_space(&mut self, path: &Path, tx: &mut Tx) {
         match self.open_space(path) {
             Ok(i) => {
@@ -643,7 +659,7 @@ impl App {
             .chars()
             .map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c })
             .collect();
-        let path = Config::default_parent().join(safe.trim());
+        let path = self.cfg.workspace_parent().join(safe.trim());
         if path.exists()
             && std::fs::read_dir(&path)
                 .map(|mut d| d.next().is_some())
@@ -677,7 +693,7 @@ impl App {
         }
         let name = self.add.name.text.trim();
         let folder = if name.is_empty() { git::repo_name(&url) } else { name.to_owned() };
-        let dest = Config::default_parent().join(folder);
+        let dest = self.cfg.workspace_parent().join(folder);
         if let Some(i) = self.spaces.iter().position(|s| s.ws.root == dest) {
             self.add.error = Some(format!("{} is already open", self.spaces[i].name()));
             return;
