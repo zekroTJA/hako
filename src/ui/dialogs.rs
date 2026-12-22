@@ -548,15 +548,18 @@ pub fn space_settings(s: &App, t: &Theme, root: &std::path::Path) -> Option<El> 
 
 pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
     let k = &t.kit;
+    const MODES: [AddMode; 3] = [AddMode::Create, AddMode::Clone, AddMode::Open];
     let tabs = SegmentedControl::new(
-        &["Create new", "Clone remote"],
-        Some(if mode == AddMode::Create { 0 } else { 1 }),
+        &["Create new", "Clone remote", "Open folder"],
+        MODES.iter().position(|m| *m == mode),
     )
     .key("add-mode")
+    .segment_key(0, "add-mode-create")
+    .segment_key(1, "add-mode-clone")
+    .segment_key(2, "add-mode-open")
     .label("How to add")
-    .on_pick(|s: &mut App, i: usize, tx: &mut Tx| {
-        s.open_add(if i == 0 { AddMode::Create } else { AddMode::Clone }, tx)
-    })
+    .on_pick(|s: &mut App, i: usize, tx: &mut Tx| s.open_add(MODES[i], tx))
+    .width(None)
     .build(k);
     let parent = s.cfg.workspace_parent();
     let mut body = col()
@@ -628,7 +631,31 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
                     .wrap(),
                 );
         }
+        AddMode::Open => {
+            body = body.child(
+                text(
+                    "Use a folder of markdown notes you already have. Hako sets up git in it \
+                     if it isn't a repository yet.",
+                )
+                .font(t.small())
+                .color(t.muted)
+                .wrap(),
+            );
+        }
     }
+    let auto_commit = Switch::new(s.add.auto_commit)
+        .key("add-auto-commit")
+        .label("Commit automatically")
+        .hide_label()
+        .on_toggle(|s: &mut App| s.add.auto_commit = !s.add.auto_commit)
+        .build(k);
+    body = body.child(setting(
+        t,
+        "Commit automatically",
+        "Commit changes to git after you stop editing. You can change this later in the \
+         workspace's settings.",
+        auto_commit,
+    ));
     if let Some(err) = &s.add.error {
         body = body.child(text(err.clone()).font(t.small()).color(t.danger).wrap());
     }
@@ -640,6 +667,9 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
         (AddMode::Clone, false) => {
             button(t, "add-go", "Clone", true, |s: &mut App, _| s.clone_space())
         }
+        (AddMode::Open, false) => button(t, "add-open", "Choose folder…", true, |s: &mut App, tx| {
+            s.pick_folder(tx)
+        }),
     };
     body = body.child(
         row()
@@ -647,13 +677,6 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
             .mt(6.0)
             .gap(8.0)
             .items_center()
-            .child(button(
-                t,
-                "add-open",
-                "Open existing folder…",
-                false,
-                |s: &mut App, tx| s.pick_folder(tx),
-            ))
             .child(spacer())
             .child(action),
     );

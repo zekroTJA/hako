@@ -277,7 +277,7 @@ fn rail(s: &App, t: &Theme) -> El {
                     |s: &mut App, picked, tx: &mut Tx| match picked {
                         Some("create") => s.open_add(AddMode::Create, tx),
                         Some("clone") => s.open_add(AddMode::Clone, tx),
-                        Some("open") => s.pick_folder(tx),
+                        Some("open") => s.open_add(AddMode::Open, tx),
                         _ => {}
                     },
                 );
@@ -658,7 +658,7 @@ fn welcome(s: &App, t: &Theme) -> El {
                     "welcome-open",
                     "Open folder…",
                     false,
-                    |s: &mut App, tx| s.pick_folder(tx),
+                    |s: &mut App, tx| s.open_add(AddMode::Open, tx),
                 ))
                 .child(button(
                     t,

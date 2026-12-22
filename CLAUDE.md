@@ -105,7 +105,9 @@ Useful element keys:
 - `note-body` is the editor.
 - `bl-<rel path>` is a linked-mention card.
 - `sb-scroll` is the sidebar body.
-- `welcome-open` and `add-open` are the "Open folder" buttons.
+- `welcome-open` opens the add-workspace dialog on its "Open folder" tab; `add-open` ("Choose folder…") then
+  asks for the folder (answer it with `file-dialog`). The dialog's tabs are `add-mode-create`, `add-mode-clone`
+  and `add-mode-open`, and `add-auto-commit` is its "Commit automatically" switch.
 - `toggle-history` opens the history panel; `rev-current` and `rev-<first 10 hash chars>` are its
   entries; `history-restore`, `history-back` and `history-diff` (shows what the version changed) are the preview banner's buttons.
 - `embed-<n>` is the note's n-th embed (images and `---` rules count). An image's buttons show

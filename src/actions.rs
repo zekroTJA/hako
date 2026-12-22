@@ -601,15 +601,26 @@ impl App {
     }
 
     pub fn open_add(&mut self, mode: AddMode, tx: &mut Tx) {
+        // Switching tabs keeps the choices made so far.
+        if !matches!(self.overlay, Overlay::Add { .. }) {
+            self.add.auto_commit = true;
+        }
         self.add.error = None;
         self.add.busy = false;
         self.add.name = TextEdit::new("");
         self.add.url = TextEdit::new("");
         self.overlay = Overlay::Add { mode };
-        tx.focus(
-            if mode == AddMode::Clone { "add-url" } else { "add-name" },
-            false,
-        );
+        match mode {
+            AddMode::Create => tx.focus("add-name", false),
+            AddMode::Clone => tx.focus("add-url", false),
+            AddMode::Open => {}
+        }
+    }
+
+    /// Applies what the add-workspace dialog asked for to the workspace just added at `root`.
+    pub fn apply_add_choices(&mut self, root: &Path) {
+        let auto = self.add.auto_commit;
+        self.update_space_settings(root, |w| w.auto_commit = auto);
     }
 
     /// A workspace from an existing folder chosen in the system dialog.
@@ -687,6 +698,7 @@ impl App {
     pub fn add_space(&mut self, path: &Path, tx: &mut Tx) {
         match self.open_space(path) {
             Ok(i) => {
+                self.apply_add_choices(path);
                 self.overlay = Overlay::None;
                 self.activate(i, Some(tx));
                 self.save_config();
@@ -721,6 +733,7 @@ impl App {
         let welcome = welcome_note();
         match self.open_space(&path) {
             Ok(i) => {
+                self.apply_add_choices(&path);
                 let _ = self.spaces[i].ws.create_note("", "Welcome", welcome);
                 self.spaces[i].current = self.spaces[i].ws.notes.first().map(|n| n.rel.clone());
                 self.overlay = Overlay::None;

@@ -146,6 +146,7 @@ pub enum PromptKind {
 pub enum AddMode {
     Create,
     Clone,
+    Open,
 }
 
 pub enum Overlay {
@@ -183,6 +184,8 @@ pub struct AddUi {
     pub url: TextEdit,
     pub error: Option<String>,
     pub busy: bool,
+    /// "Commit automatically" for the workspace being added.
+    pub auto_commit: bool,
 }
 
 pub struct SettingsUi {
@@ -284,6 +287,7 @@ impl App {
                 url: TextEdit::new(""),
                 error: None,
                 busy: false,
+                auto_commit: true,
             },
             settings: SettingsUi {
                 remote: TextEdit::new(""),
@@ -767,7 +771,10 @@ impl App {
         };
         match o {
             Outcome::Ensured { root, created } => {
-                if created && let Some(i) = self.space_index(&root) {
+                if created
+                    && let Some(i) = self.space_index(&root)
+                    && self.spaces[i].settings.auto_commit
+                {
                     // A fresh repository: record what's already there.
                     self.commit_now(i, "Start notes".to_owned());
                 }
@@ -837,6 +844,7 @@ impl App {
                 self.add.busy = false;
                 match self.open_space(&dest) {
                     Ok(i) => {
+                        self.apply_add_choices(&dest);
                         self.overlay = Overlay::None;
                         self.activate(i, Some(tx));
                         self.save_config();
