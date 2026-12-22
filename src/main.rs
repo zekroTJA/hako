@@ -168,6 +168,9 @@ fn main() {
         ..AppSpec::new("Hako", (1180.0, 760.0), init, ui::view)
     };
     rune::App::new(spec)
+        // macOS: a standard titled window, so the traffic lights sit in their own bar instead
+        // of over the workspace rail. Other platforms keep their native frame either way.
+        .chrome(rune::Chrome { full_size_content: false, ..rune::Chrome::DEFAULT })
         .color_scheme(scheme)
         .on_key_capture(on_key)
         .on_modifiers(on_mods)
