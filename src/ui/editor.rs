@@ -530,6 +530,9 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         .key("note-body")
         .label("Note")
         .w_full()
+        // Break a word too long for a line (a path or URL in a code block) instead of letting
+        // it overflow and widen the column.
+        .wrap_anywhere()
         .min_h(320.0)
         .return_inserts_newline(true)
         .color(t.text)
