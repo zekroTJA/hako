@@ -496,6 +496,7 @@ impl App {
         let menu = PopupMenu::new()
             .item(PopupItem::new("reveal", "Show in file manager"))
             .item(PopupItem::new("sync", "Sync now").enabled(sp.git.remote.is_some()))
+            .item(PopupItem::new("settings", "Workspace settings…"))
             .separator()
             .item(PopupItem::new("close", "Close workspace…"));
         tx.popup_menu(
@@ -510,6 +511,7 @@ impl App {
                         s.sync_now(i);
                     }
                 }
+                Some("settings") => s.open_space_settings(&root),
                 Some("close") => {
                     s.overlay = Overlay::Confirm(Confirm::CloseWorkspace(root.clone()))
                 }
@@ -566,7 +568,7 @@ impl App {
             self.flush();
         }
         let sp = &self.spaces[i];
-        if self.cfg.auto_commit && (sp.git.dirty || sp.commit_due.is_some()) {
+        if sp.settings.auto_commit && (sp.git.dirty || sp.commit_due.is_some()) {
             let _ = git::Worker::run_now(&Job::Commit {
                 root: sp.ws.root.clone(),
                 message: String::new(),
@@ -684,12 +686,14 @@ impl App {
         }
     }
 
-    pub fn set_remote(&mut self) {
-        let Some(ai) = self.active else { return };
+    pub fn set_remote(&mut self, root: &Path) {
+        let Some(i) = self.space_index(root) else {
+            return;
+        };
         let url = self.settings.remote.text.trim().to_owned();
-        let root = self.spaces[ai].ws.root.clone();
+        let root = root.to_path_buf();
         if let Some(g) = &self.git {
-            self.spaces[ai].git.busy += 1;
+            self.spaces[i].git.busy += 1;
             g.send(Job::SetRemote { root, url });
         }
     }
@@ -742,14 +746,29 @@ impl App {
     }
 
     pub fn open_settings(&mut self) {
-        let remote = self
-            .space()
-            .and_then(|s| s.git.remote.clone())
-            .unwrap_or_default();
-        self.settings.remote = TextEdit::new(remote);
+        if let Some(root) = self.space().map(|s| s.ws.root.clone()) {
+            self.load_space_fields(&root);
+        }
         self.settings.accent = TextEdit::new(self.cfg.accent.clone());
-        self.settings.delay = TextEdit::new(self.cfg.auto_commit_delay.to_string());
         self.overlay = Overlay::Settings;
+    }
+
+    /// Opens the settings of the workspace at `root` on their own.
+    pub fn open_space_settings(&mut self, root: &Path) {
+        if self.space_index(root).is_none() {
+            return;
+        }
+        self.load_space_fields(root);
+        self.overlay = Overlay::SpaceSettings(root.to_path_buf());
+    }
+
+    /// Fills the workspace fields of the settings dialog from the workspace at `root`.
+    fn load_space_fields(&mut self, root: &Path) {
+        let Some(sp) = self.space_index(root).map(|i| &self.spaces[i]) else {
+            return;
+        };
+        self.settings.remote = TextEdit::new(sp.git.remote.clone().unwrap_or_default());
+        self.settings.delay = TextEdit::new(sp.settings.auto_commit_delay.to_string());
     }
 }
 

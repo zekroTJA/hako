@@ -55,7 +55,7 @@ icon!(
 icon!(
     SETTINGS,
     "hako-settings",
-    r#"<circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 1.9V3.4M8 12.6V14.1M14.1 8H12.6M3.4 8H1.9M12.3 3.7L11.25 4.75M4.75 11.25L3.7 12.3M12.3 12.3L11.25 11.25M4.75 4.75L3.7 3.7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#
+    r#"<path d="M12.57 6.90L14.14 7.17L14.14 8.83L12.57 9.10L12.01 10.46L12.93 11.76L11.76 12.93L10.46 12.01L9.10 12.57L8.83 14.14L7.17 14.14L6.90 12.57L5.54 12.01L4.24 12.93L3.07 11.76L3.99 10.46L3.43 9.10L1.86 8.83L1.86 7.17L3.43 6.90L3.99 5.54L3.07 4.24L4.24 3.07L5.54 3.99L6.90 3.43L7.17 1.86L8.83 1.86L9.10 3.43L10.46 3.99L11.76 3.07L12.93 4.24L12.01 5.54Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none"/>"#
 );
 icon!(
     SIDEBAR,

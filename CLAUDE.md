@@ -56,6 +56,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `search` | search overlay with a fuzzy query |
 | `graph` | graph view |
 | `settings` | settings dialog |
+| `space-settings` | the active workspace's own settings dialog (its context menu) |
 | `add` | add-workspace dialog (clone tab) |
 | `welcome` | no workspaces (welcome screen) |
 | `two` | three workspaces in the rail |

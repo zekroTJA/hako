@@ -42,6 +42,12 @@ pub const SCENES: &[Scene] = &[
         demo(s, false);
         s.open_settings();
     }),
+    ("space-settings", |s| {
+        demo(s, false);
+        if let Some(root) = s.space().map(|sp| sp.ws.root.clone()) {
+            s.open_space_settings(&root);
+        }
+    }),
     ("add", |s| {
         demo(s, false);
         s.overlay = Overlay::Add {

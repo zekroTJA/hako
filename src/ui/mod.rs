@@ -519,7 +519,7 @@ fn git_footer(s: &App, t: &Theme) -> El {
         ("Editing…".to_owned(), t.muted)
     } else if g.dirty || sp.commit_due.is_some() {
         (
-            if s.cfg.auto_commit {
+            if sp.settings.auto_commit {
                 "Changes will be committed".to_owned()
             } else {
                 "Uncommitted changes".to_owned()
@@ -633,6 +633,7 @@ fn overlay(s: &App, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
         Overlay::None => return None,
         Overlay::Search => return Some(search::palette(s, t)),
         Overlay::Settings => dialogs::settings(s, t),
+        Overlay::SpaceSettings(root) => dialogs::space_settings(s, t, root)?,
         Overlay::Add { mode } => dialogs::add_workspace(s, t, *mode),
         Overlay::Confirm(c) => dialogs::confirm(s, t, c),
         Overlay::Prompt { kind, edit } => dialogs::prompt(t, kind, edit),

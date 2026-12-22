@@ -4,7 +4,7 @@ use rune::{El, TextEdit, Tx, col, el, row, spacer, text, text_input};
 use rune_kit::{SegmentedControl, Switch};
 
 use crate::app::{AddMode, App, Confirm, Overlay, PromptKind};
-use crate::config::{ACCENTS, Config, ThemeMode};
+use crate::config::{ACCENTS, Config, ThemeMode, WorkspaceSettings};
 use crate::theme::Theme;
 use crate::ui::{button, card, path_label};
 
@@ -144,40 +144,6 @@ pub fn settings(s: &App, t: &Theme) -> El {
                 s.save_config();
             }
         });
-    let auto_commit = Switch::new(s.cfg.auto_commit)
-        .key("auto-commit")
-        .label("Commit automatically")
-        .hide_label()
-        .on_toggle(|s: &mut App| {
-            s.cfg.auto_commit = !s.cfg.auto_commit;
-            if !s.cfg.auto_commit {
-                for sp in &mut s.spaces {
-                    sp.commit_due = None;
-                }
-            }
-            s.save_config();
-        })
-        .build(k);
-    let delay = text_input(&s.settings.delay, t.ui())
-        .key("commit-delay")
-        .label("Seconds before committing")
-        .w(56.0)
-        .single_line()
-        .px(8.0)
-        .py(4.0)
-        .radius(6.0)
-        .fill(t.code_bg)
-        .color(t.text)
-        .caret(t.accent, t.selected)
-        .on_edit(|s: &mut App| &mut s.settings.delay)
-        .on_input_change(|s: &mut App, _| {
-            if let Ok(v) = s.settings.delay.text.trim().parse::<u32>()
-                && v >= 3
-            {
-                s.cfg.auto_commit_delay = v.min(3600);
-                s.save_config();
-            }
-        });
     let raw = Switch::new(s.cfg.raw_editor)
         .key("raw-default")
         .label("Raw markdown editor")
@@ -213,85 +179,33 @@ pub fn settings(s: &App, t: &Theme) -> El {
             "Raw markdown",
             "Show every markdown character instead of the live preview (Ctrl+E).",
             raw,
-        ))
-        .child(section(t, "Version history"))
-        .child(setting(
-            t,
-            "Commit automatically",
-            "Commit changes to git after you stop editing, and when Hako closes.",
-            auto_commit,
-        ))
-        .child(setting(
-            t,
-            "Wait before committing",
-            "Seconds of quiet after the last edit.",
-            delay,
         ));
     if let Some(sp) = s.space() {
-        let auto_sync = s.cfg.workspace(&sp.ws.root).is_none_or(|w| w.auto_sync);
         let root = sp.ws.root.clone();
-        let sync = Switch::new(auto_sync)
-            .key("auto-sync")
-            .label("Sync automatically")
-            .hide_label()
-            .on_toggle(move |s: &mut App| {
-                let w = s.cfg.workspace_mut(&root);
-                w.auto_sync = !w.auto_sync;
-                s.save_config();
-            })
-            .build(k);
-        let status = match (&sp.git.remote, &sp.git.error) {
-            (_, Some(e)) => e.lines().next().unwrap_or("").to_owned(),
-            (Some(_), None) => sp.git.synced.clone().unwrap_or_else(|| "Linked".to_owned()),
-            (None, None) => "Not linked to a remote".to_owned(),
-        };
-        body = body
-            .child(section(t, &format!("Workspace · {}", sp.name())))
-            .child(
-                text(path_label(&sp.ws.root))
-                    .font(t.small())
-                    .color(t.faint)
-                    .mb(6.0),
-            )
-            .child(
-                col()
-                    .w_full()
-                    .gap(6.0)
-                    .py(6.0)
-                    .child(text("Remote repository").font(t.ui_medium()).color(t.text))
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(8.0)
-                            .items_center()
-                            .child(
-                                field(
-                                    t,
-                                    "remote-url",
-                                    "Remote repository URL",
-                                    &s.settings.remote,
-                                    "https://github.com/you/notes.git",
-                                    |s| &mut s.settings.remote,
-                                )
-                                .grow(1.0)
-                                .shrink(),
-                            )
-                            .child(button(t, "remote-save", "Link", true, |s: &mut App, _| {
-                                s.set_remote()
-                            })),
-                    )
-                    .child(
-                        text(status)
-                            .font(t.small())
-                            .color(if sp.git.error.is_some() { t.danger } else { t.muted }),
-                    ),
-            )
-            .child(setting(
-                t,
-                "Sync automatically",
-                "Pull and push in the background when a remote is linked.",
-                sync,
-            ));
+        body = body.child(
+            // A rule and a framed panel keep the workspace's own settings apart from the app's.
+            el().w_full().h(1.0).fill(t.border).mt(22.0).mb(18.0),
+        );
+        body = body.child(
+            col()
+                .key("settings-workspace")
+                .w_full()
+                .px(16.0)
+                .pt(14.0)
+                .pb(8.0)
+                .radius(10.0)
+                .fill(t.code_bg)
+                .border(1.0, t.border)
+                .child(text("THIS WORKSPACE").font(t.caps()).color(t.accent))
+                .child(
+                    text(sp.name().to_owned())
+                        .font(rune::TextStyle::new(15.0, 650.0))
+                        .color(t.text)
+                        .mt(4.0),
+                )
+                .child(space_where(t, &root))
+                .children(space_fields(s, t, &root)),
+        );
     }
     let scroll = col()
         .key("settings-scroll")
@@ -300,6 +214,144 @@ pub fn settings(s: &App, t: &Theme) -> El {
         .child(body)
         .scroll(rune::ScrollSpec::default());
     card(t, "settings", 560.0).child(scroll)
+}
+
+/// Where a workspace lives and where its settings are kept.
+fn space_where(t: &Theme, root: &std::path::Path) -> El {
+    text(format!(
+        "{} · saved in .hako/workspace.json, only for this workspace",
+        path_label(root)
+    ))
+    .font(t.small())
+    .color(t.faint)
+    .wrap()
+    .mt(2.0)
+}
+
+/// The settings that belong to the workspace at `root`: committing and syncing.
+fn space_fields(s: &App, t: &Theme, root: &std::path::Path) -> Vec<El> {
+    let k = &t.kit;
+    let Some(sp) = s.space_index(root).map(|i| &s.spaces[i]) else {
+        return Vec::new();
+    };
+    let ws = &sp.settings;
+    let r = root.to_path_buf();
+    let auto_commit = Switch::new(ws.auto_commit)
+        .key("auto-commit")
+        .label("Commit automatically")
+        .hide_label()
+        .on_toggle(move |s: &mut App| {
+            s.update_space_settings(&r, |w| w.auto_commit = !w.auto_commit)
+        })
+        .build(k);
+    let r = root.to_path_buf();
+    let delay = text_input(&s.settings.delay, t.ui())
+        .key("commit-delay")
+        .label("Seconds before committing")
+        .w(56.0)
+        .single_line()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(t.bg)
+        .border(1.0, t.border)
+        .color(if ws.auto_commit { t.text } else { t.faint })
+        .caret(t.accent, t.selected)
+        .on_edit(|s: &mut App| &mut s.settings.delay)
+        .on_input_change(move |s: &mut App, _| {
+            if let Ok(v) = s.settings.delay.text.trim().parse::<u32>()
+                && v >= WorkspaceSettings::MIN_DELAY
+            {
+                let v = v.min(WorkspaceSettings::MAX_DELAY);
+                s.update_space_settings(&r, |w| w.auto_commit_delay = v);
+            }
+        });
+    let r = root.to_path_buf();
+    let sync = Switch::new(ws.auto_sync)
+        .key("auto-sync")
+        .label("Sync automatically")
+        .hide_label()
+        .on_toggle(move |s: &mut App| s.update_space_settings(&r, |w| w.auto_sync = !w.auto_sync))
+        .build(k);
+    let status = match (&sp.git.remote, &sp.git.error) {
+        (_, Some(e)) => e.lines().next().unwrap_or("").to_owned(),
+        (Some(_), None) => sp.git.synced.clone().unwrap_or_else(|| "Linked".to_owned()),
+        (None, None) => "Not linked to a remote".to_owned(),
+    };
+    let r = root.to_path_buf();
+    let remote = col()
+        .w_full()
+        .gap(6.0)
+        .py(6.0)
+        .child(text("Remote repository").font(t.ui_medium()).color(t.text))
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    field(
+                        t,
+                        "remote-url",
+                        "Remote repository URL",
+                        &s.settings.remote,
+                        "https://github.com/you/notes.git",
+                        |s| &mut s.settings.remote,
+                    )
+                    .grow(1.0)
+                    .shrink(),
+                )
+                .child(button(
+                    t,
+                    "remote-save",
+                    "Link",
+                    true,
+                    move |s: &mut App, _| s.set_remote(&r),
+                )),
+        )
+        .child(
+            text(status)
+                .font(t.small())
+                .color(if sp.git.error.is_some() { t.danger } else { t.muted }),
+        );
+    vec![
+        section(t, "Version history"),
+        setting(
+            t,
+            "Commit automatically",
+            "Commit changes to git after you stop editing, and when Hako closes.",
+            auto_commit,
+        ),
+        setting(
+            t,
+            "Wait before committing",
+            "Seconds of quiet after the last edit.",
+            delay,
+        ),
+        section(t, "Sync"),
+        remote,
+        setting(
+            t,
+            "Sync automatically",
+            "Pull and push in the background when a remote is linked.",
+            sync,
+        ),
+    ]
+}
+
+/// One workspace's settings on their own, from its context menu.
+pub fn space_settings(s: &App, t: &Theme, root: &std::path::Path) -> Option<El> {
+    let sp = &s.spaces[s.space_index(root)?];
+    let body = col()
+        .key("space-settings-body")
+        .w_full()
+        .px(22.0)
+        .pt(18.0)
+        .pb(22.0)
+        .child(header(t, &format!("{} settings", sp.name())))
+        .child(space_where(t, root))
+        .children(space_fields(s, t, root));
+    Some(card(t, "space-settings", 560.0).child(body))
 }
 
 pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {

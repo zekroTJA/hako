@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use rune::{Image, ImageCache, MediaSource, Player, TextEdit, Tx, Waker};
 
-use crate::config::Config;
+use crate::config::{Config, WorkspaceSettings};
 use crate::git::{self, Job, Outcome};
 use crate::live::{self, Decor};
 use crate::search::{Hit, Searcher};
@@ -43,6 +43,8 @@ pub struct Space {
     /// When the pending auto-commit is due (window clock seconds).
     pub commit_due: Option<f64>,
     pub next_pull: f64,
+    /// This workspace's own settings (`.hako/workspace.json`).
+    pub settings: WorkspaceSettings,
 }
 
 impl Space {
@@ -147,7 +149,10 @@ pub enum AddMode {
 pub enum Overlay {
     None,
     Search,
+    /// App settings, plus the active workspace's.
     Settings,
+    /// One workspace's settings, from its context menu.
+    SpaceSettings(PathBuf),
     Add { mode: AddMode },
     Confirm(Confirm),
     Prompt { kind: PromptKind, edit: Box<TextEdit> },
@@ -352,6 +357,18 @@ impl App {
         if !wc.name.is_empty() {
             ws.name = wc.name.clone();
         }
+        let settings = WorkspaceSettings::load(path).unwrap_or_else(|| {
+            // No settings file yet: carry over what older versions kept in the app config.
+            let seeded = WorkspaceSettings {
+                auto_commit: self.cfg.auto_commit,
+                auto_commit_delay: self.cfg.auto_commit_delay,
+                auto_sync: wc.auto_sync,
+            };
+            if seeded != WorkspaceSettings::default() {
+                let _ = seeded.save(path);
+            }
+            seeded
+        });
         let current = wc
             .last_note
             .filter(|r| ws.index_of(r).is_some())
@@ -363,6 +380,7 @@ impl App {
             git: GitState::default(),
             commit_due: None,
             next_pull: 0.0,
+            settings,
         });
         let i = self.spaces.len() - 1;
         if let Some(g) = &self.git {
@@ -533,11 +551,10 @@ impl App {
     }
 
     pub fn schedule_commit(&mut self, space: usize) {
-        let delay = self.cfg.auto_commit_delay.max(3) as f64;
         let sp = &mut self.spaces[space];
         sp.git.dirty = true;
-        if self.cfg.auto_commit {
-            sp.commit_due = Some(self.clock + delay);
+        if sp.settings.auto_commit {
+            sp.commit_due = Some(self.clock + sp.settings.delay());
         }
     }
 
@@ -570,7 +587,31 @@ impl App {
 
     pub fn auto_sync(&self, space: usize) -> bool {
         let sp = &self.spaces[space];
-        sp.git.remote.is_some() && self.cfg.workspace(&sp.ws.root).is_none_or(|w| w.auto_sync)
+        sp.git.remote.is_some() && sp.settings.auto_sync
+    }
+
+    /// Changes the settings of the workspace at `root` and writes its `.hako/workspace.json`.
+    pub fn update_space_settings(&mut self, root: &Path, f: impl FnOnce(&mut WorkspaceSettings)) {
+        let Some(i) = self.space_index(root) else {
+            return;
+        };
+        let sp = &mut self.spaces[i];
+        let before = sp.settings.clone();
+        f(&mut sp.settings);
+        if sp.settings == before {
+            return;
+        }
+        if !sp.settings.auto_commit {
+            sp.commit_due = None;
+        }
+        if sp.settings.auto_sync && !before.auto_sync {
+            sp.next_pull = self.clock;
+        }
+        match sp.settings.save(root) {
+            // The settings file is part of the workspace: commit it like any other change.
+            Ok(()) => self.schedule_commit(i),
+            Err(e) => self.toast(format!("Couldn't save workspace settings: {e}"), true),
+        }
     }
 
     /// Per-frame bookkeeping; true when something visible changed.
@@ -688,7 +729,7 @@ impl App {
         true
     }
 
-    fn space_index(&self, root: &Path) -> Option<usize> {
+    pub fn space_index(&self, root: &Path) -> Option<usize> {
         self.spaces.iter().position(|s| s.ws.root == root)
     }
 
@@ -716,7 +757,7 @@ impl App {
                     sp.git.remote = remote;
                     sp.git.last = last;
                     sp.git.dirty = dirty;
-                    if dirty && self.cfg.auto_commit && sp.commit_due.is_none() {
+                    if dirty && sp.settings.auto_commit && sp.commit_due.is_none() {
                         sp.commit_due = Some(self.clock + 2.0);
                     }
                     sp.next_pull = self.clock + 1.0;
@@ -770,7 +811,6 @@ impl App {
                 self.add.busy = false;
                 match self.open_space(&dest) {
                     Ok(i) => {
-                        self.cfg.workspace_mut(&dest).auto_sync = true;
                         self.overlay = Overlay::None;
                         self.activate(i, Some(tx));
                         self.save_config();
@@ -989,11 +1029,8 @@ impl App {
     pub fn shutdown(&mut self) {
         self.flush();
         self.save_config();
-        if !self.cfg.auto_commit {
-            return;
-        }
         for sp in &self.spaces {
-            if sp.git.dirty || sp.commit_due.is_some() {
+            if sp.settings.auto_commit && (sp.git.dirty || sp.commit_due.is_some()) {
                 let _ = git::Worker::run_now(&Job::Commit {
                     root: sp.ws.root.clone(),
                     message: String::new(),

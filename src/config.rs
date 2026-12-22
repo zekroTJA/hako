@@ -1,7 +1,7 @@
 //! App settings and the list of workspaces, kept as JSON in the user's config folder
 //! (`%APPDATA%\hako\config.json`, `~/.config/hako/config.json`, `~/Library/Application Support/hako`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +22,8 @@ pub struct WorkspaceConfig {
     pub name: String,
     /// The note open when the workspace was last left.
     pub last_note: Option<String>,
-    /// Pull and push automatically when a remote is set.
+    /// Legacy: read only to seed a workspace's `.hako/workspace.json`, never written back.
+    #[serde(skip_serializing)]
     pub auto_sync: bool,
     /// Folders expanded in the sidebar.
     pub expanded: Vec<String>,
@@ -46,8 +47,11 @@ pub struct Config {
     pub theme: ThemeMode,
     /// `#rrggbb`.
     pub accent: String,
+    /// Legacy: read only to seed a workspace's `.hako/workspace.json`, never written back.
+    #[serde(skip_serializing)]
     pub auto_commit: bool,
-    /// Seconds of no editing before changes are committed.
+    /// Legacy, like `auto_commit`.
+    #[serde(skip_serializing)]
     pub auto_commit_delay: u32,
     /// Minutes between background pulls of synced workspaces.
     pub sync_interval: u32,
@@ -71,7 +75,7 @@ impl Default for Config {
             theme: ThemeMode::System,
             accent: "#7c6cf0".to_owned(),
             auto_commit: true,
-            auto_commit_delay: 30,
+            auto_commit_delay: 300,
             sync_interval: 5,
             raw_editor: false,
             sidebar_open: true,
@@ -81,6 +85,61 @@ impl Default for Config {
             open: Vec::new(),
             active: None,
         }
+    }
+}
+
+/// Settings that belong to one workspace, kept in `<workspace>/.hako/workspace.json` so they
+/// travel with the folder (and its git repository).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceSettings {
+    /// Commit changes to git after editing stops, and when Hako closes.
+    pub auto_commit: bool,
+    /// Seconds of no editing before changes are committed.
+    pub auto_commit_delay: u32,
+    /// Pull and push automatically when a remote is set.
+    pub auto_sync: bool,
+}
+
+impl Default for WorkspaceSettings {
+    fn default() -> Self {
+        WorkspaceSettings {
+            auto_commit: true,
+            auto_commit_delay: 30,
+            auto_sync: true,
+        }
+    }
+}
+
+impl WorkspaceSettings {
+    pub const MIN_DELAY: u32 = 3;
+    pub const MAX_DELAY: u32 = 3600;
+
+    pub fn path(root: &Path) -> PathBuf {
+        root.join(".hako").join("workspace.json")
+    }
+
+    /// The workspace's settings, or `None` when it has no settings file yet. A file that
+    /// doesn't parse gives the defaults (missing fields take theirs).
+    pub fn load(root: &Path) -> Option<WorkspaceSettings> {
+        let s = std::fs::read_to_string(Self::path(root)).ok()?;
+        Some(serde_json::from_str(&s).unwrap_or_default())
+    }
+
+    pub fn save(&self, root: &Path) -> std::io::Result<()> {
+        let path = Self::path(root);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut s = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        s.push('\n');
+        std::fs::write(path, s)
+    }
+
+    /// The commit delay in seconds, clamped to what the app accepts.
+    pub fn delay(&self) -> f64 {
+        self.auto_commit_delay
+            .clamp(Self::MIN_DELAY, Self::MAX_DELAY) as f64
     }
 }
 
@@ -123,11 +182,7 @@ impl Config {
         }
     }
 
-    pub fn workspace(&self, path: &std::path::Path) -> Option<&WorkspaceConfig> {
-        self.workspaces.iter().find(|w| w.path == path)
-    }
-
-    pub fn workspace_mut(&mut self, path: &std::path::Path) -> &mut WorkspaceConfig {
+    pub fn workspace_mut(&mut self, path: &Path) -> &mut WorkspaceConfig {
         if let Some(i) = self.workspaces.iter().position(|w| w.path == path) {
             return &mut self.workspaces[i];
         }
@@ -169,5 +224,39 @@ mod tests {
         assert!(c.workspaces[0].auto_sync);
         assert_eq!(parse_hex("#7c6cf0"), Some([0x7c, 0x6c, 0xf0]));
         assert_eq!(parse_hex("nope"), None);
+    }
+
+    #[test]
+    fn legacy_workspace_settings_are_not_written_back() {
+        let c: Config = serde_json::from_str(
+            r#"{"auto_commit":false,"auto_commit_delay":90,"workspaces":[{"path":"C:/notes","auto_sync":false}]}"#,
+        )
+        .unwrap();
+        assert!(!c.auto_commit);
+        assert_eq!(c.auto_commit_delay, 90);
+        assert!(!c.workspaces[0].auto_sync);
+        let out = serde_json::to_string(&c).unwrap();
+        assert!(
+            !out.contains("auto_commit") && !out.contains("auto_sync"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn workspace_settings_round_trip() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(WorkspaceSettings::load(d.path()), None);
+        let w = WorkspaceSettings {
+            auto_commit: false,
+            auto_commit_delay: 120,
+            auto_sync: false,
+        };
+        w.save(d.path()).unwrap();
+        assert!(d.path().join(".hako/workspace.json").is_file());
+        assert_eq!(WorkspaceSettings::load(d.path()), Some(w));
+        std::fs::write(WorkspaceSettings::path(d.path()), r#"{"auto_sync":false}"#).unwrap();
+        let partial = WorkspaceSettings::load(d.path()).unwrap();
+        assert!(partial.auto_commit && !partial.auto_sync);
+        assert_eq!(partial.auto_commit_delay, 30);
     }
 }
