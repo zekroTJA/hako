@@ -457,6 +457,31 @@ impl App {
         );
     }
 
+    /// The menu for the sidebar's empty space: new things at the top level.
+    pub fn tree_menu(&mut self, press: PointerPress, tx: &mut Tx) {
+        if self.active.is_none() {
+            return;
+        }
+        let menu = PopupMenu::new()
+            .item(PopupItem::new("note", "New note"))
+            .item(PopupItem::new("folder", "New folder…"));
+        tx.popup_menu(
+            menu,
+            press,
+            |s: &mut App, picked, tx: &mut Tx| match picked {
+                Some("note") => s.new_note(Some(String::new()), tx),
+                Some("folder") => s.prompt(
+                    PromptKind::NewFolder {
+                        parent: String::new(),
+                    },
+                    "",
+                    tx,
+                ),
+                _ => {}
+            },
+        );
+    }
+
     pub fn folder_menu(&mut self, rel: &str, press: PointerPress, tx: &mut Tx) {
         let menu = PopupMenu::new()
             .item(PopupItem::new("note", "New note here"))

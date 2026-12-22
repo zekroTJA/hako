@@ -383,8 +383,8 @@ fn sidebar(s: &App, t: &Theme) -> El {
         }
         tree = tree.child(wrap);
     }
-    // The empty area below the tree: double-click for a new top-level note,
-    // drop a note here to take it out of its folder.
+    // The empty area below the tree: double-click for a new top-level note, right-click for
+    // a menu of new things, drop a note here to take it out of its folder.
     let root_target = s.tree_drop.as_ref().is_some_and(|(d, _)| d.is_empty());
     let body = col()
         .key("sb-scroll")
@@ -394,7 +394,8 @@ fn sidebar(s: &App, t: &Theme) -> El {
         .fill(if root_target { t.accent.alpha(0.06) } else { t.panel.alpha(0.0) })
         .child(tree)
         .scroll(ScrollSpec::default())
-        .on_double_press(|s: &mut App, tx: &mut Tx| s.new_note(Some(String::new()), tx));
+        .on_double_press(|s: &mut App, tx: &mut Tx| s.new_note(Some(String::new()), tx))
+        .on_secondary_press(|s: &mut App, p, tx: &mut Tx| s.tree_menu(p, tx));
     let body = note_drop_target(body, String::new());
     col()
         .key("sidebar")
