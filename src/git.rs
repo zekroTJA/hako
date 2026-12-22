@@ -506,8 +506,14 @@ pub fn sync(root: &Path) -> Result<(bool, bool), String> {
             let before = head(root);
             let pull = ok_net(|| {
                 let mut c = git(root);
-                c.args(identity_args(root))
-                    .args(["pull", "-q", "--rebase", "--autostash", "origin", &branch]);
+                c.args(identity_args(root)).args([
+                    "pull",
+                    "-q",
+                    "--rebase",
+                    "--autostash",
+                    "origin",
+                    &branch,
+                ]);
                 c
             });
             if let Err(e) = pull {
@@ -735,7 +741,9 @@ mod tests {
         assert!(auth_failed(
             "remote: Failed to authenticate user\nfatal: Authentication failed for 'https://example.com/me/notes.git/'"
         ));
-        assert!(!auth_failed("fatal: unable to access 'https://example.com/': Could not resolve host"));
+        assert!(!auth_failed(
+            "fatal: unable to access 'https://example.com/': Could not resolve host"
+        ));
     }
 
     #[test]

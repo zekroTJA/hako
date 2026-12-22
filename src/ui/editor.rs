@@ -9,8 +9,8 @@ use rune::{
     Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon,
     rich, row, spacer, text, text_input,
 };
-use rune_kit::syntax::SyntaxTheme;
 use rune_kit::ScrollBar;
+use rune_kit::syntax::SyntaxTheme;
 
 use crate::app::{App, Editor, Media};
 use crate::live::{self, Decor, Face, Widget};
@@ -83,7 +83,8 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
             .on_drop_hover(|s: &mut App, over, _| s.drop_hover = over);
     }
     // Always shown while the note overflows, rather than only while scrolling.
-    let scroller = scroller.scroll_bar_styled(rune_kit::ScrollBarStyle::from_kit(&t.kit).always_visible());
+    let scroller =
+        scroller.scroll_bar_styled(rune_kit::ScrollBarStyle::from_kit(&t.kit).always_visible());
     let mut pane = col().key("main").grow(1.0).h_full().min_w(0.0).child(top);
     if let Some(b) = version_banner(s, t) {
         pane = pane.child(b);
@@ -153,7 +154,11 @@ fn version_banner(s: &App, t: &Theme) -> Option<El> {
             t,
             "history-diff",
             &icons::DIFF,
-            if s.history.diff { "Show the version" } else { "Show what this version changed" },
+            if s.history.diff {
+                "Show the version"
+            } else {
+                "Show what this version changed"
+            },
             s.history.diff,
             |s: &mut App, tx: &mut Tx| {
                 tx.blur();
@@ -161,18 +166,17 @@ fn version_banner(s: &App, t: &Theme) -> Option<El> {
             },
         ));
     }
-    bar = bar
-        .child(crate::ui::button(
-            t,
-            "history-back",
-            "Back to current",
-            false,
-            |s: &mut App, tx: &mut Tx| {
-                // The button goes away with the banner; don't let focus fall to the title.
-                tx.blur();
-                s.close_preview();
-            },
-        ));
+    bar = bar.child(crate::ui::button(
+        t,
+        "history-back",
+        "Back to current",
+        false,
+        |s: &mut App, tx: &mut Tx| {
+            // The button goes away with the banner; don't let focus fall to the title.
+            tx.blur();
+            s.close_preview();
+        },
+    ));
     if s.preview().is_some() && !s.history.restoring {
         bar = bar.child(crate::ui::button(
             t,
@@ -214,7 +218,11 @@ fn changes(s: &App, shown: &Editor, t: &Theme) -> El {
                 LineKind::Removed => (Some(t.danger), "−", t.text),
             };
             let words = match tint {
-                Some(c) => l.changes.iter().map(|r| Span::new(r.start, r.end).bg(c.alpha(0.3), 1.0)).collect(),
+                Some(c) => l
+                    .changes
+                    .iter()
+                    .map(|r| Span::new(r.start, r.end).bg(c.alpha(0.3), 1.0))
+                    .collect(),
                 None => Vec::new(),
             };
             // An empty line keeps its height.
@@ -224,8 +232,19 @@ fn changes(s: &App, shown: &Editor, t: &Theme) -> El {
                 .w_full()
                 .px(10.0)
                 .gap(10.0)
-                .child(text(mark).font(t.body).color(tint.unwrap_or(t.faint)).w(10.0))
-                .child(rich(content, words).font(t.body).color(color).grow(1.0).min_w(0.0));
+                .child(
+                    text(mark)
+                        .font(t.body)
+                        .color(tint.unwrap_or(t.faint))
+                        .w(10.0),
+                )
+                .child(
+                    rich(content, words)
+                        .font(t.body)
+                        .color(color)
+                        .grow(1.0)
+                        .min_w(0.0),
+                );
             if let Some(c) = tint {
                 line = line.fill(c.alpha(if t.dark { 0.16 } else { 0.1 }));
             }
@@ -716,12 +735,17 @@ pub fn probe_link(s: &mut App, tx: &mut Tx) {
                 return;
             }
             let decor = e.decor.borrow();
-            let links = decor.as_ref().map(|(_, d)| d.links.as_slice()).unwrap_or(&[]);
+            let links = decor
+                .as_ref()
+                .map(|(_, d)| d.links.as_slice())
+                .unwrap_or(&[]);
             // A caret position at a link's start or before its last character: on its label.
             let hit = e.probe.1.iter().flatten().find_map(|&o| {
                 links
                     .iter()
-                    .find(|l| l.kind != live::LinkKind::Task && l.range.start <= o && o < l.range.end)
+                    .find(|l| {
+                        l.kind != live::LinkKind::Task && l.range.start <= o && o < l.range.end
+                    })
                     .map(|l| (l.range.start, o))
             });
             drop(decor);
