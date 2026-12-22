@@ -168,28 +168,70 @@ fn initials(name: &str) -> String {
     }
 }
 
+/// What a workspace's badge shows: its image, its emoji, or its initials on a coloured tile.
+/// `size` is the tile's side and `radius` its corner rounding (images are clipped to it).
+pub fn space_badge(sp: &crate::app::Space, t: &Theme, size: f32, radius: f32, active: bool) -> El {
+    use crate::config::SpaceIcon;
+    let custom = sp.settings.color();
+    let dim = |c: rune::Color| if active { c } else { c.alpha(0.82) };
+    let tile = row()
+        .size(size, size)
+        .center()
+        .radius(radius)
+        .clip_rounded(radius);
+    let tile = match custom {
+        Some([r, g, b]) => tile.fill(dim(rune::Color::srgb_u8(r, g, b))),
+        None => tile,
+    };
+    match (&sp.settings.icon, &sp.icon) {
+        (Some(SpaceIcon::Image(_)), Some(img)) => tile.child(
+            el().size(size, size)
+                .pixels(img.pixels())
+                .role("img"),
+        ),
+        (Some(SpaceIcon::Emoji(e)), _) if !e.trim().is_empty() => {
+            let tile = if custom.is_some() {
+                tile
+            } else {
+                tile.fill(if active { t.selected } else { t.hover })
+            };
+            tile.child(
+                text(e.trim().to_owned())
+                    .font(rune::TextStyle::new(size * 0.55, 400.0))
+                    .color(t.text),
+            )
+        }
+        _ => {
+            let tile = if custom.is_some() {
+                tile
+            } else {
+                tile.fill(dim(badge_color(&sp.ws.root.to_string_lossy(), t.dark)))
+            };
+            // White letters, unless a light custom colour needs dark ones.
+            let light = custom.is_some_and(|[r, g, b]| {
+                0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 > 170.0
+            });
+            tile.child(
+                text(initials(sp.name()))
+                    .font(rune::TextStyle::new(size * 0.36, 650.0))
+                    .color(if light { rune::Color::srgb_u8(0x2b, 0x2a, 0x28) } else { rune::Color::WHITE }),
+            )
+        }
+    }
+}
+
 fn rail(s: &App, t: &Theme) -> El {
     let mut badges = col().key("workspaces").gap(8.0).items_center().w_full();
     for (i, sp) in s.spaces.iter().enumerate() {
         let active = s.active == Some(i);
-        let color = badge_color(&sp.ws.root.to_string_lossy(), t.dark);
-        let badge = row()
+        let badge = space_badge(sp, t, 36.0, if active { 11.0 } else { 18.0 }, active)
             .key(format!("ws-{i}"))
             .role("tab")
             .label(sp.name().to_owned())
             .help(format!("{} (Ctrl+{})", sp.name(), i + 1))
             .a11y_selected(active)
-            .size(36.0, 36.0)
-            .center()
-            .radius(if active { 11.0 } else { 18.0 })
-            .fill(if active { color } else { color.alpha(0.82) })
             .motion(rune::tok::motion::SNAPPY)
             .focusable(true)
-            .child(
-                text(initials(sp.name()))
-                    .font(rune::TextStyle::new(13.0, 650.0))
-                    .color(rune::Color::WHITE),
-            )
             .on_press(move |s: &mut App, tx: &mut Tx| s.switch_space(i, tx))
             .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.space_menu(i, p, tx));
         let marker = el()

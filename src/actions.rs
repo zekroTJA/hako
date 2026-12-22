@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use rune::{FileDialogOptions, PointerPress, PopupItem, PopupMenu, TextEdit, Tx};
 
 use crate::app::{AddMode, App, Confirm, Main, Overlay, PromptKind};
+use crate::config::{SpaceIcon, WorkspaceSettings};
+
+/// Image types a workspace icon can be.
+const ICON_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 use crate::git::{self, Job};
 use crate::live::{LinkKind, MEDIA_EXTS};
 use crate::workspace::{self, relative_url};
@@ -621,6 +625,48 @@ impl App {
         });
     }
 
+    /// Asks for an image to use as the icon of the workspace at `root`.
+    pub fn pick_space_icon(&mut self, root: &Path, tx: &mut Tx) {
+        let opts = FileDialogOptions {
+            title: "Choose an icon image".into(),
+            filters: vec![(
+                "Images".into(),
+                ICON_EXTS.iter().map(|e| (*e).to_owned()).collect(),
+            )],
+            ..Default::default()
+        };
+        let root = root.to_path_buf();
+        tx.open_file(opts, move |s: &mut App, result, _: &mut Tx| match result {
+            Ok(Some(path)) => s.set_space_icon_image(&root, &path),
+            Ok(None) => {}
+            Err(e) => s.toast(format!("Couldn't open the file dialog: {e}"), true),
+        });
+    }
+
+    /// Copies the image at `src` into the workspace's `.hako` folder and makes it the icon.
+    pub fn set_space_icon_image(&mut self, root: &Path, src: &Path) {
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|e| ICON_EXTS.contains(&e.as_str()));
+        let Some(ext) = ext else {
+            self.toast("Pick a PNG, JPEG, GIF, WebP or SVG image", true);
+            return;
+        };
+        // A new name each time, so the old file can be removed and the cache can't mix them up.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let name = format!("icon-{stamp}.{ext}");
+        let dir = WorkspaceSettings::dir(root);
+        let copied = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(src, dir.join(&name)));
+        match copied {
+            Ok(_) => self.update_space_settings(root, |w| w.icon = Some(SpaceIcon::Image(name))),
+            Err(e) => self.toast(format!("Couldn't copy the image: {e}"), true),
+        }
+    }
+
     /// Asks for the folder new and cloned workspaces go into.
     pub fn pick_workspace_dir(&mut self, tx: &mut Tx) {
         let opts = FileDialogOptions {
@@ -788,6 +834,13 @@ impl App {
         };
         self.settings.remote = TextEdit::new(sp.git.remote.clone().unwrap_or_default());
         self.settings.delay = TextEdit::new(sp.settings.auto_commit_delay.to_string());
+        let emoji = match &sp.settings.icon {
+            // The field is for emoji the grid doesn't offer.
+            Some(SpaceIcon::Emoji(e)) if !crate::ui::dialogs::EMOJI.contains(&e.as_str()) => e.clone(),
+            _ => String::new(),
+        };
+        self.settings.emoji = TextEdit::new(emoji);
+        self.settings.tile_color = TextEdit::new(sp.settings.color.clone().unwrap_or_default());
     }
 }
 

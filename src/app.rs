@@ -45,6 +45,8 @@ pub struct Space {
     pub next_pull: f64,
     /// This workspace's own settings (`.hako/workspace.json`).
     pub settings: WorkspaceSettings,
+    /// The decoded icon image, once loaded, when the icon is an image.
+    pub icon: Option<Image>,
 }
 
 impl Space {
@@ -187,6 +189,10 @@ pub struct SettingsUi {
     pub remote: TextEdit,
     pub accent: TextEdit,
     pub delay: TextEdit,
+    /// The workspace icon's custom emoji.
+    pub emoji: TextEdit,
+    /// The workspace badge's custom colour.
+    pub tile_color: TextEdit,
 }
 
 /// The version history panel: the open note's commits and the one being previewed.
@@ -283,6 +289,8 @@ impl App {
                 remote: TextEdit::new(""),
                 accent: TextEdit::new(""),
                 delay: TextEdit::new(""),
+                emoji: TextEdit::new(""),
+                tile_color: TextEdit::new(""),
             },
             graph: Graph::default(),
             git: None,
@@ -368,6 +376,8 @@ impl App {
                 auto_commit: self.cfg.auto_commit,
                 auto_commit_delay: self.cfg.auto_commit_delay,
                 auto_sync: wc.auto_sync,
+                icon: None,
+                color: None,
             };
             if seeded != WorkspaceSettings::default() {
                 let _ = seeded.save(path);
@@ -386,6 +396,7 @@ impl App {
             commit_due: None,
             next_pull: 0.0,
             settings,
+            icon: None,
         });
         let i = self.spaces.len() - 1;
         if let Some(g) = &self.git {
@@ -606,6 +617,15 @@ impl App {
         if sp.settings == before {
             return;
         }
+        if sp.settings.icon != before.icon {
+            sp.icon = None;
+            // An image the icon no longer uses is ours to remove.
+            if let Some(old) = before.icon_path(root)
+                && sp.settings.icon_path(root).as_ref() != Some(&old)
+            {
+                let _ = std::fs::remove_file(old);
+            }
+        }
         if !sp.settings.auto_commit {
             sp.commit_due = None;
         }
@@ -632,6 +652,7 @@ impl App {
         }
         changed |= self.drain_git(tx);
         changed |= self.poll_history();
+        changed |= self.load_space_icons();
         // Debounced saves.
         let (save_due, title_due, title_focused_now) = match &self.editor {
             Some(e) => (e.save_due, e.title_due, e.title.focused),
@@ -926,6 +947,22 @@ pub fn resolve_embeds(ws: &Workspace, e: &mut Editor) {
 }
 
 impl App {
+    /// Decodes workspace icon images that aren't loaded yet.
+    fn load_space_icons(&mut self) -> bool {
+        let Some(cache) = &self.images else { return false };
+        let mut changed = false;
+        for sp in &mut self.spaces {
+            if sp.icon.is_some() {
+                continue;
+            }
+            if let Some(bytes) = sp.settings.icon_path(&sp.ws.root).and_then(|p| std::fs::read(p).ok()) {
+                sp.icon = Some(cache.load(bytes));
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Decodes media the open note (or the old version previewed) embeds that isn't loaded yet.
     fn load_media(&mut self) -> bool {
         let Some(e) = &self.editor else { return false };

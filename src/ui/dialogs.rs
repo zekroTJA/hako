@@ -259,6 +259,7 @@ fn space_fields(s: &App, t: &Theme, root: &std::path::Path) -> Vec<El> {
         return Vec::new();
     };
     let ws = &sp.settings;
+    let icon = space_icon(s, t, sp, root);
     let r = root.to_path_buf();
     let auto_commit = Switch::new(ws.auto_commit)
         .key("auto-commit")
@@ -339,6 +340,8 @@ fn space_fields(s: &App, t: &Theme, root: &std::path::Path) -> Vec<El> {
                 .color(if sp.git.error.is_some() { t.danger } else { t.muted }),
         );
     vec![
+        section(t, "Icon"),
+        icon,
         section(t, "Version history"),
         setting(
             t,
@@ -361,6 +364,171 @@ fn space_fields(s: &App, t: &Theme, root: &std::path::Path) -> Vec<El> {
             sync,
         ),
     ]
+}
+
+/// Emoji offered for a workspace's icon.
+pub const EMOJI: [&str; 16] = [
+    "📓", "📚", "💼", "🏠", "🌱", "💡", "🎨", "🧪", "🎵", "✈️", "🍳", "⭐", "🔒", "🧠", "📝", "🗂️",
+];
+
+/// The icon picker: a preview, emoji to pick from, any other emoji, or an image.
+fn space_icon(s: &App, t: &Theme, sp: &crate::app::Space, root: &std::path::Path) -> El {
+    use crate::config::SpaceIcon;
+    // Rows don't wrap, so the emoji go in rows of eight.
+    let mut grid = col().key("icon-emoji").gap(4.0);
+    let mut line = row().gap(4.0);
+    for (n, e) in EMOJI.iter().enumerate() {
+        if n > 0 && n % 8 == 0 {
+            grid = grid.child(std::mem::replace(&mut line, row().gap(4.0)));
+        }
+        let on = matches!(&sp.settings.icon, Some(SpaceIcon::Emoji(x)) if x == e);
+        let r = root.to_path_buf();
+        line = line.child(
+            row()
+                .key(format!("icon-emoji-{n}"))
+                .role("radio")
+                .label(*e)
+                .checked(on)
+                .size(30.0, 30.0)
+                .center()
+                .radius(7.0)
+                .fill(if on { t.selected } else { t.bg.alpha(0.0) })
+                .hover_fill(t.hover)
+                .focusable(true)
+                .child(text((*e).to_owned()).font(rune::TextStyle::new(17.0, 400.0)))
+                .on_press(move |s: &mut App| {
+                    s.settings.emoji = TextEdit::new("");
+                    s.update_space_settings(&r, |w| w.icon = Some(SpaceIcon::Emoji((*e).to_owned())));
+                }),
+        );
+    }
+    grid = grid.child(line);
+    let r = root.to_path_buf();
+    let custom = text_input(&s.settings.emoji, t.ui())
+        .key("icon-custom")
+        .label("Custom emoji")
+        .w(110.0)
+        .single_line()
+        .px(8.0)
+        .py(5.0)
+        .radius(6.0)
+        .fill(t.bg)
+        .border(1.0, t.border)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .placeholder("Other emoji", t.faint)
+        .on_edit(|s: &mut App| &mut s.settings.emoji)
+        .on_input_change(move |s: &mut App, _| {
+            // A badge fits an emoji or two letters, not a word.
+            let v: String = s.settings.emoji.text.trim().chars().take(4).collect();
+            if !v.is_empty() {
+                s.update_space_settings(&r, |w| w.icon = Some(SpaceIcon::Emoji(v)));
+            }
+        });
+    let r = root.to_path_buf();
+    let mut actions = row()
+        .gap(8.0)
+        .items_center()
+        .child(custom)
+        .child(button(t, "icon-image", "Image…", false, move |s: &mut App, tx| {
+            s.pick_space_icon(&r, tx)
+        }));
+    if sp.settings.icon.is_some() {
+        let r = root.to_path_buf();
+        actions = actions.child(button(t, "icon-reset", "Use initials", false, move |s: &mut App, _| {
+            s.settings.emoji = TextEdit::new("");
+            s.update_space_settings(&r, |w| w.icon = None);
+        }));
+    }
+    row()
+        .w_full()
+        .py(8.0)
+        .gap(16.0)
+        .child(crate::ui::space_badge(sp, t, 56.0, 14.0, true).key("icon-preview"))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(10.0)
+                .child(grid)
+                .child(actions)
+                .child(tile_color(s, t, sp, root)),
+        )
+}
+
+/// The badge colour picker: the automatic colour, swatches, or any `#rrggbb`.
+fn tile_color(s: &App, t: &Theme, sp: &crate::app::Space, root: &std::path::Path) -> El {
+    let auto_on = sp.settings.color.is_none();
+    let auto = crate::theme::badge_color(&sp.ws.root.to_string_lossy(), t.dark);
+    let r = root.to_path_buf();
+    let mut swatches = row().key("tile-colors").gap(6.0).items_center().child(
+        // The automatic colour (from the folder path), ringed in the text colour to set it apart.
+        row()
+            .key("tile-color-auto")
+            .role("radio")
+            .label("Automatic")
+            .help("Automatic")
+            .checked(auto_on)
+            .size(20.0, 20.0)
+            .radius(10.0)
+            .fill(auto)
+            .border(1.5, t.text.alpha(0.55))
+            .outline(2.0, 2.0, if auto_on { auto } else { auto.alpha(0.0) })
+            .focusable(true)
+            .on_press(move |s: &mut App| {
+                s.settings.tile_color = TextEdit::new("");
+                s.update_space_settings(&r, |w| w.color = None);
+            }),
+    );
+    for (name, hex) in ACCENTS {
+        let color = rune::color::hex(hex).expect("valid");
+        let on = sp.settings.color.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
+        let r = root.to_path_buf();
+        swatches = swatches.child(
+            el().key(format!("tile-color-{name}"))
+                .role("radio")
+                .label(name)
+                .help(name)
+                .checked(on)
+                .size(20.0, 20.0)
+                .radius(10.0)
+                .fill(color)
+                .outline(2.0, 2.0, if on { color } else { color.alpha(0.0) })
+                .focusable(true)
+                .on_press(move |s: &mut App| {
+                    s.settings.tile_color = TextEdit::new(hex);
+                    s.update_space_settings(&r, |w| w.color = Some(hex.to_owned()));
+                }),
+        );
+    }
+    let r = root.to_path_buf();
+    let custom = text_input(&s.settings.tile_color, t.mono)
+        .key("tile-color-hex")
+        .label("Custom tile colour")
+        .w(86.0)
+        .single_line()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(t.bg)
+        .border(1.0, t.border)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .placeholder("#rrggbb", t.faint)
+        .on_edit(|s: &mut App| &mut s.settings.tile_color)
+        .on_input_change(move |s: &mut App, _| {
+            let v = s.settings.tile_color.text.trim().to_owned();
+            let v = if v.starts_with('#') { v } else { format!("#{v}") };
+            if crate::config::parse_hex(&v).is_some() {
+                s.update_space_settings(&r, |w| w.color = Some(v.to_ascii_lowercase()));
+            }
+        });
+    row()
+        .gap(10.0)
+        .items_center()
+        .child(text("Tile colour").font(t.small()).color(t.muted))
+        .child(swatches)
+        .child(custom)
 }
 
 /// One workspace's settings on their own, from its context menu.

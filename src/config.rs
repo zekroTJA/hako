@@ -102,14 +102,32 @@ pub struct WorkspaceSettings {
     pub auto_commit_delay: u32,
     /// Pull and push automatically when a remote is set.
     pub auto_sync: bool,
+    /// The workspace's badge in the rail; its initials when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<SpaceIcon>,
+    /// The badge's background, `#rrggbb`; a colour picked from the folder path when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// What a workspace's rail badge shows instead of its initials.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+pub enum SpaceIcon {
+    /// An emoji (or a couple of characters).
+    Emoji(String),
+    /// An image file in the workspace's `.hako` folder, by file name.
+    Image(String),
 }
 
 impl Default for WorkspaceSettings {
     fn default() -> Self {
         WorkspaceSettings {
             auto_commit: true,
-            auto_commit_delay: 30,
+            auto_commit_delay: 300,
             auto_sync: true,
+            icon: None,
+            color: None,
         }
     }
 }
@@ -118,8 +136,23 @@ impl WorkspaceSettings {
     pub const MIN_DELAY: u32 = 3;
     pub const MAX_DELAY: u32 = 3600;
 
+    pub fn dir(root: &Path) -> PathBuf {
+        root.join(".hako")
+    }
+
     pub fn path(root: &Path) -> PathBuf {
-        root.join(".hako").join("workspace.json")
+        Self::dir(root).join("workspace.json")
+    }
+
+    /// The icon image's path, when the icon is an image. Only a bare file name inside `.hako`
+    /// counts, so a hand-edited settings file can't point elsewhere.
+    pub fn icon_path(&self, root: &Path) -> Option<PathBuf> {
+        let Some(SpaceIcon::Image(name)) = &self.icon else {
+            return None;
+        };
+        let name = Path::new(name);
+        let bare = name.file_name().is_some_and(|f| f == name.as_os_str());
+        bare.then(|| Self::dir(root).join(name))
     }
 
     /// The workspace's settings, or `None` when it has no settings file yet. A file that
@@ -137,6 +170,11 @@ impl WorkspaceSettings {
         let mut s = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
         s.push('\n');
         std::fs::write(path, s)
+    }
+
+    /// The badge colour, when one is set and valid.
+    pub fn color(&self) -> Option<[u8; 3]> {
+        self.color.as_deref().and_then(parse_hex)
     }
 
     /// The commit delay in seconds, clamped to what the app accepts.
@@ -273,6 +311,8 @@ mod tests {
             auto_commit: false,
             auto_commit_delay: 120,
             auto_sync: false,
+            icon: Some(SpaceIcon::Emoji("📓".into())),
+            color: Some("#d9932b".into()),
         };
         w.save(d.path()).unwrap();
         assert!(d.path().join(".hako/workspace.json").is_file());
@@ -280,6 +320,27 @@ mod tests {
         std::fs::write(WorkspaceSettings::path(d.path()), r#"{"auto_sync":false}"#).unwrap();
         let partial = WorkspaceSettings::load(d.path()).unwrap();
         assert!(partial.auto_commit && !partial.auto_sync);
-        assert_eq!(partial.auto_commit_delay, 30);
+        assert_eq!(partial.auto_commit_delay, 300);
+        assert_eq!(partial.icon, None);
+        assert_eq!(partial.color(), None);
+        let coloured = WorkspaceSettings {
+            color: Some("#1aa39a".into()),
+            ..WorkspaceSettings::default()
+        };
+        assert_eq!(coloured.color(), Some([0x1a, 0xa3, 0x9a]));
+    }
+
+    #[test]
+    fn icon_images_stay_inside_the_hako_folder() {
+        let root = Path::new("/notes");
+        let with = |name: &str| WorkspaceSettings {
+            icon: Some(SpaceIcon::Image(name.into())),
+            ..WorkspaceSettings::default()
+        };
+        assert_eq!(with("icon.png").icon_path(root), Some(root.join(".hako").join("icon.png")));
+        assert_eq!(with("../secret.png").icon_path(root), None);
+        assert_eq!(with("/etc/x.png").icon_path(root), None);
+        let json = serde_json::to_string(&with("icon.png")).unwrap();
+        assert!(json.contains(r#""icon":{"kind":"image","value":"icon.png"}"#), "{json}");
     }
 }
