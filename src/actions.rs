@@ -387,6 +387,7 @@ impl App {
             // The sidebar shows the result; no confirmation needed.
             Ok((i, _)) => {
                 let new_rel = self.spaces[ai].ws.notes[i].rel.clone();
+                self.spaces[ai].nav.rename(rel, &new_rel);
                 if self.editor.as_ref().is_some_and(|e| e.rel == rel) {
                     self.open_note(&new_rel, tx);
                 }
@@ -456,6 +457,7 @@ impl App {
         let open = self.editor.as_ref().map(|e| e.rel.clone());
         match self.spaces[ai].ws.move_folder(from, &to) {
             Ok(_) => {
+                self.spaces[ai].nav.rename(from, &to);
                 if let Some(open) = open
                     && let Some(rest) = open.strip_prefix(&format!("{from}/"))
                 {

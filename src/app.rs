@@ -49,6 +49,8 @@ pub struct Space {
     pub settings: WorkspaceSettings,
     /// The decoded icon image, once loaded, when the icon is an image.
     pub icon: Option<Image>,
+    /// Notes to go back and forward to.
+    pub nav: crate::nav::NavHistory,
 }
 
 impl Space {
@@ -414,6 +416,7 @@ impl App {
             next_purge: 0.0,
             settings,
             icon: None,
+            nav: Default::default(),
         });
         let i = self.spaces.len() - 1;
         if let Some(g) = &self.git {
@@ -466,6 +469,47 @@ impl App {
 
     pub fn open_note(&mut self, rel: &str, tx: &mut Tx) {
         self.flush();
+        let from = self.editor.as_ref().map(|e| e.rel.clone());
+        if let (Some(from), Some(sp)) = (from, self.space_mut())
+            && from != rel
+            // A note that moved away (its old path) or was deleted isn't somewhere to go back to.
+            && sp.ws.index_of(&from).is_some()
+            && sp.ws.index_of(rel).is_some()
+        {
+            sp.nav.visit(&from);
+        }
+        self.show_note(rel, tx);
+    }
+
+    /// Goes back to the note open before this one.
+    pub fn nav_back(&mut self, tx: &mut Tx) {
+        self.nav_step(true, tx);
+    }
+
+    /// Goes forward again after `nav_back`.
+    pub fn nav_forward(&mut self, tx: &mut Tx) {
+        self.nav_step(false, tx);
+    }
+
+    fn nav_step(&mut self, back: bool, tx: &mut Tx) {
+        self.flush();
+        let current = self.editor.as_ref().map(|e| e.rel.clone());
+        let Some(sp) = self.space_mut() else { return };
+        let ws = &sp.ws;
+        let exists = |r: &str| ws.index_of(r).is_some();
+        let to = if back {
+            sp.nav.back(current.as_deref(), exists)
+        } else {
+            sp.nav.forward(current.as_deref(), exists)
+        };
+        if let Some(to) = to {
+            self.close_preview();
+            self.show_note(&to, tx);
+        }
+    }
+
+    /// Opens `rel` without recording it in the back/forward history.
+    fn show_note(&mut self, rel: &str, tx: &mut Tx) {
         self.load_editor(rel);
         self.main = Main::Editor;
         if let Some(sp) = self.space_mut() {
@@ -554,6 +598,9 @@ impl App {
         match sp.ws.save_note(i, &title, &e.tags, &e.body.text) {
             Ok((i, touched)) => {
                 let saved = &sp.ws.notes[i];
+                if e.rel != saved.rel {
+                    sp.nav.rename(&e.rel, &saved.rel);
+                }
                 e.rel = saved.rel.clone();
                 e.body_dirty = false;
                 e.save_due = None;

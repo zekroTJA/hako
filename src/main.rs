@@ -12,6 +12,7 @@ mod history;
 mod links;
 mod lists;
 mod live;
+mod nav;
 mod note;
 mod search;
 mod theme;
@@ -77,6 +78,17 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Tab && matches!(s.overlay, Overlay::None) && ui::editor::list_key(s, ev, tx) {
         return true;
     }
+    if let Some(back) = nav_key(ev) {
+        if !matches!(s.overlay, Overlay::None) || s.spaces.is_empty() {
+            return false;
+        }
+        if back {
+            s.nav_back(tx);
+        } else {
+            s.nav_forward(tx);
+        }
+        return true;
+    }
     if !m.cmd {
         return false;
     }
@@ -138,6 +150,22 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         true
     } else {
         false
+    }
+}
+
+/// Browser back/forward shortcuts: `Some(true)` for back, `Some(false)` for forward.
+/// The keyboard's Back/Forward keys, Alt+←/→ (⌘[ / ⌘] on macOS, where Option+← moves by word).
+fn nav_key(ev: &KeyEvent) -> Option<bool> {
+    let m = ev.mods;
+    match &ev.key {
+        Key::BrowserBack => Some(true),
+        Key::BrowserForward => Some(false),
+        Key::Left | Key::Right if !cfg!(target_os = "macos") && m.alt && !m.cmd && !m.shift => {
+            Some(ev.key == Key::Left)
+        }
+        Key::Command('[') if cfg!(target_os = "macos") && !m.shift => Some(true),
+        Key::Command(']') if cfg!(target_os = "macos") && !m.shift => Some(false),
+        _ => None,
     }
 }
 

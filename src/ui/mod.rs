@@ -26,6 +26,18 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .fill(t.bg)
+        // The mouse's back/forward buttons step through the notes visited, as in a browser.
+        .on_button(|s: &mut App, b, tx| {
+            if !matches!(s.overlay, Overlay::None) {
+                return false;
+            }
+            match b {
+                rune::PointerButton::Back => s.nav_back(tx),
+                rune::PointerButton::Forward => s.nav_forward(tx),
+                _ => return false,
+            }
+            true
+        })
         .child(rail(s, &t));
     if s.spaces.is_empty() {
         root = root.child(welcome(s, &t));
