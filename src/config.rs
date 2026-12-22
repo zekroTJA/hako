@@ -105,6 +105,8 @@ pub struct WorkspaceSettings {
     /// The workspace's badge in the rail; its initials when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<SpaceIcon>,
+    /// Days a deleted note stays in the trash before it's removed for good; 0 keeps it.
+    pub trash_days: u32,
     /// The badge's background, `#rrggbb`; a colour picked from the folder path when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -128,6 +130,7 @@ impl Default for WorkspaceSettings {
             auto_sync: true,
             icon: None,
             color: None,
+            trash_days: 30,
         }
     }
 }
@@ -313,6 +316,7 @@ mod tests {
             auto_sync: false,
             icon: Some(SpaceIcon::Emoji("📓".into())),
             color: Some("#d9932b".into()),
+            trash_days: 7,
         };
         w.save(d.path()).unwrap();
         assert!(d.path().join(".hako/workspace.json").is_file());
@@ -323,6 +327,7 @@ mod tests {
         assert_eq!(partial.auto_commit_delay, 300);
         assert_eq!(partial.icon, None);
         assert_eq!(partial.color(), None);
+        assert_eq!(partial.trash_days, 30);
         let coloured = WorkspaceSettings {
             color: Some("#1aa39a".into()),
             ..WorkspaceSettings::default()

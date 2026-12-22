@@ -43,6 +43,8 @@ pub struct Space {
     /// When the pending auto-commit is due (window clock seconds).
     pub commit_due: Option<f64>,
     pub next_pull: f64,
+    /// When the trash is next cleared of notes past their time (window clock seconds).
+    pub next_purge: f64,
     /// This workspace's own settings (`.hako/workspace.json`).
     pub settings: WorkspaceSettings,
     /// The decoded icon image, once loaded, when the icon is an image.
@@ -133,6 +135,7 @@ pub enum Confirm {
     DeleteNote(String),
     DeleteFolder(String),
     CloseWorkspace(PathBuf),
+    EmptyTrash,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,6 +159,8 @@ pub enum Overlay {
     Settings,
     /// One workspace's settings, from its context menu.
     SpaceSettings(PathBuf),
+    /// The active workspace's deleted notes.
+    Trash,
     Add {
         mode: AddMode,
     },
@@ -196,6 +201,8 @@ pub struct SettingsUi {
     pub emoji: TextEdit,
     /// The workspace badge's custom colour.
     pub tile_color: TextEdit,
+    /// Days deleted notes are kept.
+    pub trash_days: TextEdit,
 }
 
 /// The version history panel: the open note's commits and the one being previewed.
@@ -247,6 +254,8 @@ pub struct App {
     /// A second git worker for reads (history, old versions), so a slow sync doesn't hold them up.
     pub git_read: Option<git::Worker>,
     pub history: HistoryUi,
+    /// The active workspace's trash, read when the trash opens and after changes to it.
+    pub trash: Vec<crate::trash::TrashItem>,
     pub images: Option<ImageCache>,
     pub media: HashMap<PathBuf, Media>,
     pub waker: Option<Waker>,
@@ -295,11 +304,13 @@ impl App {
                 delay: TextEdit::new(""),
                 emoji: TextEdit::new(""),
                 tile_color: TextEdit::new(""),
+                trash_days: TextEdit::new(""),
             },
             graph: Graph::default(),
             git: None,
             git_read: None,
             history: HistoryUi::default(),
+            trash: Vec::new(),
             images: None,
             media: HashMap::new(),
             waker: None,
@@ -382,6 +393,7 @@ impl App {
                 auto_sync: wc.auto_sync,
                 icon: None,
                 color: None,
+                trash_days: WorkspaceSettings::default().trash_days,
             };
             if seeded != WorkspaceSettings::default() {
                 let _ = seeded.save(path);
@@ -399,6 +411,7 @@ impl App {
             git: GitState::default(),
             commit_due: None,
             next_pull: 0.0,
+            next_purge: 0.0,
             settings,
             icon: None,
         });
@@ -610,6 +623,36 @@ impl App {
         sp.git.remote.is_some() && sp.settings.auto_sync
     }
 
+    /// Clears notes past their time out of each workspace's trash, hourly.
+    fn purge_trash(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let now = crate::note::now_secs();
+        for i in 0..self.spaces.len() {
+            let sp = &mut self.spaces[i];
+            if clock < sp.next_purge {
+                tx.wake_at(sp.next_purge);
+                continue;
+            }
+            sp.next_purge = clock + 3600.0;
+            if crate::trash::purge(&sp.ws.root, sp.settings.trash_days, now) > 0 {
+                self.schedule_commit(i);
+                if self.active == Some(i) {
+                    self.reload_trash();
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Reads the active workspace's trash again.
+    pub fn reload_trash(&mut self) {
+        self.trash = self
+            .space()
+            .map(|sp| crate::trash::list(&sp.ws.root))
+            .unwrap_or_default();
+    }
+
     /// Changes the settings of the workspace at `root` and writes its `.hako/workspace.json`.
     pub fn update_space_settings(&mut self, root: &Path, f: impl FnOnce(&mut WorkspaceSettings)) {
         let Some(i) = self.space_index(root) else {
@@ -657,6 +700,7 @@ impl App {
         changed |= self.drain_git(tx);
         changed |= self.poll_history();
         changed |= self.load_space_icons();
+        changed |= self.purge_trash(clock, tx);
         // Debounced saves.
         let (save_due, title_due, title_focused_now) = match &self.editor {
             Some(e) => (e.save_due, e.title_due, e.title.focused),

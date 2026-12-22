@@ -271,11 +271,13 @@ impl App {
         let Some(i) = self.spaces[ai].ws.index_of(rel) else {
             return;
         };
+        self.flush();
         let open = self.editor.as_ref().is_some_and(|e| e.rel == rel);
         if open {
             self.editor = None;
         }
-        match self.spaces[ai].ws.delete_note(i) {
+        let trashed = self.trash_notes(ai, &[i]);
+        match trashed.and_then(|_| self.spaces[ai].ws.delete_note(i)) {
             Ok(()) => {
                 if open {
                     let next = self.spaces[ai].ws.notes.first().map(|n| n.rel.clone());
@@ -287,9 +289,91 @@ impl App {
                     }
                 }
                 self.schedule_commit(ai);
-                self.toast("Note deleted (it's still in the history)", false);
             }
             Err(e) => self.toast(format!("Couldn't delete: {e}"), true),
+        }
+    }
+
+    /// Copies notes `idx` of workspace `ai` into its trash (the caller deletes the originals).
+    fn trash_notes(&mut self, ai: usize, idx: &[usize]) -> std::io::Result<()> {
+        let now = crate::note::now_secs();
+        let ws = &self.spaces[ai].ws;
+        for &i in idx {
+            let n = &ws.notes[i];
+            let content = match std::fs::read_to_string(ws.path_of(&n.rel)) {
+                Ok(c) => c,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            crate::trash::put(&ws.root, &n.rel, &n.title, &content, now)?;
+        }
+        if self.active == Some(ai) {
+            self.reload_trash();
+        }
+        Ok(())
+    }
+
+    /// Closes the open dialog, going back to the trash from its "Empty trash?" question.
+    pub fn cancel_overlay(&mut self) {
+        self.overlay = match self.overlay {
+            Overlay::Confirm(Confirm::EmptyTrash) => Overlay::Trash,
+            _ => Overlay::None,
+        };
+    }
+
+    pub fn open_trash(&mut self) {
+        if self.space().is_none() {
+            return;
+        }
+        self.reload_trash();
+        self.overlay = Overlay::Trash;
+    }
+
+    /// Puts a trashed note back where it was and opens it.
+    pub fn restore_trashed(&mut self, id: &str, tx: &mut Tx) {
+        let Some(ai) = self.active else { return };
+        let Some(item) = self.trash.iter().find(|i| i.id == id).cloned() else {
+            return;
+        };
+        let root = self.spaces[ai].ws.root.clone();
+        let restored = crate::trash::read(&root, id)
+            .and_then(|c| self.spaces[ai].ws.restore_note(&item.rel, &c))
+            .and_then(|i| crate::trash::remove(&root, id).map(|_| i));
+        match restored {
+            Ok(i) => {
+                let rel = self.spaces[ai].ws.notes[i].rel.clone();
+                self.reload_trash();
+                self.schedule_commit(ai);
+                self.overlay = Overlay::None;
+                self.open_note(&rel, tx);
+            }
+            Err(e) => self.toast(format!("Couldn't restore the note: {e}"), true),
+        }
+    }
+
+    /// Deletes a trashed note for good.
+    pub fn delete_trashed(&mut self, id: &str) {
+        let Some(ai) = self.active else { return };
+        match crate::trash::remove(&self.spaces[ai].ws.root, id) {
+            Ok(()) => {
+                self.reload_trash();
+                self.schedule_commit(ai);
+            }
+            Err(e) => self.toast(format!("Couldn't delete the note: {e}"), true),
+        }
+    }
+
+    pub fn empty_trash(&mut self) {
+        let Some(ai) = self.active else { return };
+        let root = self.spaces[ai].ws.root.clone();
+        let failed = crate::trash::list(&root)
+            .iter()
+            .filter(|i| crate::trash::remove(&root, &i.id).is_err())
+            .count();
+        self.reload_trash();
+        self.schedule_commit(ai);
+        if failed > 0 {
+            self.toast(format!("Couldn't delete {failed} notes from the trash"), true);
         }
     }
 
@@ -404,11 +488,18 @@ impl App {
             .editor
             .as_ref()
             .is_some_and(|e| e.rel.starts_with(&format!("{rel}/")));
+        self.flush();
         if open_inside {
             self.editor = None;
             self.spaces[ai].current = None;
         }
-        match self.spaces[ai].ws.delete_folder(rel) {
+        // The notes inside go to the trash; the folder and anything else in it go.
+        let prefix = format!("{rel}/");
+        let inside: Vec<usize> = (0..self.spaces[ai].ws.notes.len())
+            .filter(|&i| self.spaces[ai].ws.notes[i].rel.starts_with(&prefix))
+            .collect();
+        let trashed = self.trash_notes(ai, &inside);
+        match trashed.and_then(|_| self.spaces[ai].ws.delete_folder(rel)) {
             Ok(()) => {
                 self.schedule_commit(ai);
                 if open_inside
@@ -588,6 +679,10 @@ impl App {
             Confirm::DeleteNote(rel) => self.delete_note(&rel, tx),
             Confirm::DeleteFolder(rel) => self.delete_folder(&rel, tx),
             Confirm::CloseWorkspace(root) => self.close_space(&root, tx),
+            Confirm::EmptyTrash => {
+                self.empty_trash();
+                self.overlay = Overlay::Trash;
+            }
         }
     }
 
@@ -872,6 +967,7 @@ impl App {
         };
         self.settings.remote = TextEdit::new(sp.git.remote.clone().unwrap_or_default());
         self.settings.delay = TextEdit::new(sp.settings.auto_commit_delay.to_string());
+        self.settings.trash_days = TextEdit::new(sp.settings.trash_days.to_string());
         let emoji = match &sp.settings.icon {
             // The field is for emoji the grid doesn't offer.
             Some(SpaceIcon::Emoji(e)) if !crate::ui::dialogs::EMOJI.contains(&e.as_str()) => e.clone(),

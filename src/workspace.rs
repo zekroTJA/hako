@@ -417,6 +417,27 @@ impl Workspace {
         Ok(())
     }
 
+    /// Puts a note's text back at `rel`, or beside it under a free name when `rel` is taken (or
+    /// isn't a plain path inside the workspace). Returns its index.
+    pub fn restore_note(&mut self, rel: &str, content: &str) -> io::Result<usize> {
+        let plain = rel.ends_with(".md")
+            && !rel.starts_with('/')
+            && rel.split('/').all(|p| !p.is_empty() && !is_hidden(p));
+        let folder = if plain { parent_of(rel) } else { "" };
+        let stem = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".md");
+        let taken = !plain || self.by_path.contains_key(rel) || self.path_of(rel).exists();
+        let rel = if taken { self.free_path(folder, stem, None) } else { rel.to_owned() };
+        if !folder.is_empty() {
+            fs::create_dir_all(self.path_of(folder))?;
+            self.add_folder_chain(folder);
+        }
+        fs::write(self.path_of(&rel), content)?;
+        self.notes.push(entry_from(rel.clone(), NoteFile::parse(content)));
+        self.notes.sort_by(|a, b| a.rel.cmp(&b.rel));
+        self.reindex();
+        Ok(self.index_of(&rel).expect("just restored"))
+    }
+
     pub fn create_folder(&mut self, parent: &str, name: &str) -> io::Result<String> {
         let clean: String = name
             .trim()
@@ -801,5 +822,19 @@ mod tests {
         let ws = Workspace::open(d.path()).unwrap();
         let titles: Vec<_> = ws.notes.iter().map(|n| n.title.as_str()).collect();
         assert_eq!(titles, vec!["Real Title", "plain file"]);
+    }
+
+    #[test]
+    fn restore_puts_notes_back_or_beside() {
+        let d = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(d.path()).unwrap();
+        let i = ws.restore_note("gone/away.md", "---\ntitle: Away\n---\nback\n").unwrap();
+        assert_eq!(ws.notes[i].rel, "gone/away.md");
+        assert_eq!(ws.notes[i].title, "Away");
+        assert!(ws.folders.contains(&"gone".to_owned()));
+        let j = ws.restore_note("gone/away.md", "again").unwrap();
+        assert_eq!(ws.notes[j].rel, "gone/away-2.md");
+        let k = ws.restore_note("../escape.md", "x").unwrap();
+        assert_eq!(ws.notes[k].rel, "escape.md");
     }
 }

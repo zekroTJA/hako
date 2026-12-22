@@ -1,6 +1,6 @@
 //! Dialogs: settings, adding a workspace, confirmations and one-line prompts.
 
-use rune::{El, TextEdit, Tx, col, el, row, spacer, text, text_input};
+use rune::{El, TextEdit, Tx, col, el, icon, row, spacer, text, text_input};
 use rune_kit::{SegmentedControl, Switch};
 
 use crate::app::{AddMode, App, Confirm, Overlay, PromptKind};
@@ -292,6 +292,30 @@ fn space_fields(s: &App, t: &Theme, root: &std::path::Path) -> Vec<El> {
             }
         });
     let r = root.to_path_buf();
+    let trash_days = text_input(&s.settings.trash_days, t.ui())
+        .key("trash-days")
+        .label("Days to keep deleted notes")
+        .w(56.0)
+        .single_line()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(t.bg)
+        .border(1.0, t.border)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .on_edit(|s: &mut App| &mut s.settings.trash_days)
+        .on_input_change(move |s: &mut App, _| {
+            if let Ok(v) = s.settings.trash_days.text.trim().parse::<u32>() {
+                let v = v.min(3650);
+                s.update_space_settings(&r, |w| w.trash_days = v);
+                // A shorter time may already make some notes due.
+                if let Some(i) = s.space_index(&r) {
+                    s.spaces[i].next_purge = 0.0;
+                }
+            }
+        });
+    let r = root.to_path_buf();
     let sync = Switch::new(ws.auto_sync)
         .key("auto-sync")
         .label("Sync automatically")
@@ -354,6 +378,13 @@ fn space_fields(s: &App, t: &Theme, root: &std::path::Path) -> Vec<El> {
             "Wait before committing",
             "Seconds of quiet after the last edit.",
             delay,
+        ),
+        section(t, "Trash"),
+        setting(
+            t,
+            "Keep deleted notes",
+            "Days before a deleted note is removed from the trash for good. 0 keeps them.",
+            trash_days,
         ),
         section(t, "Sync"),
         remote,
@@ -683,6 +714,124 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
     card(t, "add", 500.0).child(body)
 }
 
+/// How long the active workspace keeps deleted notes, for confirmations.
+fn kept_for(s: &App) -> String {
+    match s.space().map_or(30, |sp| sp.settings.trash_days) {
+        0 => "where it's kept until you delete it".to_owned(),
+        1 => "where it's kept for a day".to_owned(),
+        d => format!("where it's kept for {d} days"),
+    }
+}
+
+/// The active workspace's deleted notes, newest first, each with Restore and Delete.
+pub fn trash(s: &App, t: &Theme) -> Option<El> {
+    let sp = s.space()?;
+    let days = sp.settings.trash_days;
+    let now = crate::note::now_secs();
+    let mut body = col()
+        .key("trash-body")
+        .w_full()
+        .px(22.0)
+        .pt(18.0)
+        .pb(22.0)
+        .gap(4.0)
+        .child(header(t, "Recently deleted"))
+        .child(
+            text(match days {
+                0 => "Deleted notes stay here until you delete them. Change this in the \
+                      workspace's settings."
+                    .to_owned(),
+                d => format!(
+                    "Deleted notes are removed for good after {d} day{}. Change this in the \
+                     workspace's settings.",
+                    if d == 1 { "" } else { "s" }
+                ),
+            })
+            .font(t.small())
+            .color(t.faint)
+            .wrap()
+            .mb(10.0),
+        );
+    if s.trash.is_empty() {
+        body = body.child(
+            text("The trash is empty.")
+                .font(t.ui())
+                .color(t.muted)
+                .py(18.0),
+        );
+        return Some(card(t, "trash-dialog", 520.0).child(body));
+    }
+    let mut list = col().key("trash-list").w_full().gap(2.0);
+    for item in &s.trash {
+        let folder = crate::workspace::parent_of(&item.rel);
+        let mut detail = format!("Deleted {}", crate::history::ago(item.deleted, now));
+        if !folder.is_empty() {
+            detail = format!("{folder} · {detail}");
+        }
+        if days > 0 {
+            let left = (item.deleted + days as u64 * 86_400).saturating_sub(now).div_ceil(86_400);
+            detail.push_str(&match left {
+                0 | 1 => " · removed within a day".to_owned(),
+                n => format!(" · removed in {n} days"),
+            });
+        }
+        let (restore, delete) = (item.id.clone(), item.id.clone());
+        list = list.child(
+            row()
+                .key(format!("trash-{}", item.id))
+                .w_full()
+                .px(10.0)
+                .py(8.0)
+                .gap(8.0)
+                .items_center()
+                .radius(8.0)
+                .hover_fill(t.hover)
+                .child(icon(&crate::ui::icons::NOTE, 16.0).color(t.faint))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text(item.title.clone()).font(t.ui_medium()).color(t.text).truncate())
+                        .child(text(detail).font(t.small()).color(t.faint).truncate()),
+                )
+                .child(button(
+                    t,
+                    &format!("trash-restore-{}", item.id),
+                    "Restore",
+                    false,
+                    move |s: &mut App, tx| s.restore_trashed(&restore, tx),
+                ))
+                .child(crate::ui::icon_btn(
+                    t,
+                    &format!("trash-delete-{}", item.id),
+                    &crate::ui::icons::TRASH,
+                    "Delete for good",
+                    false,
+                    move |s: &mut App, _| s.delete_trashed(&delete),
+                )),
+        );
+    }
+    body = body
+        .child(
+            col()
+                .w_full()
+                .max_h(420.0)
+                .child(list)
+                .scroll(rune::ScrollSpec::default()),
+        )
+        .child(
+            row().w_full().mt(12.0).child(spacer()).child(button(
+                t,
+                "trash-empty",
+                "Empty trash…",
+                false,
+                |s: &mut App, _| s.overlay = Overlay::Confirm(Confirm::EmptyTrash),
+            )),
+        );
+    Some(card(t, "trash-dialog", 520.0).child(body))
+}
+
 pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
     let (title, detail, action) = match c {
         Confirm::DeleteNote(rel) => {
@@ -692,15 +841,23 @@ pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
                 .unwrap_or_else(|| rel.clone());
             (
                 format!("Delete “{name}”?"),
-                "The file is removed. You can still find it in the workspace's git history."
-                    .to_owned(),
+                format!("It moves to the trash, {}.", kept_for(s)),
                 "Delete",
             )
         }
         Confirm::DeleteFolder(rel) => (
             format!("Delete the folder “{rel}”?"),
-            "Everything inside it is removed. It stays in the git history.".to_owned(),
+            format!(
+                "The notes inside move to the trash, {}. Other files in it are removed \
+                 (they stay in the git history).",
+                kept_for(s)
+            ),
             "Delete folder",
+        ),
+        Confirm::EmptyTrash => (
+            "Empty the trash?".to_owned(),
+            "Every note in it is deleted for good. They stay in the git history.".to_owned(),
+            "Empty trash",
         ),
         Confirm::CloseWorkspace(p) => (
             "Close this workspace?".to_owned(),
@@ -732,7 +889,7 @@ pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
                         "confirm-cancel",
                         "Cancel",
                         false,
-                        |s: &mut App, _| s.overlay = Overlay::None,
+                        |s: &mut App, _| s.cancel_overlay(),
                     ))
                     .child(
                         button(t, "confirm-ok", action, true, |s: &mut App, tx| {

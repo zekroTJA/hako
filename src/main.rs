@@ -15,6 +15,7 @@ mod live;
 mod note;
 mod search;
 mod theme;
+mod trash;
 mod ui;
 mod workspace;
 
@@ -59,7 +60,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if !matches!(s.overlay, Overlay::None) {
-            s.overlay = Overlay::None;
+            s.cancel_overlay();
             return true;
         }
         if s.main == app::Main::Graph {

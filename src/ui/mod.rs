@@ -295,6 +295,18 @@ fn rail(s: &App, t: &Theme) -> El {
         .items_center()
         .child(badges.child(add))
         .child(spacer())
+        .child(if s.space().is_some() {
+            icon_btn(
+                t,
+                "trash",
+                &icons::TRASH,
+                "Recently deleted",
+                matches!(s.overlay, Overlay::Trash),
+                |s: &mut App, _| s.open_trash(),
+            )
+        } else {
+            el()
+        })
         .child(icon_btn(
             t,
             "settings",
@@ -677,6 +689,7 @@ fn overlay(s: &App, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
         Overlay::Search => return Some(search::palette(s, t)),
         Overlay::Settings => dialogs::settings(s, t),
         Overlay::SpaceSettings(root) => dialogs::space_settings(s, t, root)?,
+        Overlay::Trash => dialogs::trash(s, t)?,
         Overlay::Add { mode } => dialogs::add_workspace(s, t, *mode),
         Overlay::Confirm(c) => dialogs::confirm(s, t, c),
         Overlay::Prompt { kind, edit } => dialogs::prompt(t, kind, edit),

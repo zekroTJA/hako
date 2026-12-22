@@ -53,6 +53,11 @@ icon!(
     r#"<path d="M4.5 6.25L8 9.75L11.5 6.25" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    TRASH,
+    "hako-trash",
+    r#"<path d="M2.75 4.5H13.25M6.25 4.5V3.25C6.25 2.97 6.47 2.75 6.75 2.75H9.25C9.53 2.75 9.75 2.97 9.75 3.25V4.5M4.4 4.5L5.05 12.55C5.09 12.95 5.42 13.25 5.82 13.25H10.18C10.58 13.25 10.91 12.95 10.95 12.55L11.6 4.5M6.75 7V10.75M9.25 7V10.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     SETTINGS,
     "hako-settings",
     r#"<path d="M12.57 6.90L14.14 7.17L14.14 8.83L12.57 9.10L12.01 10.46L12.93 11.76L11.76 12.93L10.46 12.01L9.10 12.57L8.83 14.14L7.17 14.14L6.90 12.57L5.54 12.01L4.24 12.93L3.07 11.76L3.99 10.46L3.43 9.10L1.86 8.83L1.86 7.17L3.43 6.90L3.99 5.54L3.07 4.24L4.24 3.07L5.54 3.99L6.90 3.43L7.17 1.86L8.83 1.86L9.10 3.43L10.46 3.99L11.76 3.07L12.93 4.24L12.01 5.54Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none"/>"#
