@@ -23,11 +23,12 @@ finish-args:
 
 modules:
   # Hako runs `git` for history and sync; the runtime doesn't ship it.
+  # NO_RUST: git 2.x builds an optional Rust library with cargo, which the SDK doesn't have.
   - name: git
     buildsystem: simple
     build-commands:
-      - make -j"$FLATPAK_BUILDER_N_JOBS" prefix=/app NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 INSTALL_SYMLINKS=1 all
-      - make prefix=/app NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 INSTALL_SYMLINKS=1 install
+      - make -j"$FLATPAK_BUILDER_N_JOBS" prefix=/app NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 INSTALL_SYMLINKS=1 all
+      - make prefix=/app NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 INSTALL_SYMLINKS=1 install
     cleanup:
       - /share/man
       - /share/gitweb
