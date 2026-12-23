@@ -40,14 +40,21 @@ fn meta_path(root: &Path, id: &str) -> PathBuf {
 
 /// Ids name files, so only plain ones (as `put` makes them) are accepted.
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Puts the note at `rel` (with text `content`) in the trash. The caller removes the original.
 pub fn put(root: &Path, rel: &str, title: &str, content: &str, now: u64) -> io::Result<TrashItem> {
     let d = dir(root);
     fs::create_dir_all(&d)?;
-    let stem = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".md");
+    let stem = rel
+        .rsplit('/')
+        .next()
+        .unwrap_or(rel)
+        .trim_end_matches(".md");
     let slug = slugify(stem);
     let base = format!("{now}-{}", if slug.is_empty() { "note" } else { &slug });
     let mut id = base.clone();
@@ -81,7 +88,8 @@ pub fn list(root: &Path) -> Vec<TrashItem> {
             if !valid_id(&id) || !note_path(root, &id).is_file() {
                 return None;
             }
-            let mut item: TrashItem = serde_json::from_str(&fs::read_to_string(e.path()).ok()?).ok()?;
+            let mut item: TrashItem =
+                serde_json::from_str(&fs::read_to_string(e.path()).ok()?).ok()?;
             item.id = id;
             Some(item)
         })
@@ -135,7 +143,14 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = d.path();
         assert!(list(root).is_empty());
-        let a = put(root, "notes/ideas.md", "Ideas", "---\ntitle: Ideas\n---\nhi\n", 100).unwrap();
+        let a = put(
+            root,
+            "notes/ideas.md",
+            "Ideas",
+            "---\ntitle: Ideas\n---\nhi\n",
+            100,
+        )
+        .unwrap();
         let b = put(root, "ideas.md", "Ideas", "other", 100).unwrap();
         assert_ne!(a.id, b.id, "same name and second get distinct ids");
         let c = put(root, "x.md", "X", "x", 200).unwrap();
@@ -143,7 +158,10 @@ mod tests {
         assert_eq!(ids[0], c.id, "newest first");
         assert_eq!(ids.len(), 3);
         assert_eq!(read(root, &a.id).unwrap(), "---\ntitle: Ideas\n---\nhi\n");
-        assert_eq!(list(root).iter().find(|i| i.id == a.id).unwrap().rel, "notes/ideas.md");
+        assert_eq!(
+            list(root).iter().find(|i| i.id == a.id).unwrap().rel,
+            "notes/ideas.md"
+        );
         remove(root, &a.id).unwrap();
         assert_eq!(list(root).len(), 2);
         assert!(read(root, "../workspace").is_err());

@@ -1048,13 +1048,19 @@ pub fn resolve_embeds(ws: &Workspace, e: &mut Editor) {
 impl App {
     /// Decodes workspace icon images that aren't loaded yet.
     fn load_space_icons(&mut self) -> bool {
-        let Some(cache) = &self.images else { return false };
+        let Some(cache) = &self.images else {
+            return false;
+        };
         let mut changed = false;
         for sp in &mut self.spaces {
             if sp.icon.is_some() {
                 continue;
             }
-            if let Some(bytes) = sp.settings.icon_path(&sp.ws.root).and_then(|p| std::fs::read(p).ok()) {
+            if let Some(bytes) = sp
+                .settings
+                .icon_path(&sp.ws.root)
+                .and_then(|p| std::fs::read(p).ok())
+            {
                 sp.icon = Some(cache.load(bytes));
                 changed = true;
             }

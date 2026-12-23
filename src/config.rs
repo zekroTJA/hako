@@ -342,10 +342,16 @@ mod tests {
             icon: Some(SpaceIcon::Image(name.into())),
             ..WorkspaceSettings::default()
         };
-        assert_eq!(with("icon.png").icon_path(root), Some(root.join(".hako").join("icon.png")));
+        assert_eq!(
+            with("icon.png").icon_path(root),
+            Some(root.join(".hako").join("icon.png"))
+        );
         assert_eq!(with("../secret.png").icon_path(root), None);
         assert_eq!(with("/etc/x.png").icon_path(root), None);
         let json = serde_json::to_string(&with("icon.png")).unwrap();
-        assert!(json.contains(r#""icon":{"kind":"image","value":"icon.png"}"#), "{json}");
+        assert!(
+            json.contains(r#""icon":{"kind":"image","value":"icon.png"}"#),
+            "{json}"
+        );
     }
 }

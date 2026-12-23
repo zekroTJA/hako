@@ -28,7 +28,11 @@ impl NavHistory {
     }
 
     /// The note to go forward to from `current`, as `back` the other way.
-    pub fn forward(&mut self, current: Option<&str>, exists: impl Fn(&str) -> bool) -> Option<String> {
+    pub fn forward(
+        &mut self,
+        current: Option<&str>,
+        exists: impl Fn(&str) -> bool,
+    ) -> Option<String> {
         step(&mut self.forward, &mut self.back, current, exists)
     }
 

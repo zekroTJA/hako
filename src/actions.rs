@@ -373,7 +373,10 @@ impl App {
         self.reload_trash();
         self.schedule_commit(ai);
         if failed > 0 {
-            self.toast(format!("Couldn't delete {failed} notes from the trash"), true);
+            self.toast(
+                format!("Couldn't delete {failed} notes from the trash"),
+                true,
+            );
         }
     }
 
@@ -793,7 +796,8 @@ impl App {
             .map_or(0, |d| d.as_millis());
         let name = format!("icon-{stamp}.{ext}");
         let dir = WorkspaceSettings::dir(root);
-        let copied = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(src, dir.join(&name)));
+        let copied =
+            std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(src, dir.join(&name)));
         match copied {
             Ok(_) => self.update_space_settings(root, |w| w.icon = Some(SpaceIcon::Image(name))),
             Err(e) => self.toast(format!("Couldn't copy the image: {e}"), true),
@@ -972,7 +976,9 @@ impl App {
         self.settings.trash_days = TextEdit::new(sp.settings.trash_days.to_string());
         let emoji = match &sp.settings.icon {
             // The field is for emoji the grid doesn't offer.
-            Some(SpaceIcon::Emoji(e)) if !crate::ui::dialogs::EMOJI.contains(&e.as_str()) => e.clone(),
+            Some(SpaceIcon::Emoji(e)) if !crate::ui::dialogs::EMOJI.contains(&e.as_str()) => {
+                e.clone()
+            }
             _ => String::new(),
         };
         self.settings.emoji = TextEdit::new(emoji);

@@ -196,11 +196,9 @@ pub fn space_badge(sp: &crate::app::Space, t: &Theme, size: f32, radius: f32, ac
         None => tile,
     };
     match (&sp.settings.icon, &sp.icon) {
-        (Some(SpaceIcon::Image(_)), Some(img)) => tile.child(
-            el().size(size, size)
-                .pixels(img.pixels())
-                .role("img"),
-        ),
+        (Some(SpaceIcon::Image(_)), Some(img)) => {
+            tile.child(el().size(size, size).pixels(img.pixels()).role("img"))
+        }
         (Some(SpaceIcon::Emoji(e)), _) if !e.trim().is_empty() => {
             let tile = if custom.is_some() {
                 tile
@@ -226,7 +224,11 @@ pub fn space_badge(sp: &crate::app::Space, t: &Theme, size: f32, radius: f32, ac
             tile.child(
                 text(initials(sp.name()))
                     .font(rune::TextStyle::new(size * 0.36, 650.0))
-                    .color(if light { rune::Color::srgb_u8(0x2b, 0x2a, 0x28) } else { rune::Color::WHITE }),
+                    .color(if light {
+                        rune::Color::srgb_u8(0x2b, 0x2a, 0x28)
+                    } else {
+                        rune::Color::WHITE
+                    }),
             )
         }
     }

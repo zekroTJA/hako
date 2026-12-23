@@ -424,7 +424,11 @@ impl Workspace {
             && !rel.starts_with('/')
             && rel.split('/').all(|p| !p.is_empty() && !is_hidden(p));
         let folder = if plain { parent_of(rel) } else { "" };
-        let stem = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".md");
+        let stem = rel
+            .rsplit('/')
+            .next()
+            .unwrap_or(rel)
+            .trim_end_matches(".md");
         let taken = !plain || self.by_path.contains_key(rel) || self.path_of(rel).exists();
         let rel = if taken { self.free_path(folder, stem, None) } else { rel.to_owned() };
         if !folder.is_empty() {
@@ -432,7 +436,8 @@ impl Workspace {
             self.add_folder_chain(folder);
         }
         fs::write(self.path_of(&rel), content)?;
-        self.notes.push(entry_from(rel.clone(), NoteFile::parse(content)));
+        self.notes
+            .push(entry_from(rel.clone(), NoteFile::parse(content)));
         self.notes.sort_by(|a, b| a.rel.cmp(&b.rel));
         self.reindex();
         Ok(self.index_of(&rel).expect("just restored"))
@@ -828,7 +833,9 @@ mod tests {
     fn restore_puts_notes_back_or_beside() {
         let d = tempfile::tempdir().unwrap();
         let mut ws = Workspace::open(d.path()).unwrap();
-        let i = ws.restore_note("gone/away.md", "---\ntitle: Away\n---\nback\n").unwrap();
+        let i = ws
+            .restore_note("gone/away.md", "---\ntitle: Away\n---\nback\n")
+            .unwrap();
         assert_eq!(ws.notes[i].rel, "gone/away.md");
         assert_eq!(ws.notes[i].title, "Away");
         assert!(ws.folders.contains(&"gone".to_owned()));

@@ -230,14 +230,24 @@ pub fn settings(s: &App, t: &Theme) -> El {
 fn workspace_dir(s: &App, t: &Theme) -> El {
     let mut r = row().gap(8.0).items_center();
     if s.cfg.workspace_dir.is_some() {
-        r = r.child(button(t, "workspace-dir-reset", "Reset", false, |s: &mut App, _| {
-            s.cfg.workspace_dir = None;
-            s.save_config();
-        }));
+        r = r.child(button(
+            t,
+            "workspace-dir-reset",
+            "Reset",
+            false,
+            |s: &mut App, _| {
+                s.cfg.workspace_dir = None;
+                s.save_config();
+            },
+        ));
     }
-    r.child(button(t, "workspace-dir", "Choose…", false, |s: &mut App, tx| {
-        s.pick_workspace_dir(tx)
-    }))
+    r.child(button(
+        t,
+        "workspace-dir",
+        "Choose…",
+        false,
+        |s: &mut App, tx| s.pick_workspace_dir(tx),
+    ))
 }
 
 /// Where a workspace lives and where its settings are kept.
@@ -429,7 +439,9 @@ fn space_icon(s: &App, t: &Theme, sp: &crate::app::Space, root: &std::path::Path
                 .child(text((*e).to_owned()).font(rune::TextStyle::new(17.0, 400.0)))
                 .on_press(move |s: &mut App| {
                     s.settings.emoji = TextEdit::new("");
-                    s.update_space_settings(&r, |w| w.icon = Some(SpaceIcon::Emoji((*e).to_owned())));
+                    s.update_space_settings(&r, |w| {
+                        w.icon = Some(SpaceIcon::Emoji((*e).to_owned()))
+                    });
                 }),
         );
     }
@@ -457,19 +469,25 @@ fn space_icon(s: &App, t: &Theme, sp: &crate::app::Space, root: &std::path::Path
             }
         });
     let r = root.to_path_buf();
-    let mut actions = row()
-        .gap(8.0)
-        .items_center()
-        .child(custom)
-        .child(button(t, "icon-image", "Image…", false, move |s: &mut App, tx| {
-            s.pick_space_icon(&r, tx)
-        }));
+    let mut actions = row().gap(8.0).items_center().child(custom).child(button(
+        t,
+        "icon-image",
+        "Image…",
+        false,
+        move |s: &mut App, tx| s.pick_space_icon(&r, tx),
+    ));
     if sp.settings.icon.is_some() {
         let r = root.to_path_buf();
-        actions = actions.child(button(t, "icon-reset", "Use initials", false, move |s: &mut App, _| {
-            s.settings.emoji = TextEdit::new("");
-            s.update_space_settings(&r, |w| w.icon = None);
-        }));
+        actions = actions.child(button(
+            t,
+            "icon-reset",
+            "Use initials",
+            false,
+            move |s: &mut App, _| {
+                s.settings.emoji = TextEdit::new("");
+                s.update_space_settings(&r, |w| w.icon = None);
+            },
+        ));
     }
     row()
         .w_full()
@@ -513,7 +531,11 @@ fn tile_color(s: &App, t: &Theme, sp: &crate::app::Space, root: &std::path::Path
     );
     for (name, hex) in ACCENTS {
         let color = rune::color::hex(hex).expect("valid");
-        let on = sp.settings.color.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
+        let on = sp
+            .settings
+            .color
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case(hex));
         let r = root.to_path_buf();
         swatches = swatches.child(
             el().key(format!("tile-color-{name}"))
@@ -698,9 +720,13 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
         (AddMode::Clone, false) => {
             button(t, "add-go", "Clone", true, |s: &mut App, _| s.clone_space())
         }
-        (AddMode::Open, false) => button(t, "add-open", "Choose folder…", true, |s: &mut App, tx| {
-            s.pick_folder(tx)
-        }),
+        (AddMode::Open, false) => button(
+            t,
+            "add-open",
+            "Choose folder…",
+            true,
+            |s: &mut App, tx| s.pick_folder(tx),
+        ),
     };
     body = body.child(
         row()
@@ -769,7 +795,9 @@ pub fn trash(s: &App, t: &Theme) -> Option<El> {
             detail = format!("{folder} · {detail}");
         }
         if days > 0 {
-            let left = (item.deleted + days as u64 * 86_400).saturating_sub(now).div_ceil(86_400);
+            let left = (item.deleted + days as u64 * 86_400)
+                .saturating_sub(now)
+                .div_ceil(86_400);
             detail.push_str(&match left {
                 0 | 1 => " · removed within a day".to_owned(),
                 n => format!(" · removed in {n} days"),
@@ -792,7 +820,12 @@ pub fn trash(s: &App, t: &Theme) -> Option<El> {
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(2.0)
-                        .child(text(item.title.clone()).font(t.ui_medium()).color(t.text).truncate())
+                        .child(
+                            text(item.title.clone())
+                                .font(t.ui_medium())
+                                .color(t.text)
+                                .truncate(),
+                        )
                         .child(text(detail).font(t.small()).color(t.faint).truncate()),
                 )
                 .child(button(
@@ -820,15 +853,13 @@ pub fn trash(s: &App, t: &Theme) -> Option<El> {
                 .child(list)
                 .scroll(rune::ScrollSpec::default()),
         )
-        .child(
-            row().w_full().mt(12.0).child(spacer()).child(button(
-                t,
-                "trash-empty",
-                "Empty trash…",
-                false,
-                |s: &mut App, _| s.overlay = Overlay::Confirm(Confirm::EmptyTrash),
-            )),
-        );
+        .child(row().w_full().mt(12.0).child(spacer()).child(button(
+            t,
+            "trash-empty",
+            "Empty trash…",
+            false,
+            |s: &mut App, _| s.overlay = Overlay::Confirm(Confirm::EmptyTrash),
+        )));
     Some(card(t, "trash-dialog", 520.0).child(body))
 }
 
