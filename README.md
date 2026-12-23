@@ -1,6 +1,6 @@
 ![](assets/banner.webp)
 
-Hako is a personal knowledge base and note-taking application which is purely based on local markdown files.
+Hako is a personal knowledge base and note-taking application which is purely based on local markdown files and Git repositories.
 
 ![Hako showing a note with an embedded image, a numbered list and tasks](docs/screenshot-hero.png)
 
