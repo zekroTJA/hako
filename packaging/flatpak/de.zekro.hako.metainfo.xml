@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>de.zekro.hako</id>
+  <name>Hako</name>
+  <summary>A calm, local-first markdown notes app</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.zekrotja">
+    <name>zekroTJA</name>
+  </developer>
+  <description>
+    <p>
+      Hako is a personal knowledge base and note-taking application which is purely based on
+      local markdown files.
+    </p>
+    <ul>
+      <li>WYSIWYG markdown and raw editor</li>
+      <li>Manage multiple workspaces in one window</li>
+      <li>Per-document version history</li>
+      <li>Seamless and automatic remote sync via Git remote repositories</li>
+      <li>Backlinks with graph overview</li>
+      <li>Trash bin for deleted notes with automatic cleanup</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">de.zekro.hako.desktop</launchable>
+  <url type="homepage">https://github.com/zekrotja/hako</url>
+  <url type="bugtracker">https://github.com/zekrotja/hako/issues</url>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <!-- RELEASES -->
+  </releases>
+</component>

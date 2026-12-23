@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Hako
+Comment=A calm, local-first markdown notes app
+Exec=hako
+Icon=de.zekro.hako
+Terminal=false
+Categories=Office;Utility;TextEditor;
+Keywords=notes;markdown;wiki;knowledge;backlinks;
+StartupWMClass=hako

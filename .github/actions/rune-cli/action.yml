@@ -1,0 +1,20 @@
+name: Install rune CLI
+description: Installs the `rune` CLI (for `rune bundle`) at a pinned rune rev, cached across runs.
+inputs:
+  rev:
+    description: rune git rev
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      id: cache
+      with:
+        path: ${{ runner.temp }}/rune-cli
+        key: rune-cli-${{ runner.os }}-${{ runner.arch }}-${{ inputs.rev }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      # Runs in the repo, so it builds with the toolchain from rust-toolchain.toml (rune pins the same).
+      run: cargo install --git https://github.com/anomalyco/rune --rev "${{ inputs.rev }}" rune-cli --locked --root "${{ runner.temp }}/rune-cli"
+    - shell: bash
+      run: echo "${{ runner.temp }}/rune-cli/bin" >> "$GITHUB_PATH"

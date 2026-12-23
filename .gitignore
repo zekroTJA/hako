@@ -1,4 +1,7 @@
 /target
 *.png
 !docs/*.png
+!assets/png/*.png
 /shots
+.DS_Store
+/packaging/flatpak/hako

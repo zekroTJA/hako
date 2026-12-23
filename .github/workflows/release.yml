@@ -1,0 +1,158 @@
+# Builds installable bundles for every platform and publishes them as a GitHub release when a
+# version tag (e.g. `v0.2.0`) is pushed. Can also be run by hand to just build the bundles.
+#
+#   macOS   (arm64)          hako-macos-aarch64.dmg, .app.zip      (ad-hoc signed, not notarized)
+#   Windows (x64, arm64)     hako-windows-<arch>-setup.exe, .zip   (unsigned)
+#   Linux   (x64, arm64)     hako-linux-<arch>.flatpak
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep in sync with the rune rev in Cargo.toml.
+  RUNE_REV: be5483d4f996ae89454e2f06410dffff49380879
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            v="${GITHUB_REF_NAME#v}"
+          else
+            v="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set version
+        shell: bash
+        run: perl -0pi -e 's/^version = "[^"]*"/version = "${{ needs.version.outputs.version }}"/m' Cargo.toml
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-aarch64
+      - name: Install rune CLI
+        uses: ./.github/actions/rune-cli
+        with:
+          rev: ${{ env.RUNE_REV }}
+      - name: Bundle
+        env:
+          # Optional: a Developer ID identity already in the keychain; ad-hoc signing otherwise.
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: rune bundle --target aarch64-apple-darwin --format dmg,app-zip --icon assets/icon.icns
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-macos-aarch64
+          path: |
+            target/bundle/*.dmg
+            target/bundle/*.zip
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set version
+        shell: bash
+        run: perl -0pi -e 's/^version = "[^"]*"/version = "${{ needs.version.outputs.version }}"/m' Cargo.toml
+      - name: Install toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install rune CLI
+        uses: ./.github/actions/rune-cli
+        with:
+          rev: ${{ env.RUNE_REV }}
+      - name: Bundle
+        run: rune bundle --target ${{ matrix.target }} --format win-setup,win-zip --icon packaging/windows/hako.ico
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.target }}
+          path: |
+            target/bundle/*.exe
+            target/bundle/*.zip
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set version
+        run: perl -0pi -e 's/^version = "[^"]*"/version = "${{ needs.version.outputs.version }}"/m' Cargo.toml
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder libxkbcommon-dev libwayland-dev
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.arch }}
+      - name: Cache flatpak-builder state
+        uses: actions/cache@v4
+        with:
+          path: target/flatpak/.flatpak-builder
+          key: flatpak-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/*.yml') }}
+      - name: Build flatpak
+        run: packaging/flatpak/build.sh "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-linux-${{ matrix.arch }}
+          path: target/bundle/*.flatpak
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, macos, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * | tee SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Hako ${{ needs.version.outputs.version }}
+          generate_release_notes: true
+          prerelease: ${{ contains(needs.version.outputs.version, '-') }}
+          files: dist/*

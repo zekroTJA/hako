@@ -183,7 +183,33 @@ fn on_close(s: &mut App, _: &mut Tx) {
     s.shutdown();
 }
 
+/// Windows: when this exe is the `setup.exe` from `rune bundle --format win-setup` (or was run
+/// with `--install-windows` / `--uninstall`), installs or uninstalls the app and exits. Returns
+/// straight away on a normal launch.
+#[cfg(windows)]
+fn run_windows_installer() {
+    use rune_update::win_install::{ProductSpec, run_if_asked_with_product};
+    let data_dir = || dirs::config_dir().map(|d| d.join("hako"));
+    run_if_asked_with_product(
+        || {
+            let mut spec = ProductSpec::new(
+                "Hako",
+                "de.zekro.hako",
+                "hako.exe",
+                env!("CARGO_PKG_VERSION"),
+            );
+            spec.publisher = "zekroTJA".into();
+            spec.homepage = "https://github.com/zekrotja/hako".into();
+            spec.protected_data_dirs = data_dir().into_iter().collect();
+            Some(spec)
+        },
+        data_dir,
+    );
+}
+
 fn main() {
+    #[cfg(windows)]
+    run_windows_installer();
     let cfg = Config::load();
     let scheme = match cfg.theme {
         ThemeMode::System => rune::ColorScheme::System,

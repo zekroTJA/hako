@@ -1,0 +1,129 @@
+# Developer tasks for Hako (https://taskfile.dev). Run `task` to list them.
+version: "3"
+
+vars:
+  # The rune rev pinned in Cargo.toml; the `rune` CLI (for `rune bundle`) must match it.
+  RUNE_REV:
+    sh: grep -m1 -o 'rev = "[0-9a-f]*"' Cargo.toml | cut -d'"' -f2
+  # Installed under target/ so it never replaces a global `rune` at another rev.
+  RUNE: target/rune-cli/bin/rune
+  SCENE: demo
+  SIZE: 1180x760
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list
+
+  # --- Development -----------------------------------------------------------------------------
+
+  run:
+    desc: Run the app (debug build). Pass app flags after --, e.g. `task run -- --scene dark`
+    cmds:
+      - cargo run -- {{.CLI_ARGS}}
+
+  run:scene:
+    desc: Run the app on a demo scene, never touching your real config (SCENE=demo|dark|graph|…)
+    cmds:
+      - cargo run -- --scene {{.SCENE}}
+
+  run:release:
+    desc: Run an optimized build
+    cmds:
+      - cargo run --release -- {{.CLI_ARGS}}
+
+  scenes:
+    desc: List the demo scenes
+    cmds:
+      - cargo run -q -- --list-scenes
+
+  snap:
+    desc: Render a scene headlessly to shots/<SCENE>.png (SCENE=…, SIZE=WxH)
+    cmds:
+      - cargo build -q
+      - mkdir -p shots
+      - ./target/debug/hako --snap shots/{{.SCENE}}.png --scene {{.SCENE}} --size {{.SIZE}} --settle
+      - echo "wrote shots/{{.SCENE}}.png"
+
+  # --- Quality ---------------------------------------------------------------------------------
+
+  test:
+    desc: Run the unit tests. Pass a filter after --, e.g. `task test -- live`
+    cmds:
+      - cargo test -q {{.CLI_ARGS}}
+
+  fmt:
+    desc: Format the code
+    cmds:
+      - cargo fmt
+
+  lint:
+    desc: Check formatting and run clippy
+    cmds:
+      - cargo fmt --check
+      - cargo clippy -q --all-targets
+
+  check:
+    desc: Formatting, clippy and tests (what to run before committing)
+    cmds:
+      - task: lint
+      - task: test
+
+  # --- Builds ----------------------------------------------------------------------------------
+
+  build:
+    desc: Debug build
+    cmds:
+      - cargo build -q
+
+  release:
+    desc: Release binary for the host, or for TARGET=<triple> (e.g. TARGET=aarch64-pc-windows-msvc)
+    cmds:
+      - '{{if .TARGET}}rustup target add {{.TARGET}}{{end}}'
+      - cargo build --release {{if .TARGET}}--target {{.TARGET}}{{end}}
+
+  # --- Bundles (output in target/bundle) -------------------------------------------------------
+
+  rune:install:
+    desc: Install the `rune` CLI at the rune rev pinned in Cargo.toml (needed for bundles)
+    status:
+      - "{{.RUNE}} --version | grep -q {{trunc 12 .RUNE_REV}}"
+    cmds:
+      - cargo install --git https://github.com/anomalyco/rune --rev {{.RUNE_REV}} rune-cli --locked --force --root target/rune-cli
+
+  bundle:
+    desc: Bundles for the host platform
+    cmds:
+      - task: 'bundle:{{OS}}'
+
+  bundle:darwin:
+    desc: macOS (Apple Silicon) .dmg and .app.zip; set APPLE_SIGN_IDENTITY to sign, ad-hoc otherwise
+    platforms: [darwin]
+    deps: [rune:install]
+    cmds:
+      - rustup target add aarch64-apple-darwin
+      - "{{.RUNE}} bundle --target aarch64-apple-darwin --format dmg,app-zip --icon assets/icon.icns"
+
+  bundle:windows:
+    desc: Windows setup.exe and portable .zip for x64 and arm64 (or ARCH=x86_64|aarch64)
+    platforms: [windows]
+    deps: [rune:install]
+    vars:
+      ARCHS: '{{.ARCH | default "x86_64 aarch64"}}'
+    cmds:
+      - for: { var: ARCHS }
+        cmd: |
+          rustup target add {{.ITEM}}-pc-windows-msvc
+          {{.RUNE}} bundle --target {{.ITEM}}-pc-windows-msvc --format win-setup,win-zip --icon packaging/windows/hako.ico
+
+  bundle:linux:
+    desc: Flatpak bundle for the host architecture (needs flatpak and flatpak-builder)
+    platforms: [linux]
+    cmds:
+      - packaging/flatpak/build.sh {{.VERSION}}
+
+  clean:bundle:
+    desc: Remove built bundles
+    cmds:
+      - rm -rf target/bundle target/flatpak

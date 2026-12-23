@@ -1,0 +1,73 @@
+# Flatpak manifest for Hako.
+#
+# The app binary is built outside the sandbox (with the toolchain pinned in rust-toolchain.toml)
+# and copied next to this file as `hako` before running flatpak-builder. `build.sh` does both;
+# the release workflow does the same in CI.
+app-id: de.zekro.hako
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+command: hako
+
+finish-args:
+  # Display: Wayland first, X11 as a fallback; GPU rendering.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Git sync with remote repositories (HTTPS, or SSH through the user's agent).
+  - --share=network
+  - --socket=ssh-auth
+  # Workspaces are plain folders anywhere in the home directory.
+  - --filesystem=home
+
+modules:
+  # Hako runs `git` for history and sync; the runtime doesn't ship it.
+  - name: git
+    buildsystem: simple
+    build-commands:
+      - make -j"$FLATPAK_BUILDER_N_JOBS" prefix=/app NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 INSTALL_SYMLINKS=1 all
+      - make prefix=/app NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 INSTALL_SYMLINKS=1 install
+    cleanup:
+      - /share/man
+      - /share/gitweb
+      - /share/perl5
+    sources:
+      - type: archive
+        url: https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz
+        sha256: f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
+
+  - name: hako
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 hako /app/bin/hako
+      - install -Dm644 de.zekro.hako.desktop /app/share/applications/de.zekro.hako.desktop
+      - install -Dm644 de.zekro.hako.metainfo.xml /app/share/metainfo/de.zekro.hako.metainfo.xml
+      - install -Dm644 icon.svg /app/share/icons/hicolor/scalable/apps/de.zekro.hako.svg
+      - |
+        for s in 16 32 48 64 128 256 512; do
+          install -Dm644 icon-$s.png /app/share/icons/hicolor/${s}x${s}/apps/de.zekro.hako.png
+        done
+    sources:
+      - type: file
+        path: hako
+      - type: file
+        path: de.zekro.hako.desktop
+      - type: file
+        path: de.zekro.hako.metainfo.xml
+      - type: file
+        path: ../../assets/icon.svg
+      - type: file
+        path: ../../assets/png/icon-16.png
+      - type: file
+        path: ../../assets/png/icon-32.png
+      - type: file
+        path: ../../assets/png/icon-48.png
+      - type: file
+        path: ../../assets/png/icon-64.png
+      - type: file
+        path: ../../assets/png/icon-128.png
+      - type: file
+        path: ../../assets/png/icon-256.png
+      - type: file
+        path: ../../assets/png/icon-512.png
