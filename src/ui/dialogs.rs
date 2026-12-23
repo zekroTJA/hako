@@ -189,7 +189,8 @@ pub fn settings(s: &App, t: &Theme) -> El {
                 path_label(&s.cfg.workspace_parent())
             ),
             workspace_dir(s, t),
-        ));
+        ))
+        .children(config_location(t));
     if let Some(sp) = s.space() {
         let root = sp.ws.root.clone();
         body = body.child(
@@ -248,6 +249,41 @@ fn workspace_dir(s: &App, t: &Theme) -> El {
         false,
         |s: &mut App, tx| s.pick_workspace_dir(tx),
     ))
+}
+
+/// Where the app's own settings file is, with a link that shows it in the file manager.
+fn config_location(t: &Theme) -> Option<El> {
+    let path = crate::config::Config::path()?;
+    let label = format!("Settings are saved in {}", path_label(&path));
+    let link = text("Show in file manager")
+        .key("config-reveal")
+        .role("link")
+        .font(t.small())
+        .color(t.accent)
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |_: &mut App, tx: &mut Tx| {
+            // Before the first save there's no file yet: show the nearest folder that exists.
+            if let Some(p) = path.ancestors().find(|p| p.exists()) {
+                let _ = tx.reveal_path(p);
+            }
+        });
+    Some(
+        row()
+            .w_full()
+            .mt(14.0)
+            .gap(6.0)
+            .items_center()
+            .child(
+                text(label)
+                    .font(t.small())
+                    .color(t.faint)
+                    .truncate()
+                    .min_w(0.0),
+            )
+            .child(text("·").font(t.small()).color(t.faint))
+            .child(link),
+    )
 }
 
 /// Where a workspace lives and where its settings are kept.
