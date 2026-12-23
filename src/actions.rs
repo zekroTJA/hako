@@ -725,6 +725,17 @@ impl App {
         self.save_config();
     }
 
+    /// Moves the workspace at `from` to `to` in the rail, keeping the same one active.
+    pub fn move_space(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.spaces.len() || to >= self.spaces.len() {
+            return;
+        }
+        let sp = self.spaces.remove(from);
+        self.spaces.insert(to, sp);
+        self.active = self.active.map(|a| moved_index(a, from, to));
+        self.save_config();
+    }
+
     pub fn open_add(&mut self, mode: AddMode, tx: &mut Tx) {
         // Switching tabs keeps the choices made so far.
         if !matches!(self.overlay, Overlay::Add { .. }) {
@@ -993,4 +1004,35 @@ makes a new note\n- **Ctrl+G** shows the graph of links\n- **Ctrl+E** switches b
 **Ctrl+S** commits now\n\nLink notes by typing `[[` and a title, like [[Ideas]]. Ctrl+click a link to follow it; \
 notes that don't exist yet are created when you do.\n\n- [ ] Drop an image into a note\n- [ ] Link a remote \
 repository in Settings to sync\n"
+}
+
+/// Where the item at index `i` ends up after the item at `from` moves to `to`.
+fn moved_index(i: usize, from: usize, to: usize) -> usize {
+    if i == from {
+        to
+    } else if from < i && i <= to {
+        i - 1
+    } else if to <= i && i < from {
+        i + 1
+    } else {
+        i
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moved_index;
+
+    #[test]
+    fn moved_index_follows_a_move() {
+        // [a, b, c, d]: b (1) moves to 3 gives [a, c, d, b].
+        assert_eq!(moved_index(1, 1, 3), 3);
+        assert_eq!(moved_index(0, 1, 3), 0);
+        assert_eq!(moved_index(2, 1, 3), 1);
+        assert_eq!(moved_index(3, 1, 3), 2);
+        // d (3) moves to 0 gives [d, a, b, c].
+        assert_eq!(moved_index(3, 3, 0), 0);
+        assert_eq!(moved_index(0, 3, 0), 1);
+        assert_eq!(moved_index(2, 3, 0), 3);
+    }
 }

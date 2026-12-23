@@ -234,10 +234,45 @@ pub fn space_badge(sp: &crate::app::Space, t: &Theme, size: f32, radius: f32, ac
     }
 }
 
+/// A workspace badge's drag: past a small slop it lifts and follows the pointer, and letting go
+/// moves the workspace to where it was dropped. A press that doesn't move stays a click.
+fn rail_drag(s: &mut App, i: usize, count: usize, d: &rune::Drag, tx: &mut Tx) {
+    match d.phase {
+        rune::Phase::Down => {
+            s.rail_drag = Some(crate::app::RailDrag { from: i, dy: 0.0, lifted: false });
+            tx.live_only();
+        }
+        rune::Phase::Move => {
+            let Some(r) = s.rail_drag.as_mut().filter(|r| r.from == i) else { return };
+            r.dy = d.dy;
+            r.lifted |= d.dy.abs() > 4.0;
+            if r.lifted {
+                tx.animated();
+            } else {
+                tx.live_only();
+            }
+        }
+        rune::Phase::Up => {
+            let Some(r) = s.rail_drag.take().filter(|r| r.from == i) else { return };
+            let to = r.target(count.min(s.spaces.len()));
+            if r.lifted && !d.cancelled() && to != r.from {
+                // The rows already sit where they land; don't spring them back from their shifts.
+                tx.instant();
+                s.move_space(r.from, to);
+            } else {
+                tx.animated();
+            }
+        }
+    }
+}
+
 fn rail(s: &App, t: &Theme) -> El {
     let mut badges = col().key("workspaces").gap(8.0).items_center().w_full();
+    let count = s.spaces.len();
     for (i, sp) in s.spaces.iter().enumerate() {
         let active = s.active == Some(i);
+        let held = s.rail_drag.filter(|d| d.lifted);
+        let lifted = held.is_some_and(|d| d.from == i);
         let badge = space_badge(sp, t, 36.0, if active { 11.0 } else { 18.0 }, active)
             .key(format!("ws-{i}"))
             .role("tab")
@@ -247,23 +282,32 @@ fn rail(s: &App, t: &Theme) -> El {
             .motion(rune::tok::motion::SNAPPY)
             .focusable(true)
             .on_press(move |s: &mut App, tx: &mut Tx| s.switch_space(i, tx))
-            .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.space_menu(i, p, tx));
+            .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.space_menu(i, p, tx))
+            // Drag a badge up or down to reorder the rail.
+            .on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| {
+                rail_drag(s, i, count, d, tx)
+            });
         let marker = el()
             .w(3.0)
             .h(if active { 20.0 } else { 0.0 })
             .radius(2.0)
             .fill(t.text.alpha(0.75))
             .motion(rune::tok::motion::SNAPPY);
-        badges = badges.child(
-            row()
-                .w_full()
-                .items_center()
-                .child(marker)
-                .child(spacer())
-                .child(badge)
-                .child(spacer())
-                .child(el().w(3.0)),
-        );
+        let mut slot = row()
+            .w_full()
+            .items_center()
+            .motion(rune::tok::motion::SNAPPY)
+            .offset(0.0, held.map_or(0.0, |d| d.shift(i, count)))
+            .child(marker)
+            .child(spacer())
+            .child(badge)
+            .child(spacer())
+            .child(el().w(3.0));
+        if lifted {
+            // Follows the pointer exactly, above the badges it passes.
+            slot = slot.raise().offset_motion(rune::Anim::INSTANT);
+        }
+        badges = badges.child(slot);
     }
     let add = row()
         .key("ws-add")

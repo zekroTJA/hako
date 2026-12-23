@@ -231,6 +231,47 @@ pub struct HistoryUi {
     pub restoring: bool,
 }
 
+/// A workspace badge held in the rail: pressed on row `from`, now `dy` points from the press.
+/// It counts as a drag once it has moved past a small slop (`lifted`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RailDrag {
+    pub from: usize,
+    pub dy: f32,
+    pub lifted: bool,
+}
+
+impl RailDrag {
+    /// Rows are this far apart (badge height plus the rail's gap).
+    pub const PITCH: f32 = 44.0;
+
+    /// Where the badge would land among `count` rows if dropped now.
+    pub fn target(&self, count: usize) -> usize {
+        if !self.lifted || count == 0 {
+            return self.from;
+        }
+        let to = self.from as f32 + (self.dy / Self::PITCH).round();
+        to.clamp(0.0, (count - 1) as f32) as usize
+    }
+
+    /// How far row `i` sits from its place: the held badge follows the pointer, and the rows
+    /// between its old and new place step aside to open the gap.
+    pub fn shift(&self, i: usize, count: usize) -> f32 {
+        if !self.lifted {
+            return 0.0;
+        }
+        let (from, to) = (self.from, self.target(count));
+        if i == from {
+            self.dy
+        } else if from < i && i <= to {
+            -Self::PITCH
+        } else if to <= i && i < from {
+            Self::PITCH
+        } else {
+            0.0
+        }
+    }
+}
+
 pub struct Toast {
     pub text: String,
     pub error: bool,
@@ -267,6 +308,8 @@ pub struct App {
     /// The folder a note dragged in the sidebar would land in ("" is the top
     /// level), and when the drag arrived there (to spring collapsed folders open).
     pub tree_drop: Option<(String, f64)>,
+    /// A workspace badge being dragged to a new place in the rail.
+    pub rail_drag: Option<RailDrag>,
     /// A folder revealed from the breadcrumb, highlighted in the sidebar until the given clock.
     pub folder_flash: Option<(String, f64)>,
     /// Ctrl (Cmd on macOS) is held: the link under the pointer shows that it can be followed.
@@ -320,6 +363,7 @@ impl App {
             clock: 0.0,
             drop_hover: false,
             tree_drop: None,
+            rail_drag: None,
             folder_flash: None,
             ctrl_held: false,
             startup_errors: Vec::new(),
