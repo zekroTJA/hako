@@ -107,6 +107,8 @@ dependencies = [
  "pulldown-cmark",
  "rune",
  "rune-kit",
+ "rune-objc",
+ "rune-window",
  "serde",
  "serde_json",
  "tempfile",

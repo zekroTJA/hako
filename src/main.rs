@@ -5,6 +5,7 @@
 
 mod actions;
 mod app;
+mod app_icon;
 mod config;
 mod demo;
 mod git;
@@ -206,6 +207,7 @@ fn main() {
         .color_scheme(scheme)
         .on_key_capture(on_key)
         .on_modifiers(on_mods)
+        .on_window(app_icon::apply)
         .on_close(on_close)
         .on_quit(on_close)
         .run();

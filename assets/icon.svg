@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Hako app icon: an open isometric box holding two loose sheets, line art in #d82d60 on a
+       #210e13 rounded square. The line art alone, without the background, is logo.svg. -->
+  <defs>
+    <rect id="front-sheet" x="29" y="10" width="19" height="42" rx="3" transform="rotate(12 38.5 31)"/>
+    <rect id="back-sheet" x="17" y="9" width="19" height="42" rx="3" transform="rotate(-13 26.5 30)"/>
+    <!-- The sheets show only above the box's front rim. -->
+    <clipPath id="above-rim">
+      <path d="M0 0H64V27H58L32 40L6 27H0Z"/>
+    </clipPath>
+    <!-- The front sheet hides what's behind it. -->
+    <mask id="behind-front">
+      <rect width="64" height="64" fill="#fff"/>
+      <use href="#front-sheet" xlink:href="#front-sheet" fill="#000" stroke="#000" stroke-width="4"/>
+    </mask>
+    <!-- Both sheets hide the back of the rim. -->
+    <mask id="behind-sheets">
+      <rect width="64" height="64" fill="#fff"/>
+      <g fill="#000" stroke="#000" stroke-width="4" clip-path="url(#above-rim)">
+        <use href="#front-sheet" xlink:href="#front-sheet"/>
+        <use href="#back-sheet" xlink:href="#back-sheet"/>
+      </g>
+    </mask>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#210e13"/>
+  <!-- The art, drawn on the same 64 grid as logo.svg, scaled into the middle with padding. -->
+  <g transform="translate(9.6 9.6) scale(0.7)" fill="none" stroke="#d82d60" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Back of the rim. -->
+    <path d="M6 27L32 14L58 27" mask="url(#behind-sheets)"/>
+    <!-- Sheets, back one first. -->
+    <g clip-path="url(#above-rim)">
+      <g mask="url(#behind-front)">
+        <use href="#back-sheet" xlink:href="#back-sheet"/>
+      </g>
+      <use href="#front-sheet" xlink:href="#front-sheet"/>
+    </g>
+    <!-- Front of the box: the rim and the two visible sides. -->
+    <path d="M6 27L32 40L58 27V44L32 57L6 44Z M32 40V57"/>
+  </g>
+</svg>
