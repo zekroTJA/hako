@@ -295,11 +295,15 @@ impl App {
     }
 
     /// Copies notes `idx` of workspace `ai` into its trash (the caller deletes the originals).
+    /// Blank notes are skipped, so deleting them removes them for good.
     fn trash_notes(&mut self, ai: usize, idx: &[usize]) -> std::io::Result<()> {
         let now = crate::note::now_secs();
         let ws = &self.spaces[ai].ws;
         for &i in idx {
             let n = &ws.notes[i];
+            if n.is_blank() {
+                continue;
+            }
             let content = match std::fs::read_to_string(ws.path_of(&n.rel)) {
                 Ok(c) => c,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,

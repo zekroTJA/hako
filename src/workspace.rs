@@ -37,6 +37,12 @@ impl NoteEntry {
         let name = self.rel.rsplit('/').next().unwrap_or(&self.rel);
         name.strip_suffix(".md").unwrap_or(name)
     }
+
+    /// The note has no text in its body (whatever its title and tags), so there's nothing worth
+    /// keeping in the trash when it's deleted.
+    pub fn is_blank(&self) -> bool {
+        self.body.trim().is_empty()
+    }
 }
 
 pub struct Workspace {
@@ -825,6 +831,17 @@ mod tests {
         let ws = Workspace::open(d.path()).unwrap();
         let titles: Vec<_> = ws.notes.iter().map(|n| n.title.as_str()).collect();
         assert_eq!(titles, vec!["Real Title", "plain file"]);
+    }
+
+    #[test]
+    fn blank_notes_are_those_without_body_text() {
+        let (_d, mut ws) = ws();
+        let empty = ws.create_note("", "Empty", "").unwrap();
+        assert!(ws.notes[empty].is_blank());
+        let spaces = ws.create_note("", "Spaces", "  \n\n\t\n").unwrap();
+        assert!(ws.notes[spaces].is_blank());
+        let text = ws.create_note("", "Text", "\nhello\n").unwrap();
+        assert!(!ws.notes[text].is_blank());
     }
 
     #[test]
