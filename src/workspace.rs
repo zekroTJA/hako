@@ -662,18 +662,16 @@ fn entry_from(rel: String, mut file: NoteFile) -> NoteEntry {
 
 /// A title for a note without one: its first `# heading`, else its file name.
 fn derive_title(rel: &str, body: &str) -> String {
-    for line in body.lines().take(20) {
-        if let Some(h) = line.strip_prefix("# ") {
-            let h = h.trim();
+    if let Some(first) = body.lines().map(str::trim).find(|l| !l.is_empty()) {
+        if let Some(h) = first.strip_prefix("# ") {
             if !h.is_empty() {
                 return h.to_owned();
             }
         }
     }
+
     let name = rel.rsplit('/').next().unwrap_or(rel);
-    name.strip_suffix(".md")
-        .unwrap_or(name)
-        .replace(['-', '_'], " ")
+    name.strip_suffix(".md").unwrap_or(name).replace('_', " ")
 }
 
 fn scan(
