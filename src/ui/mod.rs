@@ -564,7 +564,7 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
     for f in subfolders {
         let open = sp.expanded.contains(f);
         let name = f.rsplit('/').next().unwrap_or(f).to_owned();
-        let (f1, f2) = (f.clone(), f.clone());
+        let (f1, f2, f3) = (f.clone(), f.clone(), f.clone());
         // A drop target, or a folder just revealed from the breadcrumb.
         let target = s.tree_drop.as_ref().is_some_and(|(d, _)| d == f)
             || s.folder_flash.as_ref().is_some_and(|(d, _)| d == f);
@@ -606,7 +606,10 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
                     }
                     s.save_config();
                 })
-                .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.folder_menu(&f2, p, tx)),
+                .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.folder_menu(&f2, p, tx))
+                .on_key(move |s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+                    delete_key(s, ev, crate::app::Confirm::DeleteFolder(f3.clone()))
+                }),
         );
         if open {
             list = tree_rows(s, t, list, f, depth + 1);
@@ -622,7 +625,7 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
     notes.sort_by_key(|n| n.title.to_lowercase());
     for n in notes {
         let selected = current == Some(n.rel.as_str());
-        let (r1, r2) = (n.rel.clone(), n.rel.clone());
+        let (r1, r2, r4) = (n.rel.clone(), n.rel.clone(), n.rel.clone());
         // While typing a new title, show it live in the tree.
         let title = match (&s.editor, selected) {
             (Some(e), true) if !e.title.text.trim().is_empty() => e.title.text.trim().to_owned(),
@@ -663,7 +666,10 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
                         .truncate(),
                 )
                 .on_press(move |s: &mut App, tx: &mut Tx| s.open_note(&r1, tx))
-                .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.note_menu(&r2, p, tx)),
+                .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.note_menu(&r2, p, tx))
+                .on_key(move |s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+                    delete_key(s, ev, crate::app::Confirm::DeleteNote(r4.clone()))
+                }),
         );
     }
     if depth == 0 && sp.ws.notes.is_empty() && sp.ws.folders.is_empty() {
@@ -900,4 +906,19 @@ pub fn path_label(p: &Path) -> String {
         }
     }
     s
+}
+
+/// Backspace or Delete on a focused sidebar row (the editor doesn't have focus then) asks to
+/// delete that note or folder.
+fn delete_key(s: &mut App, ev: &rune::KeyEvent, confirm: crate::app::Confirm) -> bool {
+    let m = ev.mods;
+    if !matches!(ev.key, rune::Key::Backspace | rune::Key::Delete)
+        || m.shift
+        || m.alt
+        || !matches!(s.overlay, Overlay::None)
+    {
+        return false;
+    }
+    s.overlay = Overlay::Confirm(confirm);
+    true
 }
