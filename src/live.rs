@@ -73,6 +73,15 @@ pub struct Decor {
     pub links: Vec<LinkHit>,
     /// List item lines, whose wrapped lines hang under the item's text rather than its marker.
     pub hangs: Vec<Hang>,
+    /// Code blocks, for their copy button.
+    pub code_blocks: Vec<CodeBlock>,
+}
+
+/// A code block: its bytes (fences included, trailing newline not) and the code it holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeBlock {
+    pub range: Range<usize>,
+    pub code: String,
 }
 
 /// The font a piece of a list item's prefix is drawn in.
@@ -208,7 +217,7 @@ pub fn decorate(
     };
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut code_ranges: Vec<Range<usize>> = Vec::new();
-    let mut code_block: Option<(Range<usize>, Option<String>)> = None;
+    let mut code_block: Option<(Range<usize>, Option<String>, String)> = None;
     let mut item_stack: Vec<Range<usize>> = Vec::new();
     for (ev, r) in Parser::new_ext(text, opts).into_offset_iter() {
         match ev {
@@ -249,11 +258,21 @@ pub fn decorate(
                     }
                     CodeBlockKind::Indented => None,
                 };
-                code_block = Some((r, lang));
+                code_block = Some((r, lang, String::new()));
             }
             Event::End(TagEnd::CodeBlock) => {
-                if let Some((r, lang)) = code_block.take() {
+                if let Some((r, lang, code)) = code_block.take() {
+                    let end = r.start + text[r.clone()].trim_end_matches(['\n', '\r']).len();
+                    // The line ending before the closing fence isn't part of the code.
+                    let trimmed = code.strip_suffix('\n').unwrap_or(&code);
+                    let code = trimmed.strip_suffix('\r').unwrap_or(trimmed).to_owned();
+                    cx.d.code_blocks.push(CodeBlock { range: r.start..end, code });
                     code_block_decor(&mut cx, r, lang, syntax);
+                }
+            }
+            Event::Text(t) if code_block.is_some() => {
+                if let Some((_, _, code)) = &mut code_block {
+                    code.push_str(&t);
                 }
             }
             Event::Start(Tag::BlockQuote(_)) => quote(&mut cx, r),
@@ -897,6 +916,20 @@ mod tests {
                 alt: String::new(),
                 width: Some(412)
             }));
+    }
+
+    #[test]
+    fn code_blocks_record_their_code_for_copying() {
+        let text = "intro\n\n```rust\nfn main() {}\nlet x = 1;\n```\n\n    indented\n    code\n\nafter";
+        let d = deco(text, None);
+        let blocks: Vec<_> = d.code_blocks.iter().map(|b| (&text[b.range.clone()], b.code.as_str())).collect();
+        assert_eq!(
+            blocks,
+            [
+                ("```rust\nfn main() {}\nlet x = 1;\n```", "fn main() {}\nlet x = 1;"),
+                ("indented\n    code", "indented\ncode"),
+            ]
+        );
     }
 
     #[test]

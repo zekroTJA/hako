@@ -651,6 +651,8 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             if let Some(e) = &mut s.editor {
                 // Offsets move with the edit: an image's revealed markup hides again.
                 e.peek = None;
+                e.code_hover = None;
+                e.copied = None;
                 // Dead keys (`~`, backtick) come as an input method's commit, which `body_key`
                 // never sees: wrap the selection they replaced after the fact.
                 use rune::InputCause;
@@ -676,11 +678,13 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
                 e.pointer = Some((p.window_x, p.window_y));
             }
             probe_link(s, tx);
+            probe_code(s, tx);
         })
         .on_hover_change(|s: &mut App, over: bool, _: &mut Tx| {
             if !over && let Some(e) = &mut s.editor {
                 e.pointer = None;
                 e.hover = None;
+                e.code_hover = None;
             }
         })
         .on_input_press(|s: &mut App, p: &rune::InputPress, tx: &mut Tx| {
@@ -721,6 +725,11 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
                 true,
             );
             input = input.line_widget_auto(emb.at, w);
+        }
+        for b in &d.code_blocks {
+            if let Some(w) = code_copy(e, t, b, width) {
+                input = input.line_widget_auto(b.range.start, w);
+            }
         }
     }
     input
@@ -802,6 +811,123 @@ pub fn probe_link(s: &mut App, tx: &mut Tx) {
         });
     }
 }
+
+/// How far around a code block's lines the pointer still counts as on it: its background
+/// reaches a little past them.
+const CODE_PAD: f32 = 4.0;
+
+/// Finds the code block under the pointer (`Editor::code_hover`), which shows its copy button.
+fn probe_code(s: &mut App, tx: &mut Tx) {
+    let Some(e) = &mut s.editor else { return };
+    let has_blocks = e
+        .decor
+        .borrow()
+        .as_ref()
+        .is_some_and(|(_, d)| !d.code_blocks.is_empty());
+    let Some((x, y)) = e.pointer.filter(|_| has_blocks) else {
+        set_code_hover(e, None, tx);
+        return;
+    };
+    e.code_probe = e.code_probe.wrapping_add(1);
+    let batch = e.code_probe;
+    tx.text_offset_at("note-body", x, y, move |s: &mut App, at, tx| {
+        let Some(e) = &mut s.editor else { return };
+        if e.code_probe != batch {
+            return tx.live_only();
+        }
+        let block = at.and_then(|at| {
+            let decor = e.decor.borrow();
+            let (_, d) = decor.as_ref()?;
+            d.code_blocks
+                .iter()
+                .find(|b| {
+                    let start = e.body.text[..b.range.start].rfind('\n').map_or(0, |i| i + 1);
+                    start <= at && at <= b.range.end
+                })
+                .map(|b| b.range.clone())
+        });
+        let Some(r) = block else {
+            return set_code_hover(e, None, tx);
+        };
+        // Caret positions snap to the nearest line, even well below the text: check that the
+        // pointer is between the block's first and last lines.
+        tx.text_line("note-body", r.start, move |_: &mut App, first, tx| {
+            tx.text_line("note-body", r.end, move |s: &mut App, last, tx| {
+                let Some(e) = &mut s.editor else { return };
+                if e.code_probe != batch {
+                    return tx.live_only();
+                }
+                let on = match (first, last) {
+                    (Some(f), Some(l)) => {
+                        y >= f.rect[1] - CODE_PAD && y <= l.rect[1] + l.rect[3] + CODE_PAD
+                    }
+                    _ => false,
+                };
+                set_code_hover(e, on.then_some(r.start), tx);
+            });
+        });
+    });
+}
+
+/// Sets the code block under the pointer, rebuilding the view only when it changed.
+fn set_code_hover(e: &mut Editor, hover: Option<usize>, tx: &mut Tx) {
+    if e.code_hover == hover {
+        tx.live_only();
+    }
+    e.code_hover = hover;
+}
+
+/// The copy button at the top right of code block `b`, while the pointer is on the block (or
+/// it was just used). It hangs from the block's first line, so it moves with the text.
+fn code_copy(e: &Editor, t: &Theme, b: &live::CodeBlock, width: f32) -> Option<El> {
+    let start = b.range.start;
+    let copied = e.copied.is_some_and(|(at, _)| at == start);
+    if e.code_hover != Some(start) && !copied {
+        return None;
+    }
+    let size = 24.0;
+    let code = b.code.clone();
+    let button = row()
+        .key(format!("code-copy-{start}"))
+        .role("button")
+        .label(if copied { "Copied" } else { "Copy code" })
+        .help(if copied { "Copied" } else { "Copy code" })
+        .size(size, size)
+        .center()
+        .radius(6.0)
+        .fill(t.code_bg)
+        .border(1.0, t.border)
+        .hover_fill(t.hover)
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            icon(if copied { &icons::CHECK } else { &icons::COPY }, 14.0)
+                .color(if copied { t.accent } else { t.muted }),
+        )
+        .on_hover_change(move |s: &mut App, over: bool, _: &mut Tx| {
+            if over && let Some(e) = &mut s.editor {
+                e.code_hover = Some(start);
+            }
+        })
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            tx.copy(code.clone());
+            let until = tx.clock() + COPIED_FOR;
+            if let Some(e) = &mut s.editor {
+                e.copied = Some((start, until));
+            }
+            tx.wake_at(until);
+        });
+    // Vertically centred on the first line (the fence line of a fenced block).
+    let line = t.body.line_height * 0.88;
+    Some(
+        el().key(format!("code-copy-{start}-anchor"))
+            .w_full()
+            .h(0.0)
+            .child(button.absolute(width - size + 2.0, -(line + size) / 2.0)),
+    )
+}
+
+/// How long a code block's copy button shows a check after copying, in seconds.
+const COPIED_FOR: f64 = 1.5;
 
 /// Sets the link under the pointer, rebuilding the view only when it changed.
 fn set_hover(e: &mut Editor, hover: Option<usize>, tx: &mut Tx) {

@@ -147,3 +147,13 @@ icon!(
     "hako-zen",
     r#"<path d="M2.75 6V2.75H6M10 2.75H13.25V6M13.25 10V13.25H10M6 13.25H2.75V10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
+icon!(
+    COPY,
+    "hako-copy",
+    r#"<rect x="5.25" y="5.25" width="8" height="8" rx="1.6" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.75 5.25V4.1C10.75 3.35 10.15 2.75 9.4 2.75H4.1C3.35 2.75 2.75 3.35 2.75 4.1V9.4C2.75 10.15 3.35 10.75 4.1 10.75H5.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#
+);
+icon!(
+    CHECK,
+    "hako-check",
+    r#"<path d="M3.25 8.5L6.5 11.5L12.75 4.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);

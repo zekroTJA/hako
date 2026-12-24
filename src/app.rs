@@ -98,6 +98,12 @@ pub struct Editor {
     pub peek: Option<usize>,
     /// The embed whose image the pointer is on (it shows its buttons).
     pub media_hover: Option<usize>,
+    /// The code block (its start byte) the pointer is over: it shows its copy button.
+    pub code_hover: Option<usize>,
+    /// The code block hit test in flight (newer pointer moves drop older answers).
+    pub code_probe: u32,
+    /// The code block whose copy button was just pressed, and until when it shows a check.
+    pub copied: Option<(usize, f64)>,
     /// An image being resized by its corner: the embed and its width so far.
     pub resize: Option<(usize, f32)>,
     /// The body as it was while text was selected (the text and the selection), so an input
@@ -127,6 +133,9 @@ impl Editor {
             probe: (0, Vec::new()),
             peek: None,
             media_hover: None,
+            code_hover: None,
+            code_probe: 0,
+            copied: None,
             resize: None,
             sel_before: None,
         }
@@ -875,6 +884,16 @@ impl App {
                 changed = true;
             } else {
                 tx.wake_at(t.until);
+            }
+        }
+        if let Some((_, until)) = self.editor.as_ref().and_then(|e| e.copied) {
+            if clock >= until {
+                if let Some(e) = &mut self.editor {
+                    e.copied = None;
+                }
+                changed = true;
+            } else {
+                tx.wake_at(until);
             }
         }
         if let Some((_, until)) = &self.folder_flash {
