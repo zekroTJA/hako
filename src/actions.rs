@@ -1029,20 +1029,38 @@ impl App {
     }
 
     pub fn run_search(&mut self) {
-        let Some(ai) = self.active else {
-            self.search.hits.clear();
-            return;
-        };
+        self.search.hits.clear();
+        self.search.folders.clear();
+        let Some(ai) = self.active else { return };
         let q = self.search.query.text.clone();
-        self.search.hits = self.search.searcher.search(&self.spaces[ai].ws, &q, 60);
-        self.search.sel = self
-            .search
-            .sel
-            .min(self.search.hits.len().saturating_sub(1));
+        let ws = &self.spaces[ai].ws;
+        // `/…` searches folders.
+        let n = match q.trim_start().strip_prefix('/') {
+            Some(fq) => {
+                self.search.folders = self.search.searcher.search_folders(ws, fq, 60);
+                self.search.folders.len()
+            }
+            None => {
+                self.search.hits = self.search.searcher.search(ws, &q, 60);
+                self.search.hits.len()
+            }
+        };
+        self.search.sel = self.search.sel.min(n.saturating_sub(1));
     }
 
-    /// Opens search hit `i`, placing the caret on its matching line.
+    /// The number of results the search shows: folders for a `/` query, else notes.
+    pub fn search_len(&self) -> usize {
+        self.search.hits.len() + self.search.folders.len()
+    }
+
+    /// Opens search hit `i`, placing the caret on its matching line; or for a folder search,
+    /// shows folder `i` in the sidebar.
     pub fn open_hit(&mut self, i: usize, tx: &mut Tx) {
+        if let Some(f) = self.search.folders.get(i).map(|f| f.path.clone()) {
+            self.overlay = Overlay::None;
+            self.reveal_folder(&f, tx);
+            return;
+        }
         let Some(hit) = self.search.hits.get(i).cloned() else {
             return;
         };

@@ -1,5 +1,6 @@
 //! Fuzzy search over a workspace's notes: titles weigh most, then tags and paths, then the best
-//! matching line of the body. `#tag` words in the query filter by tag.
+//! matching line of the body. `#tag` words in the query filter by tag. A query starting with `/`
+//! searches folder paths instead.
 
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -16,6 +17,15 @@ pub struct Hit {
     pub snippet: Option<(String, Vec<u32>)>,
     /// Byte offset of the snippet's line in the body, to jump to.
     pub line_offset: Option<usize>,
+}
+
+/// A folder found by a `/` search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FolderHit {
+    pub path: String,
+    pub score: u32,
+    /// Char indices of the path that matched.
+    pub hits: Vec<u32>,
 }
 
 pub struct Searcher {
@@ -140,6 +150,52 @@ impl Searcher {
         hits
     }
 
+    /// Folders whose path fuzzy-matches `query` (best first; all of them, sorted, when it's
+    /// empty). Each comes with the char indices of the path that matched.
+    pub fn search_folders(&mut self, ws: &Workspace, query: &str, limit: usize) -> Vec<FolderHit> {
+        let query = query.trim();
+        let mut hits: Vec<FolderHit> = Vec::new();
+        if query.is_empty() {
+            hits = ws
+                .folders
+                .iter()
+                .map(|f| FolderHit {
+                    path: f.clone(),
+                    score: 0,
+                    hits: Vec::new(),
+                })
+                .collect();
+            hits.sort_by_key(|h| h.path.to_lowercase());
+        } else {
+            let fuzzy = Pattern::new(
+                query,
+                CaseMatching::Smart,
+                Normalization::Smart,
+                AtomKind::Fuzzy,
+            );
+            for f in &ws.folders {
+                let mut idx = Vec::new();
+                if let Some(score) = self.score(&fuzzy, f, Some(&mut idx)) {
+                    // The folder's own name counts more than its parents'.
+                    let name = f.rsplit('/').next().unwrap_or(f);
+                    let own = self.score(&fuzzy, name, None).unwrap_or(0);
+                    hits.push(FolderHit {
+                        path: f.clone(),
+                        score: score.max(own * 3 / 2),
+                        hits: idx,
+                    });
+                }
+            }
+            hits.sort_by(|a, b| {
+                b.score
+                    .cmp(&a.score)
+                    .then_with(|| a.path.len().cmp(&b.path.len()))
+            });
+        }
+        hits.truncate(limit);
+        hits
+    }
+
     fn score(
         &mut self,
         p: &Pattern,
@@ -244,5 +300,27 @@ mod tests {
         let c: Vec<char> = s.chars().collect();
         let matched: String = idx.iter().map(|&i| c[i as usize]).collect();
         assert_eq!(matched, "needle");
+    }
+
+    #[test]
+    fn finds_folders_fuzzily() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path()).unwrap();
+        ws.create_folder("", "projects").unwrap();
+        ws.create_folder("projects", "garden").unwrap();
+        ws.create_folder("", "journal").unwrap();
+        let mut s = Searcher::default();
+        let all: Vec<String> = s
+            .search_folders(&ws, "", 10)
+            .into_iter()
+            .map(|h| h.path)
+            .collect();
+        assert_eq!(all, ["journal", "projects", "projects/garden"]);
+        let hits = s.search_folders(&ws, "gdn", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "projects/garden");
+        let hits = s.search_folders(&ws, "proj", 10);
+        assert_eq!(hits[0].path, "projects");
+        assert!(s.search_folders(&ws, "zzz", 10).is_empty());
     }
 }

@@ -1,4 +1,5 @@
-//! The search palette (Ctrl+K): fuzzy search over titles, tags, paths and text.
+//! The search palette (Ctrl+K): fuzzy search over titles, tags, paths and text, or over
+//! folders when the query starts with `/`.
 
 use rune::{El, Key, KeyEvent, ScrollSpec, Span, Tx, col, icon, row, spacer, text, text_input};
 
@@ -26,7 +27,10 @@ pub fn palette(s: &App, t: &Theme) -> El {
         .single_line()
         .color(t.text)
         .caret(t.accent, t.selected)
-        .placeholder("Search notes…   #tag filters by tag", t.faint)
+        .placeholder(
+            "Search notes…   #tag filters by tag, / finds folders",
+            t.faint,
+        )
         .on_edit(|s: &mut App| &mut s.search.query)
         .on_input_change(|s: &mut App, _| {
             s.search.sel = 0;
@@ -34,19 +38,19 @@ pub fn palette(s: &App, t: &Theme) -> El {
         })
         .on_submit(|s: &mut App, tx: &mut Tx| {
             let sel = s.search.sel;
-            if s.search.hits.is_empty() {
+            if s.search_len() > 0 {
+                s.open_hit(sel, tx);
+            } else if !s.search.folders_mode() {
                 // Nothing found: make a note with this title.
                 let title = s.search.query.text.trim().to_owned();
                 if !title.is_empty() {
                     s.overlay = Overlay::None;
                     s.follow_wiki(&title, tx);
                 }
-            } else {
-                s.open_hit(sel, tx);
             }
         })
         .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
-            let n = s.search.hits.len();
+            let n = s.search_len();
             match ev.key {
                 Key::Down if n > 0 => {
                     s.search.sel = (s.search.sel + 1) % n;
@@ -74,7 +78,16 @@ pub fn palette(s: &App, t: &Theme) -> El {
     let Some(sp) = s.space() else {
         return scrim(t, card(t, "search", 640.0).child(head), false);
     };
-    if s.search.hits.is_empty() {
+    let folders = s.search.folders_mode();
+    if folders {
+        if s.search.folders.is_empty() {
+            let msg = if sp.ws.folders.is_empty() { "No folders yet" } else { "No folders match" };
+            results = results.child(text(msg).font(t.ui()).color(t.faint).px(12.0).py(14.0));
+        }
+        for (i, h) in s.search.folders.iter().enumerate() {
+            results = results.child(folder_hit(sp, h, i, i == s.search.sel, t));
+        }
+    } else if s.search.hits.is_empty() {
         let q = s.search.query.text.trim();
         let msg = if q.is_empty() {
             "No notes yet".to_owned()
@@ -154,9 +167,13 @@ pub fn palette(s: &App, t: &Theme) -> El {
         )
         .child(spacer())
         .child(
-            text(format!("{} notes", sp.ws.notes.len()))
-                .font(t.small())
-                .color(t.faint),
+            text(if folders {
+                format!("{} folders", sp.ws.folders.len())
+            } else {
+                format!("{} notes", sp.ws.notes.len())
+            })
+            .font(t.small())
+            .color(t.faint),
         );
     let body = col()
         .key("hits-scroll")
@@ -169,4 +186,49 @@ pub fn palette(s: &App, t: &Theme) -> El {
         card(t, "search", 640.0).child(head).child(body).child(foot),
         false,
     )
+}
+
+/// A folder found by a `/` search: its path, with the matched letters marked, and how many
+/// notes it holds (subfolders included).
+fn folder_hit(
+    sp: &crate::app::Space,
+    h: &crate::search::FolderHit,
+    i: usize,
+    sel: bool,
+    t: &Theme,
+) -> El {
+    let prefix = format!("{}/", h.path);
+    let count = sp
+        .ws
+        .notes
+        .iter()
+        .filter(|n| n.rel.starts_with(&prefix))
+        .count();
+    row()
+        .key(format!("hit-{i}"))
+        .role("option")
+        .a11y_selected(sel)
+        .w_full()
+        .px(12.0)
+        .py(8.0)
+        .gap(8.0)
+        .items_center()
+        .radius(8.0)
+        .fill(if sel { t.selected } else { t.bg.alpha(0.0) })
+        .hover_fill(if sel { t.selected } else { t.hover })
+        .child(icon(&icons::FOLDER, 14.0).color(if sel { t.accent } else { t.faint }))
+        .child(
+            text(h.path.clone())
+                .font(t.ui_medium())
+                .color(t.text)
+                .spans(char_spans(&h.path, &h.hits, t))
+                .truncate(),
+        )
+        .child(spacer())
+        .child(
+            text(if count == 1 { "1 note".to_owned() } else { format!("{count} notes") })
+                .font(t.small())
+                .color(t.faint),
+        )
+        .on_press(move |s: &mut App, tx: &mut Tx| s.open_hit(i, tx))
 }

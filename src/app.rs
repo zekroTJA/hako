@@ -11,7 +11,7 @@ use rune::{Image, ImageCache, MediaSource, Player, TextEdit, Tx, Waker};
 use crate::config::{Config, WorkspaceSettings};
 use crate::git::{self, Job, Outcome};
 use crate::live::{self, Decor};
-use crate::search::{Hit, Searcher};
+use crate::search::{FolderHit, Hit, Searcher};
 use crate::ui::graph::Graph;
 use crate::workspace::Workspace;
 
@@ -184,8 +184,17 @@ pub enum Main {
 pub struct SearchUi {
     pub query: TextEdit,
     pub hits: Vec<Hit>,
+    /// Folders found, when the query starts with `/` (then `hits` is empty).
+    pub folders: Vec<FolderHit>,
     pub sel: usize,
     pub searcher: Searcher,
+}
+
+impl SearchUi {
+    /// The query starts with `/`: it searches folders.
+    pub fn folders_mode(&self) -> bool {
+        self.query.text.trim_start().starts_with('/')
+    }
 }
 
 pub struct AddUi {
@@ -341,6 +350,7 @@ impl App {
             search: SearchUi {
                 query: TextEdit::new(""),
                 hits: Vec::new(),
+                folders: Vec::new(),
                 sel: 0,
                 searcher: Searcher::default(),
             },
