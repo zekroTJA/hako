@@ -1309,6 +1309,9 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Enter && ev.mods.cmd {
         return s.activate_at_caret(tx);
     }
+    if format_key(s, ev, tx) {
+        return true;
+    }
     if list_key(s, ev, tx) {
         return true;
     }
@@ -1331,6 +1334,46 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     false
+}
+
+/// Formatting shortcuts in the note body (⌘ on macOS, Ctrl elsewhere): B toggles bold, I italic,
+/// U a bullet list on the selected lines and L a numbered one.
+fn format_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    use crate::format::{Style, toggle};
+    if !ev.mods.cmd || ev.mods.shift || ev.mods.alt {
+        return false;
+    }
+    let Some(e) = &mut s.editor else { return false };
+    let text = &e.body.text;
+    let sel = (e.body.anchor, e.body.focus);
+    let change = if ev.is_command('b') {
+        Some(toggle(text, sel, Style::Bold))
+    } else if ev.is_command('i') {
+        Some(toggle(text, sel, Style::Italic))
+    } else if ev.is_command('u') || ev.is_command('l') {
+        // Inside a code block the key does nothing.
+        Some(
+            crate::lists::toggle_list(text, sel, ev.is_command('l')).unwrap_or(
+                crate::lists::Change {
+                    range: sel.0..sel.0,
+                    insert: String::new(),
+                    sel,
+                },
+            ),
+        )
+    } else {
+        None
+    };
+    let Some(c) = change else { return false };
+    if !c.range.is_empty() || !c.insert.is_empty() {
+        e.body.set_selection(c.range.start, c.range.end);
+        e.body.insert(&c.insert);
+        e.body.set_selection(c.sel.0, c.sel.1);
+        s.body_changed(tx);
+    } else {
+        e.body.set_selection(c.sel.0, c.sel.1);
+    }
+    true
 }
 
 /// Lists in the focused note body: Enter starts the next item, Tab nests an item and Shift+Tab

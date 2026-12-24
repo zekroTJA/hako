@@ -21,6 +21,8 @@ struct Item {
     ws: usize,
     /// `-`, `*`, `+`, or the number and its `.`/`)`.
     marker: Marker,
+    /// Byte offset (in the line) just after the marker and its spaces, before any task box.
+    body: usize,
     /// Byte offset (in the line) where the item's text starts, after the marker, its spaces and
     /// any task box.
     content: usize,
@@ -85,6 +87,7 @@ fn parse_item(line: &str) -> Option<Item> {
         indent,
         ws,
         marker,
+        body: ws + mlen + spaces,
         content,
         marker_w: mlen + spaces.max(1),
         task,
@@ -245,6 +248,86 @@ pub fn indent(text: &str, sel: (usize, usize), out: bool) -> Option<Change> {
     })
 }
 
+/// Ctrl+U (`numbered` false) and Ctrl+L: makes the lines the selection `sel` touches bullet
+/// (`- `) or numbered (`1. `) items, or plain lines again when they all already are. Items of
+/// the other kind switch over and keep their task box; numbering carries on from a numbered item
+/// just above. `None` inside a code block.
+pub fn toggle_list(text: &str, sel: (usize, usize), numbered: bool) -> Option<Change> {
+    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+    let first = line_start(text, a);
+    if in_code(text, first) {
+        return None;
+    }
+    let last = line_start(
+        text,
+        if b > a && text[..b].ends_with('\n') { b - 1 } else { b },
+    );
+    let end = line_end(text, last);
+    let lines: Vec<&str> = text[first..end].split('\n').collect();
+    // Blank lines between the selected ones stay blank; a single blank line becomes an item.
+    let skip = |l: &str| lines.len() > 1 && l.trim().is_empty();
+    let is_kind = |it: &Item| matches!(it.marker, Marker::Number(..)) == numbered;
+    let remove = lines
+        .iter()
+        .filter(|l| !skip(l))
+        .all(|l| parse_item(l).is_some_and(|it| is_kind(&it)));
+    // Numbering goes on from a numbered item right above, at the same indent.
+    let above = (first > 0)
+        .then(|| &text[line_start(text, first - 1)..first - 1])
+        .and_then(parse_item);
+    let ws_of = |l: &str| l.len() - l.trim_start_matches([' ', '\t']).len();
+    let (mut n, delim) = match above.map(|p| (p.marker, p.ws)) {
+        Some((Marker::Number(k, d), ws)) if ws == ws_of(lines[0]) => (k + 1, d),
+        _ => (1, '.'),
+    };
+    let mut out = String::new();
+    let (mut na, mut nb) = (sel.0, sel.1);
+    let mut pos = first;
+    for (i, l) in lines.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let item = parse_item(l);
+        let ws = item.as_ref().map_or(ws_of(l), |it| it.ws);
+        let gets_marker = !skip(l) && !remove;
+        let marker = if numbered && gets_marker {
+            n += 1;
+            format!("{}{delim} ", n - 1)
+        } else {
+            "- ".to_owned()
+        };
+        // How much of the line's start is replaced, and by what.
+        let (old, new) = match &item {
+            _ if skip(l) => (0, String::new()),
+            Some(it) if remove => (it.content, l[..ws].to_owned()),
+            Some(it) => (it.body, format!("{}{marker}", &l[..ws])),
+            None => (ws, format!("{}{marker}", &l[..ws])),
+        };
+        let new_start = first + out.len();
+        out.push_str(&new);
+        out.push_str(&l[old..]);
+        // A position in the replaced start snaps to where the text begins; later ones keep
+        // their offset into the text.
+        let map = |p: usize| {
+            (pos..=pos + l.len())
+                .contains(&p)
+                .then(|| new_start + new.len() + (p - pos).saturating_sub(old))
+        };
+        if let Some(v) = map(sel.0) {
+            na = v;
+        }
+        if let Some(v) = map(sel.1) {
+            nb = v;
+        }
+        pos += l.len() + 1;
+    }
+    Some(Change {
+        range: first..end,
+        insert: out,
+        sel: (na, nb),
+    })
+}
+
 /// Applies `c` to `text` (for tests and callers working on plain strings).
 #[cfg(test)]
 fn apply(text: &str, c: &Change) -> String {
@@ -361,5 +444,43 @@ mod tests {
         let c = indent(text, (s, e), false).unwrap();
         assert_eq!(apply(text, &c), "- a\n  - b\n  - c\n- d");
         assert_eq!(&apply(text, &c)[c.sel.0..c.sel.1], "b\n  - c");
+    }
+
+    fn press_list(src: &str, numbered: bool) -> Option<String> {
+        let at = src.find('|').unwrap();
+        let text = src.replace('|', "");
+        let c = toggle_list(&text, (at, at), numbered)?;
+        let mut res = apply(&text, &c);
+        res.insert(c.sel.0, '|');
+        Some(res)
+    }
+
+    #[test]
+    fn toggles_bullets_and_numbers_on_a_line() {
+        assert_eq!(press_list("buy mi|lk", false).unwrap(), "- buy mi|lk");
+        assert_eq!(press_list("- buy mi|lk", false).unwrap(), "buy mi|lk");
+        assert_eq!(press_list("  buy|", true).unwrap(), "  1. buy|");
+        assert_eq!(press_list("1. buy|", true).unwrap(), "buy|");
+        assert_eq!(press_list("|", false).unwrap(), "- |");
+        // The other kind switches over, keeping the task box.
+        assert_eq!(press_list("- [ ] buy|", true).unwrap(), "1. [ ] buy|");
+        assert_eq!(press_list("3) buy|", false).unwrap(), "- buy|");
+        // Numbering carries on from the item above.
+        assert_eq!(
+            press_list("1. a\n2. b\nc|", true).unwrap(),
+            "1. a\n2. b\n3. c|"
+        );
+        assert_eq!(press_list("```\nx|\n```", false), None);
+    }
+
+    #[test]
+    fn toggles_lists_over_selected_lines() {
+        let text = "a\n\nb\n- c";
+        let c = toggle_list(text, (0, text.len()), true).unwrap();
+        assert_eq!(apply(text, &c), "1. a\n\n2. b\n3. c");
+        let text = "- a\n- b";
+        let c = toggle_list(text, (0, text.len()), false).unwrap();
+        assert_eq!(apply(text, &c), "a\nb");
+        assert_eq!(c.sel, (0, 3));
     }
 }

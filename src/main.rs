@@ -8,6 +8,7 @@ mod app;
 mod app_icon;
 mod config;
 mod demo;
+mod format;
 mod git;
 mod history;
 mod links;
