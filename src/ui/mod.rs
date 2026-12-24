@@ -18,6 +18,10 @@ use crate::theme::{Theme, badge_color};
 
 pub const RAIL_W: f32 = 54.0;
 
+/// The version history shortcut as tooltips show it: ⌘H hides the app on macOS, so it's ⇧⌘H
+/// there.
+pub const HISTORY_KEY: &str = if cfg!(target_os = "macos") { "Shift+Cmd+H" } else { "Ctrl+H" };
+
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let t = Theme::new(&s.cfg, cx.system_dark());
     cx.foreground(t.text);

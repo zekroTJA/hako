@@ -127,7 +127,8 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.is_command('n') {
         s.new_note(None, tx);
         true
-    } else if ev.is_command('h') {
+    } else if ev.is_command('h') && m.shift == cfg!(target_os = "macos") {
+        // ⌘H hides the app on macOS, so history takes ⇧⌘H there (Ctrl+H elsewhere).
         s.toggle_history();
         true
     } else if ev.is_command('g') {

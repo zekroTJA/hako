@@ -347,7 +347,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
             t,
             "toggle-history",
             &icons::HISTORY,
-            "Version history (Ctrl+H)",
+            &format!("Version history ({})", crate::ui::HISTORY_KEY),
             s.cfg.history_open,
             |s: &mut App, _| s.toggle_history(),
         ))

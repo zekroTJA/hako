@@ -24,7 +24,7 @@ pub fn panel(s: &App, t: &Theme) -> El {
             t,
             "history-close",
             &icons::CLOSE,
-            "Close history (Ctrl+H)",
+            &format!("Close history ({})", crate::ui::HISTORY_KEY),
             false,
             |s: &mut App, _| s.toggle_history(),
         ));
