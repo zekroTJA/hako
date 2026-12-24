@@ -9,6 +9,7 @@ Hako is a personal knowledge base and note-taking application which is purely ba
 - WYSIWYG markdown and raw editor
 - Manage multiple workspaces in one window
 - Workspace-wide fuzzy search
+- Organize notes with folders and tags
 - Per-document version history
 - Seamless and automatic remote sync via Git remote repositories
 - Backlinks with graph overview

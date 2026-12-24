@@ -142,3 +142,8 @@ icon!(
     "hako-diff",
     r#"<path d="M8 2.75V7.75M5.5 5.25H10.5M5.5 11.5H10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="2.75" y="1.25" width="10.5" height="13.5" rx="2" stroke="currentColor" stroke-width="1.2" fill="none"/>"#
 );
+icon!(
+    ZEN,
+    "hako-zen",
+    r#"<path d="M2.75 6V2.75H6M10 2.75H13.25V6M13.25 10V13.25H10M6 13.25H2.75V10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);

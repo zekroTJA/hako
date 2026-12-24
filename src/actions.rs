@@ -917,11 +917,21 @@ impl App {
         }
     }
 
+    /// Enters or leaves zen mode. Zen shows the note, so it leaves the graph.
+    pub fn toggle_zen(&mut self) {
+        self.zen = !self.zen;
+        self.zen_peek = false;
+        if self.zen && self.main == Main::Graph {
+            self.toggle_graph();
+        }
+    }
+
     pub fn toggle_graph(&mut self) {
         self.flush();
         self.main = if self.main == Main::Graph { Main::Editor } else { Main::Graph };
         if self.main == Main::Graph {
             self.graph.reset();
+            self.zen = false;
         }
     }
 

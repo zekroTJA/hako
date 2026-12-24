@@ -73,6 +73,12 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.close_preview();
             return true;
         }
+        // Leaves zen mode, unless the link autocomplete wants the key to close itself.
+        if s.zen && s.editor.as_ref().is_none_or(|e| e.complete.is_none()) {
+            s.toggle_zen();
+            tx.animated();
+            return true;
+        }
         return false;
     }
     // Tab in a list item indents it; taken here, before focus navigation can claim it.
@@ -141,6 +147,9 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 false,
             );
         }
+        true
+    } else if ev.is_command('f') && m.shift {
+        s.toggle_zen();
         true
     } else if ev.is_command('\\') || (ev.is_command('b') && m.shift) {
         s.cfg.sidebar_open = !s.cfg.sidebar_open;

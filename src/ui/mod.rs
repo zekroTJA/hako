@@ -37,12 +37,16 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 _ => return false,
             }
             true
-        })
-        .child(rail(s, &t));
+        });
+    // Zen mode shows only the note; the sidebar floats in from the left edge instead.
+    let zen = s.zen && !s.spaces.is_empty();
+    if !zen {
+        root = root.child(rail(s, &t));
+    }
     if s.spaces.is_empty() {
         root = root.child(welcome(s, &t));
     } else {
-        if s.cfg.sidebar_open {
+        if s.cfg.sidebar_open && !zen {
             root = root.child(sidebar(s, &t));
         }
         let main = match s.main {
@@ -50,8 +54,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             Main::Graph => graph::pane(s, &t, cx),
         };
         root = root.child(main);
-        if s.cfg.history_open && s.main == Main::Editor && s.editor.is_some() {
+        if s.cfg.history_open && s.main == Main::Editor && s.editor.is_some() && !zen {
             root = root.child(history::panel(s, &t));
+        }
+        if zen {
+            root = root.child(zen_sidebar(s, &t));
         }
     }
     if let Some(o) = overlay(s, &t, cx) {
@@ -239,11 +246,17 @@ pub fn space_badge(sp: &crate::app::Space, t: &Theme, size: f32, radius: f32, ac
 fn rail_drag(s: &mut App, i: usize, count: usize, d: &rune::Drag, tx: &mut Tx) {
     match d.phase {
         rune::Phase::Down => {
-            s.rail_drag = Some(crate::app::RailDrag { from: i, dy: 0.0, lifted: false });
+            s.rail_drag = Some(crate::app::RailDrag {
+                from: i,
+                dy: 0.0,
+                lifted: false,
+            });
             tx.live_only();
         }
         rune::Phase::Move => {
-            let Some(r) = s.rail_drag.as_mut().filter(|r| r.from == i) else { return };
+            let Some(r) = s.rail_drag.as_mut().filter(|r| r.from == i) else {
+                return;
+            };
             r.dy = d.dy;
             r.lifted |= d.dy.abs() > 4.0;
             if r.lifted {
@@ -253,7 +266,9 @@ fn rail_drag(s: &mut App, i: usize, count: usize, d: &rune::Drag, tx: &mut Tx) {
             }
         }
         rune::Phase::Up => {
-            let Some(r) = s.rail_drag.take().filter(|r| r.from == i) else { return };
+            let Some(r) = s.rail_drag.take().filter(|r| r.from == i) else {
+                return;
+            };
             let to = r.target(count.min(s.spaces.len()));
             if r.lifted && !d.cancelled() && to != r.from {
                 // The rows already sit where they land; don't spring them back from their shifts.
@@ -476,6 +491,43 @@ fn sidebar(s: &App, t: &Theme) -> El {
         .child(header)
         .child(body)
         .child(git_footer(s, t))
+}
+
+/// How wide the strip along the window's left edge is that brings the sidebar in, in zen mode.
+const ZEN_EDGE: f32 = 40.0;
+
+/// Zen mode's sidebar: hidden off the left edge until the pointer reaches the edge strip, then
+/// floating over the note with a shadow until the pointer leaves it.
+///
+/// One hover area holds both: the edge strip while hidden, widening to the sidebar while shown,
+/// so moving from the edge onto the sidebar never counts as leaving. While hidden (and sliding
+/// out) the panel is inert, so it can't catch the pointer and bring itself back.
+fn zen_sidebar(s: &App, t: &Theme) -> El {
+    let w = s.cfg.sidebar_width;
+    let peek = s.zen_peek;
+    let panel = sidebar(s, t)
+        .shadow(
+            18.0,
+            48.0,
+            rune::Color::BLACK.alpha(if t.dark { 0.5 } else { 0.2 }),
+        )
+        .motion(rune::tok::motion::SNAPPY)
+        // Far enough past the edge that the shadow is out of sight too.
+        .offset(if peek { 0.0 } else { -(w + 64.0) }, 0.0);
+    let panel = if peek { panel } else { panel.inert() };
+    col()
+        .key("zen-edge")
+        .absolute(0.0, 0.0)
+        .w(if peek { w } else { ZEN_EDGE })
+        .h_full()
+        .fill(t.bg.alpha(0.0))
+        .on_hover_change(|s: &mut App, over: bool, tx: &mut Tx| {
+            if s.zen_peek != over {
+                s.zen_peek = over;
+                tx.animated();
+            }
+        })
+        .child(panel)
 }
 
 /// Makes `e` accept notes dragged in the sidebar, moving them into `folder`.

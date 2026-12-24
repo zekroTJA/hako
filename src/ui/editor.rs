@@ -20,7 +20,8 @@ use crate::ui::{icon_btn, icons};
 pub const COLUMN: f32 = 720.0;
 
 pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
-    let top = top_bar(s, t);
+    // Zen mode shows only the note: no top bar, and no linked mentions below it.
+    let top = (!s.zen).then(|| top_bar(s, t));
     let Some(e) = &s.editor else {
         let empty = col()
             .key("no-note")
@@ -40,7 +41,7 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
             .grow(1.0)
             .h_full()
             .min_w(0.0)
-            .child(top)
+            .children(top)
             .child(empty);
     };
     // An old version picked in the history panel shows read-only in place of the note.
@@ -52,7 +53,7 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .w_full()
         .max_w(COLUMN)
         .px(48.0)
-        .pt(28.0)
+        .pt(if s.zen { 72.0 } else { 28.0 })
         .pb(160.0)
         .gap(0.0)
         .child(title_field(shown, t, ro))
@@ -63,7 +64,7 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
             body(s, shown, t, cx, ro)
         })
         .children(probes(t, &decor(s, shown, t), s.cfg.raw_editor));
-    if !ro {
+    if !ro && !s.zen {
         column = column.child(backlinks(s, e, t));
     }
     let mut scroller = col()
@@ -85,7 +86,7 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
     // Always shown while the note overflows, rather than only while scrolling.
     let scroller =
         scroller.scroll_bar_styled(rune_kit::ScrollBarStyle::from_kit(&t.kit).always_visible());
-    let mut pane = col().key("main").grow(1.0).h_full().min_w(0.0).child(top);
+    let mut pane = col().key("main").grow(1.0).h_full().min_w(0.0).children(top);
     if let Some(b) = version_banner(s, t) {
         pane = pane.child(b);
     }
@@ -343,6 +344,17 @@ fn top_bar(s: &App, t: &Theme) -> El {
             "Version history (Ctrl+H)",
             s.cfg.history_open,
             |s: &mut App, _| s.toggle_history(),
+        ))
+        .child(icon_btn(
+            t,
+            "toggle-zen",
+            &icons::ZEN,
+            "Zen mode (Ctrl+Shift+F, Esc to leave)",
+            false,
+            |s: &mut App, tx| {
+                s.toggle_zen();
+                tx.animated();
+            },
         ))
 }
 

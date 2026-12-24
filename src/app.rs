@@ -314,6 +314,10 @@ pub struct App {
     pub folder_flash: Option<(String, f64)>,
     /// Ctrl (Cmd on macOS) is held: the link under the pointer shows that it can be followed.
     pub ctrl_held: bool,
+    /// Zen mode: only the open note shows; the sidebar slides in over it from the left edge.
+    pub zen: bool,
+    /// In zen mode, the pointer is at the left edge or over the floating sidebar.
+    pub zen_peek: bool,
     /// Errors met while opening workspaces at launch, shown once.
     pub startup_errors: Vec<String>,
     pub started: bool,
@@ -366,6 +370,8 @@ impl App {
             rail_drag: None,
             folder_flash: None,
             ctrl_held: false,
+            zen: false,
+            zen_peek: false,
             startup_errors: Vec::new(),
             started: false,
         };
