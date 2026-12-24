@@ -54,8 +54,14 @@ fn set_window_icon(w: &rune::WindowHandle) {
 mod tests {
     #[test]
     fn embedded_icons_decode() {
-        assert!(super::window_icon().is_some(), "the window icon PNG decodes into an icon");
+        assert!(
+            super::window_icon().is_some(),
+            "the window icon PNG decodes into an icon"
+        );
         #[cfg(target_os = "macos")]
-        assert!(rune::image::png_rgba_bytes(super::DOCK_PNG).is_some_and(|(w, h, _)| w == 1024 && h == 1024));
+        assert!(
+            rune::image::png_rgba_bytes(super::DOCK_PNG)
+                .is_some_and(|(w, h, _)| w == 1024 && h == 1024)
+        );
     }
 }

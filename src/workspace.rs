@@ -668,12 +668,11 @@ fn entry_from(rel: String, mut file: NoteFile) -> NoteEntry {
 
 /// A title for a note without one: its first `# heading`, else its file name.
 fn derive_title(rel: &str, body: &str) -> String {
-    if let Some(first) = body.lines().map(str::trim).find(|l| !l.is_empty()) {
-        if let Some(h) = first.strip_prefix("# ") {
-            if !h.is_empty() {
-                return h.to_owned();
-            }
-        }
+    if let Some(first) = body.lines().map(str::trim).find(|l| !l.is_empty())
+        && let Some(h) = first.strip_prefix("# ")
+        && !h.is_empty()
+    {
+        return h.to_owned();
     }
 
     let name = rel.rsplit('/').next().unwrap_or(rel);

@@ -86,7 +86,12 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
     // Always shown while the note overflows, rather than only while scrolling.
     let scroller =
         scroller.scroll_bar_styled(rune_kit::ScrollBarStyle::from_kit(&t.kit).always_visible());
-    let mut pane = col().key("main").grow(1.0).h_full().min_w(0.0).children(top);
+    let mut pane = col()
+        .key("main")
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .children(top);
     if let Some(b) = version_banner(s, t) {
         pane = pane.child(b);
     }
