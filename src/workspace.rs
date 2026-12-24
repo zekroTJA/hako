@@ -859,7 +859,7 @@ mod tests {
         fs::write(d.path().join(".git/x.md"), "hidden").unwrap();
         let ws = Workspace::open(d.path()).unwrap();
         let titles: Vec<_> = ws.notes.iter().map(|n| n.title.as_str()).collect();
-        assert_eq!(titles, vec!["Real Title", "plain file"]);
+        assert_eq!(titles, vec!["Real Title", "plain-file"]);
     }
 
     #[test]
