@@ -63,6 +63,8 @@ pub struct Config {
     pub sidebar_width: f32,
     /// The version history panel is shown beside the editor.
     pub history_open: bool,
+    /// The history preview shows what a version changed (a diff) instead of the version itself.
+    pub history_diff: bool,
     /// Every workspace known to the switcher, in order.
     pub workspaces: Vec<WorkspaceConfig>,
     /// Paths of workspaces open in the switcher at last quit; reopened on launch.
@@ -84,6 +86,7 @@ impl Default for Config {
             sidebar_open: true,
             sidebar_width: 248.0,
             history_open: false,
+            history_diff: false,
             workspaces: Vec::new(),
             open: Vec::new(),
             active: None,
@@ -276,6 +279,13 @@ mod tests {
         assert!(c.workspaces[0].auto_sync);
         assert_eq!(parse_hex("#7c6cf0"), Some([0x7c, 0x6c, 0xf0]));
         assert_eq!(parse_hex("nope"), None);
+        assert!(!c.history_diff);
+        let on = Config {
+            history_diff: true,
+            ..Config::default()
+        };
+        let back: Config = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert!(back.history_diff, "the diff view choice is saved");
         assert_eq!(c.workspace_parent(), Config::default_parent());
     }
 

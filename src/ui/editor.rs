@@ -58,7 +58,7 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .gap(0.0)
         .child(title_field(shown, t, ro))
         .child(tags_row(shown, t, ro))
-        .child(if ro && s.history.diff {
+        .child(if ro && s.cfg.history_diff {
             changes(s, shown, t)
         } else {
             body(s, shown, t, cx, ro)
@@ -160,15 +160,16 @@ fn version_banner(s: &App, t: &Theme) -> Option<El> {
             t,
             "history-diff",
             &icons::DIFF,
-            if s.history.diff {
+            if s.cfg.history_diff {
                 "Show the version"
             } else {
                 "Show what this version changed"
             },
-            s.history.diff,
+            s.cfg.history_diff,
             |s: &mut App, tx: &mut Tx| {
                 tx.blur();
-                s.history.diff = !s.history.diff;
+                s.cfg.history_diff = !s.cfg.history_diff;
+                s.save_config();
             },
         ));
     }

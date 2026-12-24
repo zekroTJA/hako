@@ -233,8 +233,6 @@ pub struct HistoryUi {
     pub selected: Option<String>,
     /// The picked version, read-only, once loaded.
     pub preview: Option<Editor>,
-    /// Show what the picked version changed instead of the version itself.
-    pub diff: bool,
     /// The text of the version before the picked one (empty when it's the first), once loaded:
     /// (the picked commit, that text).
     pub base: Option<(String, String)>,
