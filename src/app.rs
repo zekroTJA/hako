@@ -100,6 +100,10 @@ pub struct Editor {
     pub media_hover: Option<usize>,
     /// An image being resized by its corner: the embed and its width so far.
     pub resize: Option<(usize, f32)>,
+    /// The body as it was while text was selected (the text and the selection), so an input
+    /// method's commit that replaced the selection with `~` or a backtick (dead keys) can be
+    /// turned into wrapping it instead. See `format::surround_commit`.
+    pub sel_before: Option<(String, (usize, usize))>,
 }
 
 impl Editor {
@@ -124,6 +128,7 @@ impl Editor {
             peek: None,
             media_hover: None,
             resize: None,
+            sel_before: None,
         }
     }
 }
@@ -616,8 +621,17 @@ impl App {
             e.save_due = Some(clock + SAVE_DELAY);
             tx.wake_at(clock + SAVE_DELAY);
         }
+        self.remember_selection();
         self.update_complete();
         self.refresh_embeds();
+    }
+
+    /// Keeps `Editor::sel_before` up to date while text is selected in the body.
+    pub fn remember_selection(&mut self) {
+        if let Some(e) = &mut self.editor {
+            let sel = (e.body.anchor, e.body.focus);
+            e.sel_before = (sel.0 != sel.1).then(|| (e.body.text.clone(), sel));
+        }
     }
 
     pub fn title_changed(&mut self, tx: &mut Tx) {

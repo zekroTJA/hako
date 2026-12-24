@@ -132,9 +132,90 @@ fn word_at(text: &str, at: usize) -> Range<usize> {
     if s < e && s <= at && at <= e { s..e } else { at..at }
 }
 
+/// Typing one of these with text selected puts the pair around the selection instead of
+/// replacing it. The selection stays on the inner text, so a second `*` makes `**bold**` and a
+/// second `~` makes `~~struck~~`. Closing brackets wrap too.
+pub fn surround(text: &str, sel: (usize, usize), typed: &str) -> Option<Change> {
+    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+    if a == b {
+        return None;
+    }
+    let (open, close) = match typed {
+        "(" | ")" => ("(", ")"),
+        "[" | "]" => ("[", "]"),
+        "{" | "}" => ("{", "}"),
+        "<" | ">" => ("<", ">"),
+        "`" | "*" | "~" | "_" | "\"" | "'" => (typed, typed),
+        _ => return None,
+    };
+    let n = open.len();
+    Some(Change {
+        insert: format!("{open}{}{close}", &text[a..b]),
+        range: a..b,
+        sel: (sel.0 + n, sel.1 + n),
+    })
+}
+
+/// After an edit: if it replaced the selection in `before` with one pair character (an input
+/// method's commit, as dead keys send `~` and backticks), the change that wraps the selection
+/// instead, taking the edited `text` to the wrapped one.
+pub fn surround_commit(before: &(String, (usize, usize)), text: &str) -> Option<Change> {
+    let (old, sel) = before;
+    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+    let typed = text.get(a..)?.chars().next()?.to_string();
+    let end = a + typed.len();
+    let replaced = text.len() + (b - a) == old.len() + typed.len()
+        && text.get(..a) == old.get(..a)
+        && text.get(end..) == old.get(b..);
+    if !replaced {
+        return None;
+    }
+    let mut c = surround(old, *sel, &typed)?;
+    c.range = a..end;
+    Some(c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sur(text: &str, sel: (usize, usize), typed: &str) -> (String, (usize, usize)) {
+        let c = surround(text, sel, typed).unwrap();
+        let out = format!("{}{}{}", &text[..c.range.start], c.insert, &text[c.range.end..]);
+        (out, c.sel)
+    }
+
+    #[test]
+    fn surrounds_a_selection() {
+        assert_eq!(sur("a big dog", (2, 5), "("), ("a (big) dog".into(), (3, 6)));
+        assert_eq!(sur("a big dog", (5, 2), "]"), ("a [big] dog".into(), (6, 3)));
+        assert_eq!(sur("a big dog", (2, 5), "`"), ("a `big` dog".into(), (3, 6)));
+        assert_eq!(sur("a big dog", (2, 5), "\""), ("a \"big\" dog".into(), (3, 6)));
+        // A second star or tilde doubles the markers.
+        let (t, s) = sur("a big dog", (2, 5), "*");
+        assert_eq!(sur(&t, s, "*"), ("a **big** dog".into(), (4, 7)));
+        let (t, s) = sur("a big dog", (2, 5), "~");
+        assert_eq!(sur(&t, s, "~"), ("a ~~big~~ dog".into(), (4, 7)));
+        // Only with a selection, and only for pair characters.
+        assert!(surround("a big dog", (2, 2), "(").is_none());
+        assert!(surround("a big dog", (2, 5), "x").is_none());
+    }
+
+    #[test]
+    fn turns_a_commit_over_the_selection_into_a_wrap() {
+        let before = ("a big dog".to_owned(), (2, 5));
+        let apply = |text: &str| {
+            let c = surround_commit(&before, text).unwrap();
+            (format!("{}{}{}", &text[..c.range.start], c.insert, &text[c.range.end..]), c.sel)
+        };
+        assert_eq!(apply("a ~ dog"), ("a ~big~ dog".into(), (3, 6)));
+        assert_eq!(apply("a ` dog"), ("a `big` dog".into(), (3, 6)));
+        // Anything else is left alone: other text, or not the selection replaced.
+        assert!(surround_commit(&before, "a x dog").is_none());
+        assert!(surround_commit(&before, "a ~big dog").is_none());
+        assert!(surround_commit(&before, "a ~~ dog").is_none());
+        assert!(surround_commit(&before, "a ~ cat").is_none());
+    }
 
     /// Runs the toggle on `src`, where `[` and `]` mark the selection (or `|` the caret), and
     /// returns the result marked the same way.

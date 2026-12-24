@@ -648,13 +648,28 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             },
         )
         .on_input_change(|s: &mut App, tx: &mut Tx| {
-            // Offsets move with the edit: an image's revealed markup hides again.
             if let Some(e) = &mut s.editor {
+                // Offsets move with the edit: an image's revealed markup hides again.
                 e.peek = None;
+                // Dead keys (`~`, backtick) come as an input method's commit, which `body_key`
+                // never sees: wrap the selection they replaced after the fact.
+                use rune::InputCause;
+                if matches!(tx.input_cause(), Some(InputCause::ImeCommit | InputCause::Typed))
+                    && let Some(before) = e.sel_before.take()
+                    && let Some(c) = crate::format::surround_commit(&before, &e.body.text)
+                {
+                    let mut wrapped = e.body.text.clone();
+                    wrapped.replace_range(c.range, &c.insert);
+                    e.body.amend_text(wrapped);
+                    e.body.set_selection(c.sel.0, c.sel.1);
+                }
             }
             s.body_changed(tx)
         })
-        .on_input_selection(|s: &mut App, _: &mut Tx| s.update_complete())
+        .on_input_selection(|s: &mut App, _: &mut Tx| {
+            s.remember_selection();
+            s.update_complete()
+        })
         .on_input_key(body_key)
         .on_pointer_move_local(|s: &mut App, p: rune::PointerEvent, tx: &mut Tx| {
             if let Some(e) = &mut s.editor {
@@ -1314,6 +1329,19 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if list_key(s, ev, tx) {
+        return true;
+    }
+    // A bracket, quote or markdown marker typed over a selection wraps it. Alt stays allowed:
+    // some layouts need it (or AltGr, Ctrl+Alt on Windows) to type `~`, `[` or `{`.
+    if let Key::Text(t) = &ev.key
+        && (!ev.mods.cmd || ev.mods.alt)
+        && let Some(e) = &mut s.editor
+        && let Some(c) = crate::format::surround(&e.body.text, (e.body.anchor, e.body.focus), t)
+    {
+        e.body.set_selection(c.range.start, c.range.end);
+        e.body.insert(&c.insert);
+        e.body.set_selection(c.sel.0, c.sel.1);
+        s.body_changed(tx);
         return true;
     }
     // Typing `[[` closes the brackets for you.
