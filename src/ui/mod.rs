@@ -803,7 +803,10 @@ pub fn scrim(t: &Theme, card: El, centered: bool) -> El {
         .fill(rune::Color::BLACK.alpha(if t.dark { 0.45 } else { 0.22 }))
         .items_center()
         .modal(true, |s: &mut App| s.overlay = Overlay::None)
-        .on_escape(|s: &mut App, _| s.overlay = Overlay::None);
+        .on_escape(|s: &mut App, _| s.overlay = Overlay::None)
+        // The scrim is the modal and fills the window, so a click on the dimmed background lands
+        // here; the card swallows its own presses (`card`).
+        .on_press(|s: &mut App| s.cancel_overlay());
     s = if centered { s.justify_center() } else { s.pt(90.0) };
     s.child(card)
 }
