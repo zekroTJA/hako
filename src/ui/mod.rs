@@ -360,26 +360,8 @@ fn rail(s: &App, t: &Theme) -> El {
         .hover_fill(t.hover)
         .focusable(true)
         .child(icon(&icons::PLUS, 16.0).color(t.muted))
-        .on_press(|s: &mut App, tx: &mut Tx| {
-            let menu = rune::PopupMenu::new()
-                .item(rune::PopupItem::new("create", "Create new workspace…"))
-                .item(rune::PopupItem::new("open", "Open folder…"))
-                .item(rune::PopupItem::new("clone", "Clone from remote…"));
-            let anchor = tx.press_point().map(|p| p.window());
-            let _ = s;
-            if let Some(anchor) = anchor {
-                tx.popup_menu(
-                    menu,
-                    anchor,
-                    |s: &mut App, picked, tx: &mut Tx| match picked {
-                        Some("create") => s.open_add(AddMode::Create, tx),
-                        Some("clone") => s.open_add(AddMode::Clone, tx),
-                        Some("open") => s.open_add(AddMode::Open, tx),
-                        _ => {}
-                    },
-                );
-            }
-        });
+        // The dialog's tabs pick between creating, cloning and opening; creating comes first.
+        .on_press(|s: &mut App, tx: &mut Tx| s.open_add(AddMode::Create, tx));
     col()
         .key("rail")
         .w(RAIL_W)
