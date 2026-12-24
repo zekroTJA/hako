@@ -13,9 +13,24 @@ use crate::git::{self, Job};
 use crate::live::{LinkKind, MEDIA_EXTS};
 use crate::workspace::{self, relative_url};
 
-/// The payload of a note dragged in the sidebar: its workspace-relative path.
+/// The payload of a note dragged in the sidebar: the root of its workspace and its path there.
 #[derive(Clone, Debug)]
-pub struct NoteDrag(pub String);
+pub struct NoteDrag {
+    pub space: PathBuf,
+    pub rel: String,
+}
+
+/// Two different elements of `v`, both mutable.
+fn pair_mut<T>(v: &mut [T], a: usize, b: usize) -> (&mut T, &mut T) {
+    assert_ne!(a, b);
+    if a < b {
+        let (l, r) = v.split_at_mut(b);
+        (&mut l[a], &mut r[0])
+    } else {
+        let (l, r) = v.split_at_mut(a);
+        (&mut r[0], &mut l[b])
+    }
+}
 
 impl App {
     /// The folder new notes go in: the open note's.
@@ -404,10 +419,19 @@ impl App {
         }
     }
 
-    /// A note dragged in the sidebar was dropped on `folder` ("" is the top level).
+    /// A note dragged in the sidebar was dropped on `folder` ("" is the top level) of the active
+    /// workspace. It may come from another workspace, opened by hovering its badge mid-drag.
     pub fn drop_note(&mut self, drag: &NoteDrag, folder: &str, tx: &mut Tx) {
         self.tree_drop = None;
-        if workspace::parent_of(&drag.0) == folder {
+        self.rail_drop = None;
+        let (Some(to), Some(from)) = (self.active, self.space_index(&drag.space)) else {
+            return;
+        };
+        if from != to {
+            self.move_note_across(from, &drag.rel, to, folder, tx);
+            return;
+        }
+        if workspace::parent_of(&drag.rel) == folder {
             return;
         }
         if !folder.is_empty()
@@ -415,7 +439,49 @@ impl App {
         {
             sp.expanded.insert(folder.to_owned());
         }
-        self.move_note(&drag.0, folder, tx);
+        self.move_note(&drag.rel, folder, tx);
+    }
+
+    /// A dragged note was dropped on workspace `i`'s badge: it goes to that workspace's top
+    /// level, and the workspace opens.
+    pub fn drop_note_on_space(&mut self, drag: &NoteDrag, i: usize, tx: &mut Tx) {
+        self.switch_space(i, tx);
+        self.drop_note(drag, "", tx);
+    }
+
+    /// Moves note `rel` of workspace `from` into `folder` of workspace `to`, switches to `to`
+    /// and opens the note there.
+    fn move_note_across(&mut self, from: usize, rel: &str, to: usize, folder: &str, tx: &mut Tx) {
+        self.flush();
+        let Some(i) = self.spaces[from].ws.index_of(rel) else {
+            return;
+        };
+        let (src, dst) = pair_mut(&mut self.spaces, from, to);
+        let j = match dst.ws.import_note(&src.ws, i, folder) {
+            Ok(j) => j,
+            Err(e) => return self.toast(format!("Couldn't move: {e}"), true),
+        };
+        let new_rel = dst.ws.notes[j].rel.clone();
+        if !folder.is_empty() {
+            dst.expanded.insert(folder.to_owned());
+        }
+        self.schedule_commit(to);
+        if let Err(e) = self.spaces[from].ws.delete_note(i) {
+            self.toast(
+                format!("Copied the note, but couldn't remove the original: {e}"),
+                true,
+            );
+        }
+        let src = &mut self.spaces[from];
+        if src.current.as_deref() == Some(rel) {
+            src.current = None;
+        }
+        if self.active == Some(from) && self.editor.as_ref().is_some_and(|e| e.rel == rel) {
+            self.editor = None;
+        }
+        self.schedule_commit(from);
+        self.switch_space(to, tx);
+        self.open_note(&new_rel, tx);
     }
 
     /// Tracks which folder a sidebar drag hovers, for highlighting and spring-open.
@@ -428,11 +494,27 @@ impl App {
         }
     }
 
-    /// Whether dropping `drag` on `folder` would move anything.
+    /// Tracks which workspace badge a note drag hovers, to switch to it after a moment.
+    pub fn hover_space_drop(&mut self, i: usize, over: bool, clock: f64) {
+        match (self.rail_drop, over) {
+            (Some((j, _)), true) if j == i => {}
+            (_, true) => self.rail_drop = Some((i, clock)),
+            (Some((j, _)), false) if j == i => self.rail_drop = None,
+            _ => {}
+        }
+    }
+
+    /// Whether the dragged note still exists in the workspace it came from.
+    pub fn drag_valid(&self, drag: &NoteDrag) -> bool {
+        self.space_index(&drag.space)
+            .is_some_and(|i| self.spaces[i].ws.index_of(&drag.rel).is_some())
+    }
+
+    /// Whether dropping `drag` on `folder` of the active workspace would move anything.
     pub fn can_drop(&self, drag: &NoteDrag, folder: &str) -> bool {
-        self.space()
-            .is_some_and(|sp| sp.ws.index_of(&drag.0).is_some())
-            && workspace::parent_of(&drag.0) != folder
+        self.drag_valid(drag)
+            && (self.space().is_none_or(|sp| sp.ws.root != drag.space)
+                || workspace::parent_of(&drag.rel) != folder)
     }
 
     pub fn create_folder(&mut self, parent: &str, name: &str) {

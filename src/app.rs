@@ -21,6 +21,8 @@ pub const SAVE_DELAY: f64 = 0.8;
 pub const TITLE_DELAY: f64 = 2.5;
 /// How long a dragged note hovers over a collapsed folder before it opens.
 const SPRING_OPEN: f64 = 0.7;
+/// How long a dragged note hovers over a workspace badge before that workspace opens.
+const SPRING_SWITCH: f64 = 0.6;
 /// How long a folder revealed from the breadcrumb stays highlighted in the sidebar.
 const FOLDER_FLASH: f64 = 1.2;
 
@@ -308,6 +310,8 @@ pub struct App {
     /// The folder a note dragged in the sidebar would land in ("" is the top
     /// level), and when the drag arrived there (to spring collapsed folders open).
     pub tree_drop: Option<(String, f64)>,
+    /// The workspace badge a dragged note hovers, and since when (to switch to it).
+    pub rail_drop: Option<(usize, f64)>,
     /// A workspace badge being dragged to a new place in the rail.
     pub rail_drag: Option<RailDrag>,
     /// A folder revealed from the breadcrumb, highlighted in the sidebar until the given clock.
@@ -367,6 +371,7 @@ impl App {
             clock: 0.0,
             drop_hover: false,
             tree_drop: None,
+            rail_drop: None,
             rail_drag: None,
             folder_flash: None,
             ctrl_held: false,
@@ -868,6 +873,16 @@ impl App {
                 changed = true;
             } else {
                 tx.wake_at(since + SPRING_OPEN);
+            }
+        }
+        if let Some((i, since)) = self.rail_drop
+            && self.active != Some(i)
+        {
+            if clock - since >= SPRING_SWITCH {
+                self.switch_space(i, tx);
+                changed = true;
+            } else {
+                tx.wake_at(since + SPRING_SWITCH);
             }
         }
         changed |= self.load_media();

@@ -411,6 +411,36 @@ impl Workspace {
         Ok((self.index_of(&new_rel).expect("moved"), touched))
     }
 
+    /// Copies note `i` of another workspace `src` into `folder` here, under a free name when its
+    /// file name is taken. Files its relative links point at (images, attachments) are copied
+    /// into `.assets` and the links rewritten to them. Returns its index here; the caller
+    /// deletes the original.
+    pub fn import_note(&mut self, src: &Workspace, i: usize, folder: &str) -> io::Result<usize> {
+        let n = &src.notes[i];
+        let body = links::rewrite_md_urls(&n.body, |u| {
+            if is_external(u) || u.starts_with('#') {
+                return None;
+            }
+            let path = src.resolve_url(&n.rel, u)?;
+            let file = path.is_file()
+                && path.starts_with(&src.root)
+                && path.extension().is_none_or(|e| e != "md");
+            if !file {
+                return None;
+            }
+            let copied = self.import_asset(&path).ok()?;
+            Some(relative_url(folder, &copied))
+        });
+        let file = NoteFile {
+            meta: n.meta.clone(),
+            body: body.unwrap_or_else(|| n.body.clone()),
+        };
+        self.restore_note(
+            &join_rel(folder, &format!("{}.md", n.stem())),
+            &file.serialize(),
+        )
+    }
+
     pub fn delete_note(&mut self, i: usize) -> io::Result<()> {
         let rel = self.notes[i].rel.clone();
         match fs::remove_file(self.path_of(&rel)) {
@@ -857,5 +887,35 @@ mod tests {
         assert_eq!(ws.notes[j].rel, "gone/away-2.md");
         let k = ws.restore_note("../escape.md", "x").unwrap();
         assert_eq!(ws.notes[k].rel, "escape.md");
+    }
+
+    #[test]
+    fn importing_a_note_copies_it_and_its_assets() {
+        let (_a, mut src) = ws();
+        let (_b, mut dst) = ws();
+        fs::create_dir_all(src.root.join("sub")).unwrap();
+        fs::write(src.root.join("sub/pic.png"), b"png").unwrap();
+        let i = src
+            .create_note(
+                "sub",
+                "Trip",
+                "![](pic.png) and [site](https://x.y) and [[Other]]",
+            )
+            .unwrap();
+        dst.create_note("", "Trip", "taken").unwrap();
+        let j = dst.import_note(&src, i, "").unwrap();
+        let n = &dst.notes[j];
+        assert_eq!(n.rel, "trip-2.md");
+        assert_eq!(n.title, "Trip");
+        assert_eq!(
+            n.body,
+            "![](.assets/pic.png) and [site](https://x.y) and [[Other]]\n"
+        );
+        assert_eq!(fs::read(dst.root.join(".assets/pic.png")).unwrap(), b"png");
+        // Into a folder, the asset link climbs out of it.
+        let k = dst.import_note(&src, i, "a/b").unwrap();
+        assert_eq!(dst.notes[k].rel, "a/b/trip.md");
+        assert!(dst.notes[k].body.starts_with("![](../../.assets/pic.png)"));
+        assert!(dst.folders.contains(&"a/b".to_owned()));
     }
 }

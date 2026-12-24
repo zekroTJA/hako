@@ -288,7 +288,20 @@ fn rail(s: &App, t: &Theme) -> El {
         let active = s.active == Some(i);
         let held = s.rail_drag.filter(|d| d.lifted);
         let lifted = held.is_some_and(|d| d.from == i);
-        let badge = space_badge(sp, t, 36.0, if active { 11.0 } else { 18.0 }, active)
+        // A note dragged here: switches to this workspace after a moment, or lands at its top level.
+        let drop_here = s.rail_drop.is_some_and(|(j, _)| j == i);
+        let radius = if active { 11.0 } else { 18.0 };
+        let badge = space_badge(sp, t, 36.0, radius, active)
+            .accepts_payload(|s: &App, p: &rune::DragPayload| {
+                p.downcast_ref::<NoteDrag>()
+                    .is_some_and(|d| s.drag_valid(d))
+            })
+            .on_payload_hover(move |s: &mut App, h: &rune::PayloadHover, tx: &mut Tx| {
+                s.hover_space_drop(i, h.over(), tx.clock())
+            })
+            .on_payload_drop_as(move |s: &mut App, d: &NoteDrag, _, tx: &mut Tx| {
+                s.drop_note_on_space(d, i, tx)
+            })
             .key(format!("ws-{i}"))
             .role("tab")
             .label(sp.name().to_owned())
@@ -315,7 +328,18 @@ fn rail(s: &App, t: &Theme) -> El {
             .offset(0.0, held.map_or(0.0, |d| d.shift(i, count)))
             .child(marker)
             .child(spacer())
-            .child(badge)
+            // The ring sits on a wrapper: the badge clips to its rounded shape, outline included.
+            .child(
+                el().size(36.0, 36.0)
+                    .radius(radius)
+                    .motion(rune::tok::motion::SNAPPY)
+                    .outline(
+                        2.0,
+                        2.0,
+                        if drop_here { t.accent.alpha(0.8) } else { t.accent.alpha(0.0) },
+                    )
+                    .child(badge),
+            )
             .child(spacer())
             .child(el().w(3.0));
         if lifted {
@@ -622,14 +646,20 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
             (Some(e), true) if !e.title.text.trim().is_empty() => e.title.text.trim().to_owned(),
             _ => n.title.clone(),
         };
-        let r3 = n.rel.clone();
+        let drag = NoteDrag {
+            space: sp.ws.root.clone(),
+            rel: n.rel.clone(),
+        };
         let note_row = row()
             .key(format!("note:{}", n.rel))
-            .draggable(move |_: &App| Some(rune::DragPayload::new(NoteDrag(r3.clone()))))
+            .draggable(move |_: &App| Some(rune::DragPayload::new(drag.clone())))
             // A small pill beside the pointer keeps the target row readable.
             .drag_preview_label(title.clone())
             .drag_ghost_offset(16.0, 12.0)
-            .on_payload_drag_end(|s: &mut App, _, _: &mut Tx| s.tree_drop = None);
+            .on_payload_drag_end(|s: &mut App, _, _: &mut Tx| {
+                s.tree_drop = None;
+                s.rail_drop = None;
+            });
         // Dropping onto a note lands in that note's folder.
         list = list.child(
             note_drop_target(note_row, folder.to_owned())
