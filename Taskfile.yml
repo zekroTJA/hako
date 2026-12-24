@@ -80,7 +80,7 @@ tasks:
   release:
     desc: Release binary for the host, or for TARGET=<triple> (e.g. TARGET=aarch64-pc-windows-msvc)
     cmds:
-      - '{{if .TARGET}}rustup target add {{.TARGET}}{{end}}'
+      - "{{if .TARGET}}rustup target add {{.TARGET}}{{end}}"
       - cargo build --release {{if .TARGET}}--target {{.TARGET}}{{end}}
 
   # --- Bundles (output in target/bundle) -------------------------------------------------------
@@ -95,15 +95,17 @@ tasks:
   bundle:
     desc: Bundles for the host platform
     cmds:
-      - task: 'bundle:{{OS}}'
+      - task: "bundle:{{OS}}"
 
   bundle:darwin:
     desc: macOS (Apple Silicon) .dmg and .app.zip; set APPLE_SIGN_IDENTITY to sign, ad-hoc otherwise
+    aliases: [bundle:macos]
     platforms: [darwin]
     deps: [rune:install]
     cmds:
       - rustup target add aarch64-apple-darwin
-      - "{{.RUNE}} bundle --target aarch64-apple-darwin --format dmg,app-zip --icon assets/icon.icns"
+      - "{{.RUNE}} bundle --target aarch64-apple-darwin --format app,app-zip --icon assets/icon.icns"
+      - packaging/macos/make-dmg.sh target/bundle/Hako.app target/bundle/hako-macos-aarch64.dmg
 
   bundle:windows:
     desc: Windows setup.exe and portable .zip for x64 and arm64 (or ARCH=x86_64|aarch64)

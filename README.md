@@ -45,3 +45,11 @@ Browse and restore earlier versions of a note.
 ## Installation
 
 You can download installation bundles on the [Releases Page](https://github.com/zekroTJA/hako/releases).
+
+Alternatively, you can clone this repository and run the [Task](https://taskfile.dev/) `bundle`. This will create the installation bundle for your system locally.
+
+```
+task bundle
+```
+
+The bundle will be put into the `target/bundle/` directory.
