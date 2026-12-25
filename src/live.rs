@@ -74,6 +74,8 @@ pub struct Decor {
     pub links: Vec<LinkHit>,
     /// List item lines, whose wrapped lines hang under the item's text rather than its marker.
     pub hangs: Vec<Hang>,
+    /// Rendered checkboxes.
+    pub tasks: Vec<TaskBox>,
     /// Code blocks, for their copy button.
     pub code_blocks: Vec<CodeBlock>,
 }
@@ -93,6 +95,20 @@ pub enum Face {
     Mono,
 }
 
+/// What a rendered `[ ]` is replaced with: blank room for the box the editor draws over it, and a
+/// little space after it on top of the one in the text.
+pub const BOX_ROOM: &str = "\u{2003}\u{2005}";
+
+/// A rendered task marker, for the editor to draw its checkbox.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskBox {
+    /// The byte its `[ ]` starts at.
+    pub at: usize,
+    pub checked: bool,
+    /// What is drawn before it on its line, in the body font.
+    pub before: String,
+}
+
 /// A list item's line and what comes before its text, as drawn: indentation, the marker (`•`,
 /// `☐`, `1.`, or the raw `- ` while revealed) and the gap after it, each piece in its font.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +118,13 @@ pub struct Hang {
 }
 
 impl Decor {
+    /// Whether byte `at` is on a drawn checkbox, which a plain click ticks.
+    pub fn on_checkbox(&self, at: usize) -> bool {
+        self.links
+            .iter()
+            .any(|l| l.kind == LinkKind::Task && l.rendered && l.range.contains(&at))
+    }
+
     /// The link or task marker at byte `at`.
     pub fn link_at(&self, at: usize) -> Option<&LinkHit> {
         self.links
@@ -174,6 +197,28 @@ impl Ctx<'_> {
     fn reveal(&self, r: &Range<usize>) -> bool {
         let Some((a, b)) = self.sel else { return false };
         a <= r.end && b >= r.start
+    }
+
+    /// The text of `r` as drawn, given what is concealed and replaced so far.
+    fn drawn(&self, r: Range<usize>) -> String {
+        let concealed = self.d.concealed.iter().map(|c| (c, ""));
+        let replaced = self.d.replaced.iter().map(|(c, s)| (c, s.as_str()));
+        let mut edits: Vec<_> = concealed
+            .chain(replaced)
+            .filter(|(c, _)| c.start < r.end && r.start < c.end)
+            .collect();
+        edits.sort_by_key(|(c, _)| c.start);
+        let mut out = String::new();
+        let mut at = r.start;
+        for (c, s) in edits {
+            if c.start >= at {
+                out.push_str(&self.text[at..c.start]);
+                out.push_str(s);
+            }
+            at = at.max(c.end.min(r.end));
+        }
+        out.push_str(&self.text[at..r.end]);
+        out
     }
 
     fn hide(&mut self, r: Range<usize>) {
@@ -302,15 +347,18 @@ pub fn decorate(
                     kind: LinkKind::Task,
                     rendered: hidden && !raw,
                 });
-                cx.d.spans
-                    .push(Span::new(r.start, r.end).mono().color(if checked {
-                        st.accent
-                    } else {
-                        st.muted
-                    }));
                 if hidden && !raw {
-                    cx.d.replaced
-                        .push((r.clone(), if checked { "☑".into() } else { "☐".into() }));
+                    let before = cx.drawn(cx.line_start(r.start)..r.start);
+                    cx.d.tasks.push(TaskBox {
+                        at: r.start,
+                        checked,
+                        before,
+                    });
+                    cx.d.replaced.push((r.clone(), BOX_ROOM.into()));
+                } else {
+                    let color = if checked { st.accent } else { st.muted };
+                    cx.d.spans
+                        .push(Span::new(r.start, r.end).mono().color(color));
                 }
                 if checked && let Some(item) = item_stack.last() {
                     let end = cx.line_end(r.end);
@@ -573,7 +621,7 @@ fn hang(cx: &mut Ctx, at: usize, shown: bool) {
         if task {
             if shown {
                 // `- ` is hidden and `[ ]` drawn as a box.
-                prefix.push((if b[3] == b' ' { "☐" } else { "☑" }.into(), Face::Mono));
+                prefix.push((BOX_ROOM.into(), Face::Body));
             } else {
                 prefix.push((item[..1].into(), Face::Bold));
                 prefix.push((gap(1), Face::Body));
@@ -593,7 +641,16 @@ fn hang(cx: &mut Ctx, at: usize, shown: bool) {
             return;
         }
         prefix.push((item[..digits + 1].into(), Face::Body));
-        prefix.push((gap(digits + 1), Face::Body));
+        let space = gap(digits + 1);
+        let task = digits + 1 + space.len();
+        prefix.push((space, Face::Body));
+        if let Some(m) = item.get(task..task + 3)
+            && matches!(m, "[ ]" | "[x]" | "[X]")
+            && matches!(b.get(task + 3), None | Some(b' ' | b'\t'))
+        {
+            prefix.push(if shown { (BOX_ROOM.into(), Face::Body) } else { (m.into(), Face::Mono) });
+            prefix.push((gap(task + 3), Face::Body));
+        }
     }
     prefix.retain(|(s, _)| !s.is_empty());
     cx.d.hangs.push(Hang { line_start, prefix });
@@ -848,7 +905,7 @@ mod tests {
         let text = "- one\n\n- [x] done\n\n![cat](.assets/cat.png)\n\n---\n";
         let d = deco(text, None);
         assert!(d.replaced.iter().any(|(_, s)| s == "•"));
-        assert!(d.replaced.iter().any(|(_, s)| s == "☑"));
+        assert!(d.tasks.iter().any(|t| t.checked));
         assert!(d.embeds.iter().any(|e| e.widget
             == Widget::Media {
                 url: ".assets/cat.png".into(),
@@ -895,7 +952,11 @@ mod tests {
             (0, vec![s("•", Face::Bold), s(" ", Face::Body)]),
             (
                 4,
-                vec![s("  ", Face::Body), s("☐", Face::Mono), s(" ", Face::Body)],
+                vec![
+                    s("  ", Face::Body),
+                    s(BOX_ROOM, Face::Body),
+                    s(" ", Face::Body),
+                ],
             ),
             (14, vec![s("12.", Face::Body), s(" ", Face::Body)]),
         ];
@@ -910,6 +971,28 @@ mod tests {
             s(" ", Face::Body),
         ];
         assert_eq!(prefixes(Some((8, 8))), raw);
+    }
+
+    #[test]
+    fn checkboxes_know_what_is_drawn_before_them() {
+        let text = "- [ ] a\n  - [x] b\n1. [ ] c\n\n> - [ ] d\n";
+        let d = deco(text, None);
+        let tasks: Vec<_> = d
+            .tasks
+            .iter()
+            .map(|t| (&text[t.at..t.at + 3], t.checked, t.before.as_str()))
+            .collect();
+        assert_eq!(
+            tasks,
+            [
+                ("[ ]", false, ""),
+                ("[x]", true, "  "),
+                ("[ ]", false, "1. "),
+                ("[ ]", false, ""),
+            ]
+        );
+        // The one being edited shows its markdown instead.
+        assert_eq!(deco(text, Some((7, 7))).tasks.len(), 3);
     }
 
     #[test]

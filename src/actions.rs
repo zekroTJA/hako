@@ -102,14 +102,10 @@ impl App {
     /// Links only follow on Ctrl+click, so a plain click anywhere else places the caret.
     pub fn click_task(&mut self, at: usize, tx: &mut Tx) -> bool {
         let task = self.editor.as_ref().is_some_and(|e| {
-            e.decor.borrow().as_ref().is_some_and(|(_, d)| {
-                d.links.iter().any(|l| {
-                    l.range.start <= at
-                        && at < l.range.end
-                        && l.rendered
-                        && l.kind == LinkKind::Task
-                })
-            })
+            e.decor
+                .borrow()
+                .as_ref()
+                .is_some_and(|(_, d)| d.on_checkbox(at))
         });
         task && self.activate_at(at, tx)
     }

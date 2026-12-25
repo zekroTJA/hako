@@ -67,6 +67,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `two` | three workspaces in the rail |
 | `complete` | `[[` link autocomplete popup open |
 | `code` | code blocks with and without a language, in the dark theme |
+| `tasks` | checkboxes among other list items |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
@@ -123,6 +124,7 @@ Useful element keys:
   `.hako/trash` as `<id>.md` + `<id>.json`.
 - `toggle-history` opens the history panel; `rev-current` and `rev-<first 10 hash chars>` are its
   entries; `history-restore`, `history-back` and `history-diff` (shows what the version changed) are the preview banner's buttons.
+- `task-<byte>` is the checkbox of the task whose `[ ]` starts at that byte of the note's body.
 - `embed-<n>` is the note's n-th embed (images and `---` rules count). An image's buttons show
   while the pointer is on it (`move` there first): `embed-<n>-markup` toggles its markdown line,
   `embed-<n>-max` opens the `lightbox`, and `embed-<n>-resize` is the corner to `drag`.

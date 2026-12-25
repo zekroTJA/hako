@@ -83,6 +83,12 @@ pub const SCENES: &[Scene] = &[
             e.body = rune::TextEdit::new(CODE);
         }
     }),
+    ("tasks", |s| {
+        demo(s, false);
+        if let Some(e) = &mut s.editor {
+            e.body = rune::TextEdit::new(TASKS);
+        }
+    }),
     ("history", history),
 ];
 
@@ -93,6 +99,11 @@ the space above the block has to come after its last row.\n```rust\nfn main() {}
 - a list item that is long enough to wrap onto a second line, whose rows hang under the text\n\
   ```\n  in a list\n  ```\n- another list item that is long enough to wrap onto a second line, as \
 the one above did\n\n> quoted\n> ```\n> in a quote\n> ```\n\nempty\n```\n```\nend\n```\none\n```\n```sh\ntwo\n```\nlast\n";
+
+/// Checkboxes beside the other kinds of list item, nested and wrapped.
+const TASKS: &str = "Some text\n- [ ] an open task\n- [x] a finished task\n- a bullet\n  \
+- [ ] a nested task that is long enough to wrap onto a second line, which hangs under the text\n\
+1. [ ] a numbered task\n2. a number\n\n> - [x] in a quote\n\nMore text\nand a line\n";
 
 /// "Garden Budget" with three committed versions and the history panel open.
 fn history(s: &mut App) {

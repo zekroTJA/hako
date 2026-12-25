@@ -626,6 +626,9 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             .replace_ranges(if raw { Vec::new() } else { d.replaced.clone() });
         if !raw {
             input = input.conceal(d.concealed.clone());
+            for b in &d.tasks {
+                input = input.line_widget_auto(b.at, checkbox(t, b, cx, false));
+            }
             for at in code_gaps(&e.body.text, &d) {
                 input = input.line_widget(at, CODE_GAP, el());
             }
@@ -753,6 +756,10 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         input = input.replace_ranges(replaced);
     } else {
         input = input.conceal(concealed).replace_ranges(replaced);
+        // Before anything else below their lines, as they hang from the line itself.
+        for b in &d.tasks {
+            input = input.line_widget_auto(b.at, checkbox(t, b, cx, true));
+        }
         for (n, emb) in d.embeds.iter().enumerate() {
             let w = embed_widget(
                 s,
@@ -923,6 +930,47 @@ fn set_code_hover(e: &mut Editor, hover: Option<usize>, tx: &mut Tx) {
     e.code_hover = hover;
 }
 
+/// The size of a checkbox, in points.
+const BOX: f32 = 16.0;
+
+/// The checkbox of a task, drawn over the room left for it in the text (`live::BOX_ROOM`). It
+/// hangs from the task's line without taking any height. `interactive` is off for a read-only old
+/// version.
+fn checkbox(t: &Theme, b: &live::TaskBox, cx: &Cx<App>, interactive: bool) -> El {
+    let at = b.at;
+    let key = format!("task-{at}");
+    let anchor = el().key(format!("{key}-anchor")).w_full().h(0.0);
+    let Some(x) = text_width(&b.before, Face::Body, cx) else {
+        return anchor;
+    };
+    let line = t.body.line_height;
+    let mut mark = row()
+        .size(BOX, BOX)
+        .center()
+        .radius(4.0)
+        .border(1.5, if b.checked { t.accent } else { t.muted });
+    if b.checked {
+        mark = mark.child(icon(&icons::CHECK, 12.0).color(t.accent));
+    }
+    // The whole height of the line can be clicked.
+    let mut target = row()
+        .key(key)
+        .role("checkbox")
+        .label("Done")
+        .checked(b.checked)
+        .size(BOX + 4.0, line)
+        .items_center()
+        .child(mark);
+    if interactive {
+        target = target
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                s.activate_at(at, tx);
+            });
+    }
+    anchor.child(target.absolute(x, -line))
+}
+
 /// The copy button at the top right of code block `b`, while the pointer is on the block (or
 /// it was just used). It hangs from the block's first line, so it moves with the text.
 fn code_copy(e: &Editor, t: &Theme, b: &live::CodeBlock, width: f32) -> Option<El> {
@@ -1071,9 +1119,11 @@ fn probes(t: &Theme, d: &Decor, raw: bool) -> Vec<El> {
         .hangs
         .iter()
         .flat_map(|h| &h.prefix)
+        .map(|(s, face)| (s, *face))
+        .chain(d.tasks.iter().map(|b| (&b.before, Face::Body)))
         .filter(|(s, _)| !is_blank(s))
     {
-        for p in [(String::new(), *face), (s.clone(), *face)] {
+        for p in [(String::new(), face), (s.clone(), face)] {
             if !want.contains(&p) {
                 want.push(p);
             }
