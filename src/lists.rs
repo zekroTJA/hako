@@ -248,11 +248,19 @@ pub fn indent(text: &str, sel: (usize, usize), out: bool) -> Option<Change> {
     })
 }
 
-/// Ctrl+U (`numbered` false) and Ctrl+L: makes the lines the selection `sel` touches bullet
-/// (`- `) or numbered (`1. `) items, or plain lines again when they all already are. Items of
-/// the other kind switch over and keep their task box; numbering carries on from a numbered item
-/// just above. `None` inside a code block.
-pub fn toggle_list(text: &str, sel: (usize, usize), numbered: bool) -> Option<Change> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListKind {
+    Bullet,
+    Numbered,
+    Checkbox,
+}
+
+/// The list hotkeys: makes the lines the selection `sel` touches bullet (`- `), numbered (`1. `)
+/// or checkbox (`- [ ] `) items, or plain lines again when they all already are. Bullet and
+/// numbered items switch over to each other and keep their task box; for a checkbox they get one
+/// after the marker they have. Numbering carries on from a numbered item just above. `None`
+/// inside a code block.
+pub fn toggle_list(text: &str, sel: (usize, usize), kind: ListKind) -> Option<Change> {
     let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
     let first = line_start(text, a);
     if in_code(text, first) {
@@ -266,7 +274,11 @@ pub fn toggle_list(text: &str, sel: (usize, usize), numbered: bool) -> Option<Ch
     let lines: Vec<&str> = text[first..end].split('\n').collect();
     // Blank lines between the selected ones stay blank; a single blank line becomes an item.
     let skip = |l: &str| lines.len() > 1 && l.trim().is_empty();
-    let is_kind = |it: &Item| matches!(it.marker, Marker::Number(..)) == numbered;
+    let numbered = kind == ListKind::Numbered;
+    let is_kind = |it: &Item| match kind {
+        ListKind::Checkbox => it.task,
+        _ => matches!(it.marker, Marker::Number(..)) == numbered,
+    };
     let remove = lines
         .iter()
         .filter(|l| !skip(l))
@@ -293,6 +305,8 @@ pub fn toggle_list(text: &str, sel: (usize, usize), numbered: bool) -> Option<Ch
         let marker = if numbered && gets_marker {
             n += 1;
             format!("{}{delim} ", n - 1)
+        } else if kind == ListKind::Checkbox {
+            "- [ ] ".to_owned()
         } else {
             "- ".to_owned()
         };
@@ -300,6 +314,13 @@ pub fn toggle_list(text: &str, sel: (usize, usize), numbered: bool) -> Option<Ch
         let (old, new) = match &item {
             _ if skip(l) => (0, String::new()),
             Some(it) if remove => (it.content, l[..ws].to_owned()),
+            // A box that's there stays as it is, ticked or not.
+            Some(it) if kind == ListKind::Checkbox && it.task => {
+                (it.content, l[..it.content].to_owned())
+            }
+            Some(it) if kind == ListKind::Checkbox => {
+                (it.body, format!("{} [ ] ", l[..it.body].trim_end()))
+            }
             Some(it) => (it.body, format!("{}{marker}", &l[..ws])),
             None => (ws, format!("{}{marker}", &l[..ws])),
         };
@@ -341,6 +362,7 @@ fn apply(text: &str, c: &Change) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::ListKind::*;
     use super::*;
 
     /// Runs Enter at the `|` in `src`; returns the text with `|` at the new caret.
@@ -446,10 +468,10 @@ mod tests {
         assert_eq!(&apply(text, &c)[c.sel.0..c.sel.1], "b\n  - c");
     }
 
-    fn press_list(src: &str, numbered: bool) -> Option<String> {
+    fn press_list(src: &str, kind: ListKind) -> Option<String> {
         let at = src.find('|').unwrap();
         let text = src.replace('|', "");
-        let c = toggle_list(&text, (at, at), numbered)?;
+        let c = toggle_list(&text, (at, at), kind)?;
         let mut res = apply(&text, &c);
         res.insert(c.sel.0, '|');
         Some(res)
@@ -457,30 +479,48 @@ mod tests {
 
     #[test]
     fn toggles_bullets_and_numbers_on_a_line() {
-        assert_eq!(press_list("buy mi|lk", false).unwrap(), "- buy mi|lk");
-        assert_eq!(press_list("- buy mi|lk", false).unwrap(), "buy mi|lk");
-        assert_eq!(press_list("  buy|", true).unwrap(), "  1. buy|");
-        assert_eq!(press_list("1. buy|", true).unwrap(), "buy|");
-        assert_eq!(press_list("|", false).unwrap(), "- |");
+        assert_eq!(press_list("buy mi|lk", Bullet).unwrap(), "- buy mi|lk");
+        assert_eq!(press_list("- buy mi|lk", Bullet).unwrap(), "buy mi|lk");
+        assert_eq!(press_list("  buy|", Numbered).unwrap(), "  1. buy|");
+        assert_eq!(press_list("1. buy|", Numbered).unwrap(), "buy|");
+        assert_eq!(press_list("|", Bullet).unwrap(), "- |");
         // The other kind switches over, keeping the task box.
-        assert_eq!(press_list("- [ ] buy|", true).unwrap(), "1. [ ] buy|");
-        assert_eq!(press_list("3) buy|", false).unwrap(), "- buy|");
+        assert_eq!(press_list("- [ ] buy|", Numbered).unwrap(), "1. [ ] buy|");
+        assert_eq!(press_list("3) buy|", Bullet).unwrap(), "- buy|");
         // Numbering carries on from the item above.
         assert_eq!(
-            press_list("1. a\n2. b\nc|", true).unwrap(),
+            press_list("1. a\n2. b\nc|", Numbered).unwrap(),
             "1. a\n2. b\n3. c|"
         );
-        assert_eq!(press_list("```\nx|\n```", false), None);
+        assert_eq!(press_list("```\nx|\n```", Bullet), None);
     }
 
     #[test]
     fn toggles_lists_over_selected_lines() {
         let text = "a\n\nb\n- c";
-        let c = toggle_list(text, (0, text.len()), true).unwrap();
+        let c = toggle_list(text, (0, text.len()), Numbered).unwrap();
         assert_eq!(apply(text, &c), "1. a\n\n2. b\n3. c");
         let text = "- a\n- b";
-        let c = toggle_list(text, (0, text.len()), false).unwrap();
+        let c = toggle_list(text, (0, text.len()), Bullet).unwrap();
         assert_eq!(apply(text, &c), "a\nb");
         assert_eq!(c.sel, (0, 3));
+    }
+
+    #[test]
+    fn toggles_checkboxes() {
+        let press = |src| press_list(src, Checkbox).unwrap();
+        assert_eq!(press("buy mi|lk"), "- [ ] buy mi|lk");
+        assert_eq!(press("- [ ] buy mi|lk"), "buy mi|lk");
+        assert_eq!(press("  - [x] buy|"), "  buy|");
+        assert_eq!(press("|"), "- [ ] |");
+        // Items keep their marker.
+        assert_eq!(press("* buy|"), "* [ ] buy|");
+        assert_eq!(press("2. buy|"), "2. [ ] buy|");
+        assert_eq!(press("2.|"), "2. [ ] |");
+        assert_eq!(press_list("```\nx|\n```", Checkbox), None);
+        // In a mixed selection the boxes there stay as they are.
+        let text = "a\n\n- [x] b\n- c";
+        let c = toggle_list(text, (0, text.len()), Checkbox).unwrap();
+        assert_eq!(apply(text, &c), "- [ ] a\n\n- [x] b\n- [ ] c");
     }
 }

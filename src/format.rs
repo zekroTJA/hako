@@ -1,4 +1,4 @@
-//! Bold and italic toggles for the note body (Ctrl+B, Ctrl+I). Pure functions over the text,
+//! Bold, italic and strikethrough toggles for the note body. Pure functions over the text,
 //! returning one change for the editor to apply (one undo step).
 
 use std::ops::Range;
@@ -11,6 +11,7 @@ use crate::lists::Change;
 pub enum Style {
     Bold,
     Italic,
+    Strike,
 }
 
 impl Style {
@@ -18,6 +19,7 @@ impl Style {
         match self {
             Style::Bold => "**",
             Style::Italic => "*",
+            Style::Strike => "~~",
         }
     }
 }
@@ -30,7 +32,9 @@ pub fn toggle(text: &str, sel: (usize, usize), style: Style) -> Change {
     let m = style.marker();
     if let Some(r) = enclosing(text, a, b, style) {
         // Unwrap: the markers come off both ends, the selection keeps to the same text.
-        let n = m.len();
+        // `~struck~` works too.
+        let single = style == Style::Strike && !text[r.clone()].starts_with(m);
+        let n = if single { 1 } else { m.len() };
         let inner = r.start + n..r.end - n;
         let map = |p: usize| p.clamp(inner.start, inner.end) - n;
         return Change {
@@ -45,7 +49,7 @@ pub fn toggle(text: &str, sel: (usize, usize), style: Style) -> Change {
         let after = &text[a..];
         let empty_pair = before.ends_with(m)
             && after.starts_with(m)
-            && (style == Style::Bold || !(before.ends_with("**") || after.starts_with("**")));
+            && (style != Style::Italic || !(before.ends_with("**") || after.starts_with("**")));
         if empty_pair {
             return Change {
                 range: a - m.len()..a + m.len(),
@@ -96,10 +100,9 @@ fn wrap(text: &str, r: Range<usize>, sel: (usize, usize), m: &str) -> Change {
     }
 }
 
-/// The innermost bold (or italic) span, markers included, holding all of `a..b`.
+/// The innermost span of `style`, markers included, holding all of `a..b`.
 fn enclosing(text: &str, a: usize, b: usize, style: Style) -> Option<Range<usize>> {
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let n = style.marker().len();
     Parser::new_ext(text, opts)
         .into_offset_iter()
         .filter(|(ev, _)| {
@@ -107,10 +110,11 @@ fn enclosing(text: &str, a: usize, b: usize, style: Style) -> Option<Range<usize
                 (ev, style),
                 (Event::Start(Tag::Strong), Style::Bold)
                     | (Event::Start(Tag::Emphasis), Style::Italic)
+                    | (Event::Start(Tag::Strikethrough), Style::Strike)
             )
         })
         .map(|(_, r)| r)
-        .filter(|r| r.start <= a && b <= r.end && r.len() >= 2 * n)
+        .filter(|r| r.start <= a && b <= r.end)
         .min_by_key(|r| r.len())
 }
 
@@ -297,6 +301,17 @@ mod tests {
         assert_eq!(run("a ***bi|g*** dog", Style::Italic), "a **bi|g** dog");
         assert_eq!(run("a ***bi|g*** dog", Style::Bold), "a *bi|g* dog");
         assert_eq!(run("a *bi|g* dog", Style::Bold), "a ***bi|g*** dog");
+    }
+
+    #[test]
+    fn strikes_through() {
+        assert_eq!(run("a [big] dog", Style::Strike), "a ~~[big]~~ dog");
+        assert_eq!(run("a ~~[big]~~ dog", Style::Strike), "a [big] dog");
+        assert_eq!(run("a bi|g dog", Style::Strike), "a ~~bi|g~~ dog");
+        assert_eq!(run("a ~bi|g~ dog", Style::Strike), "a bi|g dog");
+        assert_eq!(run("a **bi|g** dog", Style::Strike), "a **~~bi|g~~** dog");
+        assert_eq!(run("|", Style::Strike), "~~|~~");
+        assert_eq!(run("~~|~~", Style::Strike), "|");
     }
 
     #[test]

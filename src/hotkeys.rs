@@ -26,13 +26,15 @@ pub enum Action {
     Settings,
     Bold,
     Italic,
+    Strikethrough,
     BulletList,
     NumberedList,
+    CheckboxList,
 }
 
 impl Action {
     /// Every action, in the order the settings list them.
-    pub const ALL: [Action; 17] = [
+    pub const ALL: [Action; 19] = [
         Action::Search,
         Action::Find,
         Action::NewNote,
@@ -48,8 +50,10 @@ impl Action {
         Action::Settings,
         Action::Bold,
         Action::Italic,
+        Action::Strikethrough,
         Action::BulletList,
         Action::NumberedList,
+        Action::CheckboxList,
     ];
 
     /// The name in the config file.
@@ -70,8 +74,10 @@ impl Action {
             Action::Settings => "settings",
             Action::Bold => "bold",
             Action::Italic => "italic",
+            Action::Strikethrough => "strikethrough",
             Action::BulletList => "bullet-list",
             Action::NumberedList => "numbered-list",
+            Action::CheckboxList => "checkbox-list",
         }
     }
 
@@ -92,8 +98,10 @@ impl Action {
             Action::Settings => "Settings",
             Action::Bold => "Bold",
             Action::Italic => "Italic",
+            Action::Strikethrough => "Strikethrough",
             Action::BulletList => "Bullet list",
             Action::NumberedList => "Numbered list",
+            Action::CheckboxList => "Checkbox list",
         }
     }
 
@@ -120,8 +128,10 @@ impl Action {
             Action::Settings => "mod+comma",
             Action::Bold => "mod+b",
             Action::Italic => "mod+i",
+            Action::Strikethrough => "mod+shift+x",
             Action::BulletList => "mod+u",
             Action::NumberedList => "mod+l",
+            Action::CheckboxList => "mod+shift+c",
         }
     }
 
@@ -134,7 +144,12 @@ impl Action {
     pub fn formats(self) -> bool {
         matches!(
             self,
-            Action::Bold | Action::Italic | Action::BulletList | Action::NumberedList
+            Action::Bold
+                | Action::Italic
+                | Action::Strikethrough
+                | Action::BulletList
+                | Action::NumberedList
+                | Action::CheckboxList
         )
     }
 }

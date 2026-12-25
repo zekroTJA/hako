@@ -166,8 +166,10 @@ fn run_action(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         Action::Search
         | Action::Bold
         | Action::Italic
+        | Action::Strikethrough
         | Action::BulletList
-        | Action::NumberedList => return false,
+        | Action::NumberedList
+        | Action::CheckboxList => return false,
     }
     true
 }

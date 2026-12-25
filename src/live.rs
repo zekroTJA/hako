@@ -5,6 +5,7 @@
 //! colours, and the syntax markers to hide (`**`, `#`, `[[`…) everywhere except around the caret,
 //! as Obsidian's live preview does. Images, videos and rules are drawn as widgets under their line.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -219,7 +220,15 @@ pub fn decorate(
     let mut code_ranges: Vec<Range<usize>> = Vec::new();
     let mut code_block: Option<(Range<usize>, Option<String>, String)> = None;
     let mut item_stack: Vec<Range<usize>> = Vec::new();
-    for (ev, r) in Parser::new_ext(text, opts).into_offset_iter() {
+    // An empty pair of strikethrough markers around the caret, about to be typed into, would open
+    // a `~~~~` code block at the start of a line and swallow the rest of the note.
+    let typing_strike =
+        sel.filter(|&(a, b)| a == b && text[..a].ends_with("~~") && text[a..].starts_with("~~"));
+    let parsed = match typing_strike {
+        Some((at, _)) => Cow::Owned(format!("{}xxxx{}", &text[..at - 2], &text[at + 2..])),
+        None => Cow::Borrowed(text),
+    };
+    for (ev, r) in Parser::new_ext(&parsed, opts).into_offset_iter() {
         match ev {
             Event::Start(Tag::Heading { level, .. }) => heading(&mut cx, r, level),
             Event::Start(Tag::Emphasis) => inline_pair(&mut cx, r, 1, |s| s.italic()),
@@ -971,6 +980,13 @@ mod tests {
                 .iter()
                 .any(|l| matches!(&l.kind, LinkKind::Wiki(t) if t != "Known"))
         );
+    }
+
+    #[test]
+    fn an_empty_strikethrough_pair_is_no_code_block() {
+        let text = "~~~~\nafter";
+        assert!(deco(text, Some((2, 2))).code_blocks.is_empty());
+        assert_eq!(deco(text, Some((7, 7))).code_blocks.len(), 1);
     }
 
     #[test]

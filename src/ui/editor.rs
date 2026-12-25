@@ -1540,10 +1540,11 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-/// Formatting hotkeys in the note body: bold, italic, and bullet or numbered lists on the
-/// selected lines.
+/// Formatting hotkeys in the note body: bold, italic, strikethrough, and bullet, numbered or
+/// checkbox lists on the selected lines.
 fn format_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     use crate::format::{Style, toggle};
+    use crate::lists::{Change, ListKind, toggle_list};
     let Some(action) = s.cfg.hotkeys.action(ev, tx).filter(|a| a.formats()) else {
         return false;
     };
@@ -1553,14 +1554,20 @@ fn format_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let c = match action {
         Action::Bold => toggle(text, sel, Style::Bold),
         Action::Italic => toggle(text, sel, Style::Italic),
-        // Inside a code block the key does nothing.
-        _ => crate::lists::toggle_list(text, sel, action == Action::NumberedList).unwrap_or(
-            crate::lists::Change {
+        Action::Strikethrough => toggle(text, sel, Style::Strike),
+        _ => {
+            let kind = match action {
+                Action::NumberedList => ListKind::Numbered,
+                Action::CheckboxList => ListKind::Checkbox,
+                _ => ListKind::Bullet,
+            };
+            // Inside a code block the key does nothing.
+            toggle_list(text, sel, kind).unwrap_or(Change {
                 range: sel.0..sel.0,
                 insert: String::new(),
                 sel,
-            },
-        ),
+            })
+        }
     };
     if !c.range.is_empty() || !c.insert.is_empty() {
         e.body.set_selection(c.range.start, c.range.end);
