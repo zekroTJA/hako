@@ -357,6 +357,8 @@ pub struct App {
     pub rail_drop: Option<(usize, f64)>,
     /// A workspace badge being dragged to a new place in the rail.
     pub rail_drag: Option<RailDrag>,
+    /// The sidebar's edge is being dragged; this is the configured width before the drag.
+    pub sidebar_resize: Option<f32>,
     /// A folder revealed from the breadcrumb, highlighted in the sidebar until the given clock.
     pub folder_flash: Option<(String, f64)>,
     /// Ctrl (Cmd on macOS) is held: the link under the pointer shows that it can be followed.
@@ -421,6 +423,7 @@ impl App {
             tree_drop: None,
             rail_drop: None,
             rail_drag: None,
+            sidebar_resize: None,
             folder_flash: None,
             ctrl_held: false,
             zen: false,

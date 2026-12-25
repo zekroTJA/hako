@@ -109,7 +109,7 @@ Useful element keys:
 
 - `note-body` is the editor.
 - `bl-<rel path>` is a linked-mention card.
-- `sb-scroll` is the sidebar body.
+- `sb-scroll` is the sidebar body; `sidebar-edge` is the strip to `drag` (`dx`) to change its width.
 - `welcome-open` opens the add-workspace dialog on its "Open folder" tab; `add-open` ("Choose folder…") then
   asks for the folder (answer it with `file-dialog`). The dialog's tabs are `add-mode-create`, `add-mode-clone`
   and `add-mode-open`, and `add-auto-commit` is its "Commit automatically" switch.

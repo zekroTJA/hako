@@ -15,6 +15,7 @@ use rune::{Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 
 use crate::actions::TreeDrag;
 use crate::app::{AddMode, App, Main, Overlay, PromptKind};
+use crate::config::Config;
 use crate::hotkeys::Action;
 use crate::theme::{Theme, badge_color};
 
@@ -42,6 +43,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         });
     // Zen mode shows only the note; the sidebar floats in from the left edge instead.
     let zen = s.zen && !s.spaces.is_empty();
+    let window = cx.window_size().0;
+    let side_w = s.cfg.sidebar_width_in(window);
     if !zen {
         root = root.child(rail(s, &t));
     }
@@ -49,7 +52,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         root = root.child(welcome(s, &t));
     } else {
         if s.cfg.sidebar_open && !zen {
-            root = root.child(sidebar(s, &t));
+            root = root.child(sidebar(s, &t, side_w));
         }
         let main = match s.main {
             Main::Editor => editor::pane(s, &t, cx),
@@ -60,7 +63,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             root = root.child(history::panel(s, &t));
         }
         if zen {
-            root = root.child(zen_sidebar(s, &t));
+            root = root.child(zen_sidebar(s, &t, side_w, window));
+        } else if s.cfg.sidebar_open {
+            // After the note, so the half of it over the note can be grabbed too.
+            root = root
+                .child(sidebar_edge(s, &t, side_w, window).absolute(RAIL_W + side_w - 4.0, 0.0));
         }
     }
     if let Some(o) = overlay(s, &t, cx) {
@@ -417,7 +424,7 @@ fn rail(s: &App, t: &Theme) -> El {
         ))
 }
 
-fn sidebar(s: &App, t: &Theme) -> El {
+fn sidebar(s: &App, t: &Theme, w: f32) -> El {
     let Some(sp) = s.space() else { return el() };
     let header = row()
         .key("sb-header")
@@ -509,7 +516,7 @@ fn sidebar(s: &App, t: &Theme) -> El {
     let body = tree_drop_target(body, String::new());
     col()
         .key("sidebar")
-        .w(s.cfg.sidebar_width)
+        .w(w)
         .h_full()
         .fill(t.panel)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.border)
@@ -527,10 +534,9 @@ const ZEN_EDGE: f32 = 40.0;
 /// One hover area holds both: the edge strip while hidden, widening to the sidebar while shown,
 /// so moving from the edge onto the sidebar never counts as leaving. While hidden (and sliding
 /// out) the panel is inert, so it can't catch the pointer and bring itself back.
-fn zen_sidebar(s: &App, t: &Theme) -> El {
-    let w = s.cfg.sidebar_width;
+fn zen_sidebar(s: &App, t: &Theme, w: f32, window: f32) -> El {
     let peek = s.zen_peek;
-    let panel = sidebar(s, t)
+    let panel = sidebar(s, t, w)
         .shadow(
             18.0,
             48.0,
@@ -540,19 +546,72 @@ fn zen_sidebar(s: &App, t: &Theme) -> El {
         // Far enough past the edge that the shadow is out of sight too.
         .offset(if peek { 0.0 } else { -(w + 64.0) }, 0.0);
     let panel = if peek { panel } else { panel.inert() };
-    col()
+    let zone = col()
         .key("zen-edge")
         .absolute(0.0, 0.0)
         .w(if peek { w } else { ZEN_EDGE })
         .h_full()
         .fill(t.bg.alpha(0.0))
         .on_hover_change(|s: &mut App, over: bool, tx: &mut Tx| {
-            if s.zen_peek != over {
+            // Past the narrowest or widest the pointer leaves the edge it is dragging.
+            if s.zen_peek != over && s.sidebar_resize.is_none() {
                 s.zen_peek = over;
                 tx.animated();
             }
         })
-        .child(panel)
+        .child(panel);
+    if peek {
+        zone.child(sidebar_edge(s, t, w, window).absolute(w - 7.0, 0.0))
+    } else {
+        zone
+    }
+}
+
+/// The strip over the sidebar's right edge that changes its width (`w` now) when dragged.
+fn sidebar_edge(s: &App, t: &Theme, w: f32, window: f32) -> El {
+    let dragging = s.sidebar_resize.is_some();
+    row()
+        .key("sidebar-edge")
+        .role("separator")
+        .label("Resize sidebar")
+        .w(7.0)
+        .h_full()
+        .justify_center()
+        .cursor(rune::Cursor::ResizeColumn)
+        .child(
+            el().w(2.0)
+                .h_full()
+                .fill(t.accent.alpha(if dragging { 0.7 } else { 0.0 })),
+        )
+        .on_drag(
+            move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| match d.phase {
+                rune::Phase::Down => {
+                    d.data = w;
+                    s.sidebar_resize = Some(s.cfg.sidebar_width);
+                }
+                // A press that doesn't move keeps the configured width, which may not fit just now.
+                rune::Phase::Move if d.dx != 0.0 => {
+                    s.cfg.sidebar_width =
+                        (d.data + d.dx).clamp(Config::MIN_SIDEBAR, Config::max_sidebar(window));
+                }
+                rune::Phase::Move => {}
+                rune::Phase::Up => {
+                    let Some(before) = s.sidebar_resize.take() else {
+                        return;
+                    };
+                    if d.cancelled() {
+                        s.cfg.sidebar_width = before;
+                    } else if s.cfg.sidebar_width != before {
+                        s.save_config();
+                    }
+                    // Zen mode's sidebar stayed for the drag; the pointer may have left it.
+                    if s.zen_peek && d.data + d.dx > s.cfg.sidebar_width_in(window) {
+                        s.zen_peek = false;
+                        tx.animated();
+                    }
+                }
+            },
+        )
 }
 
 /// Makes `e` accept notes and folders dragged in the sidebar, moving them into `folder`.

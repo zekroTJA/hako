@@ -62,6 +62,7 @@ pub struct Config {
     /// Hotkeys changed from their defaults.
     pub hotkeys: crate::hotkeys::Hotkeys,
     pub sidebar_open: bool,
+    /// As dragged; `sidebar_width_in` is the width to show.
     pub sidebar_width: f32,
     /// The version history panel is shown beside the editor.
     pub history_open: bool,
@@ -94,6 +95,25 @@ impl Default for Config {
             open: Vec::new(),
             active: None,
         }
+    }
+}
+
+impl Config {
+    /// Narrower, and the header's buttons crowd out the workspace's name.
+    pub const MIN_SIDEBAR: f32 = 180.0;
+    pub const MAX_SIDEBAR: f32 = 480.0;
+
+    /// The widest the sidebar gets in a window `window` points wide: never more than half of it,
+    /// so the note keeps its room.
+    pub fn max_sidebar(window: f32) -> f32 {
+        (window / 2.0).clamp(Self::MIN_SIDEBAR, Self::MAX_SIDEBAR)
+    }
+
+    /// The sidebar's width in a window `window` points wide. The configured width stays as it is
+    /// when it doesn't fit, and comes back once the window is wide enough.
+    pub fn sidebar_width_in(&self, window: f32) -> f32 {
+        self.sidebar_width
+            .clamp(Self::MIN_SIDEBAR, Self::max_sidebar(window))
     }
 }
 
@@ -272,6 +292,18 @@ pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_width_fits_the_window() {
+        let mut c = Config::default();
+        assert_eq!(c.sidebar_width_in(1180.0), 248.0);
+        c.sidebar_width = 480.0;
+        assert_eq!(c.sidebar_width_in(1180.0), 480.0);
+        assert_eq!(c.sidebar_width_in(640.0), 320.0);
+        assert_eq!(c.sidebar_width_in(100.0), Config::MIN_SIDEBAR);
+        c.sidebar_width = 0.0;
+        assert_eq!(c.sidebar_width_in(1180.0), Config::MIN_SIDEBAR);
+    }
 
     #[test]
     fn config_tolerates_missing_fields() {
