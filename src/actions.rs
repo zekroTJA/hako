@@ -10,6 +10,7 @@ use crate::config::{SpaceIcon, WorkspaceSettings};
 /// Image types a workspace icon can be.
 const ICON_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 use crate::git::{self, Job};
+use crate::hotkeys::{Action, Hotkeys};
 use crate::live::{LinkKind, MEDIA_EXTS};
 use crate::workspace::{self, relative_url};
 
@@ -953,11 +954,11 @@ impl App {
             self.add.error = Some(e.to_string());
             return;
         }
-        let welcome = welcome_note();
+        let welcome = welcome_note(&self.cfg.hotkeys);
         match self.open_space(&path) {
             Ok(i) => {
                 self.apply_add_choices(&path);
-                let _ = self.spaces[i].ws.create_note("", "Welcome", welcome);
+                let _ = self.spaces[i].ws.create_note("", "Welcome", &welcome);
                 self.spaces[i].current = self.spaces[i].ws.notes.first().map(|n| n.rel.clone());
                 self.overlay = Overlay::None;
                 self.activate(i, Some(tx));
@@ -1079,6 +1080,8 @@ impl App {
             self.load_space_fields(&root);
         }
         self.settings.accent = TextEdit::new(self.cfg.accent.clone());
+        self.settings.recording = None;
+        self.settings.hotkey_error = None;
         self.overlay = Overlay::Settings;
     }
 
@@ -1111,13 +1114,24 @@ impl App {
     }
 }
 
-fn welcome_note() -> &'static str {
-    "This is your new workspace. Notes are plain markdown files in this folder, and every change is \
-committed to git in the background.\n\n## Getting around\n\n- **Ctrl+K** searches every note\n- **Ctrl+N** \
-makes a new note\n- **Ctrl+G** shows the graph of links\n- **Ctrl+E** switches between live preview and raw markdown\n- \
-**Ctrl+S** commits now\n\nLink notes by typing `[[` and a title, like [[Ideas]]. Ctrl+click a link to follow it; \
+fn welcome_note(keys: &Hotkeys) -> String {
+    let k = |a| keys.label(a);
+    let (search, new, graph, raw, commit) = (
+        k(Action::Search),
+        k(Action::NewNote),
+        k(Action::Graph),
+        k(Action::Raw),
+        k(Action::Commit),
+    );
+    let follow = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+    format!(
+        "This is your new workspace. Notes are plain markdown files in this folder, and every change is \
+committed to git in the background.\n\n## Getting around\n\n- **{search}** searches every note\n- **{new}** \
+makes a new note\n- **{graph}** shows the graph of links\n- **{raw}** switches between live preview and raw markdown\n- \
+**{commit}** commits now\n\nLink notes by typing `[[` and a title, like [[Ideas]]. {follow}+click a link to follow it; \
 notes that don't exist yet are created when you do.\n\n- [ ] Drop an image into a note\n- [ ] Link a remote \
 repository in Settings to sync\n"
+    )
 }
 
 /// Where the item at index `i` ends up after the item at `from` moves to `to`.

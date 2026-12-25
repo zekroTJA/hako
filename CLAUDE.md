@@ -116,6 +116,9 @@ Useful element keys:
 - `embed-<n>` is the note's n-th embed (images and `---` rules count). An image's buttons show
   while the pointer is on it (`move` there first): `embed-<n>-markup` toggles its markdown line,
   `embed-<n>-max` opens the `lightbox`, and `embed-<n>-resize` is the corner to `drag`.
+- `hotkey-<id>` (ids in `src/hotkeys.rs`, e.g. `hotkey-graph`) records a hotkey in the settings: `tap` it,
+  then send a `key` event. `hotkey-reset-<id>` and `hotkeys-reset` show only once something is changed.
+  Bring the rows into view first with `{"t": 0.3, "type": "wheel", "x": 590, "y": 500, "dy": -420}`.
 
 Find others by searching `src/ui` for `.key(`.
 
@@ -138,6 +141,8 @@ and divide by 2.
 
 - Commit only when asked. Commits end with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Hotkeys are `Action`s in `src/hotkeys.rs`, and users can change them. Show one in the UI with
+  `cfg.hotkeys.hint(…)` or `.label(…)`, never as fixed text.
 - Keep the UI minimal; avoid toasts for routine success (errors still toast).
 - Links in notes open on **Ctrl+click** only; plain clicks edit. Linked-mention cards aren't
   editable, so they open on a plain click. Checkboxes toggle on a plain click.

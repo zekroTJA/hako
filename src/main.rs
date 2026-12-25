@@ -11,6 +11,7 @@ mod demo;
 mod format;
 mod git;
 mod history;
+mod hotkeys;
 mod links;
 mod lists;
 mod live;
@@ -26,6 +27,7 @@ use rune::{AppSpec, ImageCache, Key, KeyEvent, Tx, Waker};
 
 use crate::app::{App, Overlay};
 use crate::config::{Config, ThemeMode};
+use crate::hotkeys::Action;
 
 fn init() -> App {
     App::new(Config::load())
@@ -57,7 +59,9 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
 
 /// Window-wide shortcuts.
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let m = ev.mods;
+    if s.record_key(ev, tx) {
+        return true;
+    }
     if ev.key == Key::Escape {
         if s.lightbox.take().is_some() {
             return true;
@@ -86,31 +90,31 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Tab && matches!(s.overlay, Overlay::None) && ui::editor::list_key(s, ev, tx) {
         return true;
     }
-    if let Some(back) = nav_key(ev) {
-        if !matches!(s.overlay, Overlay::None) || s.spaces.is_empty() {
-            return false;
-        }
-        if back {
-            s.nav_back(tx);
-        } else {
-            s.nav_forward(tx);
-        }
-        return true;
-    }
-    if !m.cmd {
-        return false;
-    }
-    let digit = match &ev.key {
-        Key::Command(c) if c.is_ascii_digit() && *c != '0' => Some(*c as usize - '1' as usize),
-        _ => None,
+    let action = match ev.key {
+        // The keyboard's own Back and Forward keys always work.
+        Key::BrowserBack => Some(Action::Back),
+        Key::BrowserForward => Some(Action::Forward),
+        _ => s.cfg.hotkeys.action(ev, tx),
     };
-    if let Some(i) = digit {
+    if let Some(a) = action {
+        return run_action(s, a, tx);
+    }
+    // Ctrl+1 to Ctrl+9 (⌘ on macOS) switch workspaces.
+    if ev.mods.cmd
+        && let Key::Command(c @ '1'..='9') = ev.key
+    {
+        let i = c as usize - '1' as usize;
         if i < s.spaces.len() {
             s.switch_space(i, tx);
         }
         return true;
     }
-    if ev.is_command('k') || ev.is_command('p') || ev.is_command('o') {
+    false
+}
+
+/// Does what a hotkey asks for; false when it doesn't apply right now.
+fn run_action(s: &mut App, action: Action, tx: &mut Tx) -> bool {
+    if action == Action::Search {
         if matches!(s.overlay, Overlay::Search) {
             s.overlay = Overlay::None;
         } else {
@@ -118,67 +122,46 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if !matches!(s.overlay, Overlay::None) {
+    // The focused editor takes the formatting ones itself.
+    if action.formats() || !matches!(s.overlay, Overlay::None) || s.spaces.is_empty() {
         return false;
     }
-    if s.spaces.is_empty() {
-        return false;
-    }
-    if ev.is_command('n') {
-        s.new_note(None, tx);
-        true
-    } else if ev.is_command('h') && m.shift == cfg!(target_os = "macos") {
-        // ⌘H hides the app on macOS, so history takes ⇧⌘H there (Ctrl+H elsewhere).
-        s.toggle_history();
-        true
-    } else if ev.is_command('g') {
-        s.toggle_graph();
-        true
-    } else if ev.is_command('e') {
-        s.cfg.raw_editor = !s.cfg.raw_editor;
-        s.save_config();
-        true
-    } else if ev.is_command('s') {
-        if let Some(i) = s.active {
-            s.commit_now(i, String::new());
-            if m.shift {
-                s.sync_now(i);
+    match action {
+        Action::NewNote => s.new_note(None, tx),
+        Action::Raw => {
+            s.cfg.raw_editor = !s.cfg.raw_editor;
+            s.save_config();
+        }
+        Action::Graph => s.toggle_graph(),
+        Action::History => s.toggle_history(),
+        Action::Sidebar => {
+            s.cfg.sidebar_open = !s.cfg.sidebar_open;
+            s.save_config();
+        }
+        Action::Zen => s.toggle_zen(),
+        Action::Back => s.nav_back(tx),
+        Action::Forward => s.nav_forward(tx),
+        Action::Commit | Action::Sync => {
+            if let Some(i) = s.active {
+                let sync = action == Action::Sync;
+                s.commit_now(i, String::new());
+                if sync {
+                    s.sync_now(i);
+                }
+                s.toast(
+                    if sync { "Committing and syncing…" } else { "Committing…" },
+                    false,
+                );
             }
-            s.toast(
-                if m.shift { "Committing and syncing…" } else { "Committing…" },
-                false,
-            );
         }
-        true
-    } else if ev.is_command('f') && m.shift {
-        s.toggle_zen();
-        true
-    } else if ev.is_command('\\') || (ev.is_command('b') && m.shift) {
-        s.cfg.sidebar_open = !s.cfg.sidebar_open;
-        s.save_config();
-        true
-    } else if ev.is_command(',') {
-        s.open_settings();
-        true
-    } else {
-        false
+        Action::Settings => s.open_settings(),
+        Action::Search
+        | Action::Bold
+        | Action::Italic
+        | Action::BulletList
+        | Action::NumberedList => return false,
     }
-}
-
-/// Browser back/forward shortcuts: `Some(true)` for back, `Some(false)` for forward.
-/// The keyboard's Back/Forward keys, Alt+←/→ (⌘[ / ⌘] on macOS, where Option+← moves by word).
-fn nav_key(ev: &KeyEvent) -> Option<bool> {
-    let m = ev.mods;
-    match &ev.key {
-        Key::BrowserBack => Some(true),
-        Key::BrowserForward => Some(false),
-        Key::Left | Key::Right if !cfg!(target_os = "macos") && m.alt && !m.cmd && !m.shift => {
-            Some(ev.key == Key::Left)
-        }
-        Key::Command('[') if cfg!(target_os = "macos") && !m.shift => Some(true),
-        Key::Command(']') if cfg!(target_os = "macos") && !m.shift => Some(false),
-        _ => None,
-    }
+    true
 }
 
 fn on_mods(s: &mut App, m: rune::Mods, tx: &mut Tx) {

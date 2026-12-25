@@ -157,3 +157,8 @@ icon!(
     "hako-check",
     r#"<path d="M3.25 8.5L6.5 11.5L12.75 4.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
+icon!(
+    RESET,
+    "hako-reset",
+    r#"<path d="M3.5 6.25H9.75A3.25 3.25 0 0 1 9.75 12.75H6M6 3.5L3.25 6.25L6 9" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);

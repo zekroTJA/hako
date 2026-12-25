@@ -14,13 +14,10 @@ use rune::{Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 
 use crate::actions::NoteDrag;
 use crate::app::{AddMode, App, Main, Overlay, PromptKind};
+use crate::hotkeys::Action;
 use crate::theme::{Theme, badge_color};
 
 pub const RAIL_W: f32 = 54.0;
-
-/// The version history shortcut as tooltips show it: ⌘H hides the app on macOS, so it's ⇧⌘H
-/// there.
-pub const HISTORY_KEY: &str = if cfg!(target_os = "macos") { "Shift+Cmd+H" } else { "Ctrl+H" };
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let t = Theme::new(&s.cfg, cx.system_dark());
@@ -309,7 +306,12 @@ fn rail(s: &App, t: &Theme) -> El {
             .key(format!("ws-{i}"))
             .role("tab")
             .label(sp.name().to_owned())
-            .help(format!("{} (Ctrl+{})", sp.name(), i + 1))
+            .help(if i < 9 {
+                let mod_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+                format!("{} ({mod_key}{})", sp.name(), i + 1)
+            } else {
+                sp.name().to_owned()
+            })
             .a11y_selected(active)
             .motion(rune::tok::motion::SNAPPY)
             .focusable(true)
@@ -394,7 +396,7 @@ fn rail(s: &App, t: &Theme) -> El {
             t,
             "settings",
             &icons::SETTINGS,
-            "Settings (Ctrl+,)",
+            &s.cfg.hotkeys.hint("Settings", Action::Settings),
             matches!(s.overlay, Overlay::Settings),
             |s: &mut App, _| {
                 s.open_settings();
@@ -421,7 +423,7 @@ fn sidebar(s: &App, t: &Theme) -> El {
             t,
             "sb-search",
             &icons::SEARCH,
-            "Search (Ctrl+K)",
+            &s.cfg.hotkeys.hint("Search", Action::Search),
             false,
             |s: &mut App, tx| s.open_search("", tx),
         ))
@@ -429,7 +431,7 @@ fn sidebar(s: &App, t: &Theme) -> El {
             t,
             "sb-new",
             &icons::PLUS,
-            "New note (Ctrl+N)",
+            &s.cfg.hotkeys.hint("New note", Action::NewNote),
             false,
             |s: &mut App, tx| s.new_note(None, tx),
         ))
@@ -740,7 +742,7 @@ fn git_footer(s: &App, t: &Theme) -> El {
             t,
             "git-commit",
             &icons::COMMIT,
-            "Commit now (Ctrl+S)",
+            &s.cfg.hotkeys.hint("Commit now", Action::Commit),
             false,
             |s: &mut App, tx| {
                 if tx.mods().shift {
@@ -755,7 +757,7 @@ fn git_footer(s: &App, t: &Theme) -> El {
             t,
             "git-sync",
             &icons::SYNC,
-            "Sync now (Ctrl+Shift+S)",
+            &s.cfg.hotkeys.hint("Sync now", Action::Sync),
             false,
             |s: &mut App, _| {
                 if let Some(i) = s.active {

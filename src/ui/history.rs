@@ -5,6 +5,7 @@ use rune::{Cursor, El, ScrollSpec, Tx, col, row, spacer, text};
 
 use crate::app::App;
 use crate::history::{ago, stamp};
+use crate::hotkeys::Action;
 use crate::theme::Theme;
 use crate::ui::{icon_btn, icons};
 
@@ -24,7 +25,7 @@ pub fn panel(s: &App, t: &Theme) -> El {
             t,
             "history-close",
             &icons::CLOSE,
-            &format!("Close history ({})", crate::ui::HISTORY_KEY),
+            &s.cfg.hotkeys.hint("Close history", Action::History),
             false,
             |s: &mut App, _| s.toggle_history(),
         ));

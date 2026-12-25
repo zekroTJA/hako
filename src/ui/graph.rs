@@ -413,7 +413,9 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
             t,
             "graph-back",
             &icons::BACK,
-            "Back to the note (Ctrl+G)",
+            &s.cfg
+                .hotkeys
+                .hint("Back to the note", crate::hotkeys::Action::Graph),
             false,
             |s: &mut App, _| s.toggle_graph(),
         ))

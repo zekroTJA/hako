@@ -59,6 +59,8 @@ pub struct Config {
     pub raw_editor: bool,
     /// Where new and cloned workspaces go; `None` is `~/Documents/Hako`.
     pub workspace_dir: Option<PathBuf>,
+    /// Hotkeys changed from their defaults.
+    pub hotkeys: crate::hotkeys::Hotkeys,
     pub sidebar_open: bool,
     pub sidebar_width: f32,
     /// The version history panel is shown beside the editor.
@@ -83,6 +85,7 @@ impl Default for Config {
             sync_interval: 5,
             raw_editor: false,
             workspace_dir: None,
+            hotkeys: crate::hotkeys::Hotkeys::default(),
             sidebar_open: true,
             sidebar_width: 248.0,
             history_open: false,

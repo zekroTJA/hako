@@ -10,6 +10,7 @@ use rune::{Image, ImageCache, MediaSource, Player, TextEdit, Tx, Waker};
 
 use crate::config::{Config, WorkspaceSettings};
 use crate::git::{self, Job, Outcome};
+use crate::hotkeys::Action;
 use crate::live::{self, Decor};
 use crate::search::{FolderHit, Hit, Searcher};
 use crate::ui::graph::Graph;
@@ -230,6 +231,10 @@ pub struct SettingsUi {
     pub tile_color: TextEdit,
     /// Days deleted notes are kept.
     pub trash_days: TextEdit,
+    /// The hotkey waiting for its new keys.
+    pub recording: Option<Action>,
+    /// Why the last keys pressed for a hotkey (or its reset) were refused.
+    pub hotkey_error: Option<(Action, String)>,
 }
 
 /// The version history panel: the open note's commits and the one being previewed.
@@ -380,6 +385,8 @@ impl App {
                 emoji: TextEdit::new(""),
                 tile_color: TextEdit::new(""),
                 trash_days: TextEdit::new(""),
+                recording: None,
+                hotkey_error: None,
             },
             graph: Graph::default(),
             git: None,

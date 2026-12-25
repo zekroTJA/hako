@@ -13,6 +13,7 @@ use rune_kit::ScrollBar;
 use rune_kit::syntax::SyntaxTheme;
 
 use crate::app::{App, Editor, Media};
+use crate::hotkeys::Action;
 use crate::live::{self, Decor, Face, Widget};
 use crate::theme::Theme;
 use crate::ui::{icon_btn, icons};
@@ -304,6 +305,7 @@ fn crumbs(s: &App, t: &Theme) -> El {
 
 fn top_bar(s: &App, t: &Theme) -> El {
     let raw = s.cfg.raw_editor;
+    let keys = &s.cfg.hotkeys;
     row()
         .key("topbar")
         .h(44.0)
@@ -314,7 +316,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
             t,
             "toggle-sidebar",
             &icons::SIDEBAR,
-            "Toggle sidebar (Ctrl+\\)",
+            &keys.hint("Toggle sidebar", Action::Sidebar),
             false,
             |s: &mut App, _| {
                 s.cfg.sidebar_open = !s.cfg.sidebar_open;
@@ -328,7 +330,10 @@ fn top_bar(s: &App, t: &Theme) -> El {
             t,
             "toggle-raw",
             if raw { &icons::EYE } else { &icons::CODE },
-            if raw { "Live preview (Ctrl+E)" } else { "Raw markdown (Ctrl+E)" },
+            &keys.hint(
+                if raw { "Live preview" } else { "Raw markdown" },
+                Action::Raw,
+            ),
             raw,
             |s: &mut App, _| {
                 s.cfg.raw_editor = !s.cfg.raw_editor;
@@ -339,7 +344,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
             t,
             "open-graph",
             &icons::GRAPH,
-            "Graph (Ctrl+G)",
+            &keys.hint("Graph", Action::Graph),
             s.main == crate::app::Main::Graph,
             |s: &mut App, _| s.toggle_graph(),
         ))
@@ -347,7 +352,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
             t,
             "toggle-history",
             &icons::HISTORY,
-            &format!("Version history ({})", crate::ui::HISTORY_KEY),
+            &keys.hint("Version history", Action::History),
             s.cfg.history_open,
             |s: &mut App, _| s.toggle_history(),
         ))
@@ -355,7 +360,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
             t,
             "toggle-zen",
             &icons::ZEN,
-            "Zen mode (Ctrl+Shift+F, Esc to leave)",
+            &keys.hint("Zen mode, Esc to leave", Action::Zen),
             false,
             |s: &mut App, tx| {
                 s.toggle_zen();
@@ -1491,35 +1496,28 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-/// Formatting shortcuts in the note body (⌘ on macOS, Ctrl elsewhere): B toggles bold, I italic,
-/// U a bullet list on the selected lines and L a numbered one.
+/// Formatting hotkeys in the note body: bold, italic, and bullet or numbered lists on the
+/// selected lines.
 fn format_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     use crate::format::{Style, toggle};
-    if !ev.mods.cmd || ev.mods.shift || ev.mods.alt {
+    let Some(action) = s.cfg.hotkeys.action(ev, tx).filter(|a| a.formats()) else {
         return false;
-    }
+    };
     let Some(e) = &mut s.editor else { return false };
     let text = &e.body.text;
     let sel = (e.body.anchor, e.body.focus);
-    let change = if ev.is_command('b') {
-        Some(toggle(text, sel, Style::Bold))
-    } else if ev.is_command('i') {
-        Some(toggle(text, sel, Style::Italic))
-    } else if ev.is_command('u') || ev.is_command('l') {
+    let c = match action {
+        Action::Bold => toggle(text, sel, Style::Bold),
+        Action::Italic => toggle(text, sel, Style::Italic),
         // Inside a code block the key does nothing.
-        Some(
-            crate::lists::toggle_list(text, sel, ev.is_command('l')).unwrap_or(
-                crate::lists::Change {
-                    range: sel.0..sel.0,
-                    insert: String::new(),
-                    sel,
-                },
-            ),
-        )
-    } else {
-        None
+        _ => crate::lists::toggle_list(text, sel, action == Action::NumberedList).unwrap_or(
+            crate::lists::Change {
+                range: sel.0..sel.0,
+                insert: String::new(),
+                sel,
+            },
+        ),
     };
-    let Some(c) = change else { return false };
     if !c.range.is_empty() || !c.insert.is_empty() {
         e.body.set_selection(c.range.start, c.range.end);
         e.body.insert(&c.insert);

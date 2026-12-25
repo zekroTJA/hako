@@ -5,6 +5,7 @@ use rune_kit::{SegmentedControl, Switch};
 
 use crate::app::{AddMode, App, Confirm, Overlay, PromptKind};
 use crate::config::{ACCENTS, ThemeMode, WorkspaceSettings};
+use crate::hotkeys::{Action, button_key};
 use crate::theme::Theme;
 use crate::ui::{button, card, path_label};
 
@@ -177,7 +178,13 @@ pub fn settings(s: &App, t: &Theme) -> El {
         .child(setting(
             t,
             "Raw markdown",
-            "Show every markdown character instead of the live preview (Ctrl+E).",
+            &format!(
+                "{}.",
+                s.cfg.hotkeys.hint(
+                    "Show every markdown character instead of the live preview",
+                    Action::Raw,
+                )
+            ),
             raw,
         ))
         .child(section(t, "Workspaces"))
@@ -190,6 +197,7 @@ pub fn settings(s: &App, t: &Theme) -> El {
             ),
             workspace_dir(s, t),
         ))
+        .children(hotkeys(s, t))
         .children(config_location(t));
     if let Some(sp) = s.space() {
         let root = sp.ws.root.clone();
@@ -225,6 +233,89 @@ pub fn settings(s: &App, t: &Theme) -> El {
         .child(body)
         .scroll(rune::ScrollSpec::default());
     card(t, "settings", 560.0).child(scroll)
+}
+
+/// The hotkeys: a row for each, whose button records new keys.
+fn hotkeys(s: &App, t: &Theme) -> Vec<El> {
+    let keys = &s.cfg.hotkeys;
+    let mut head = row()
+        .w_full()
+        .items_center()
+        .child(section(t, "Hotkeys"))
+        .child(spacer());
+    if keys.any_custom() {
+        head = head.child(
+            text("Reset all")
+                .key("hotkeys-reset")
+                .role("button")
+                .font(t.small())
+                .color(t.accent)
+                .mt(14.0)
+                .focusable(true)
+                .cursor(rune::Cursor::Pointer)
+                .on_press(|s: &mut App| s.reset_hotkeys()),
+        );
+    }
+    let hint = text("Click a hotkey, then press the new keys. Esc cancels.")
+        .font(t.small())
+        .color(t.muted)
+        .mb(4.0);
+    let mut out = vec![head, hint];
+    out.extend(Action::ALL.map(|a| hotkey(s, t, a)));
+    out
+}
+
+fn hotkey(s: &App, t: &Theme, a: Action) -> El {
+    let recording = s.settings.recording == Some(a);
+    let label = if recording { "Press keys…".to_owned() } else { s.cfg.hotkeys.full_label(a) };
+    let mut r = row()
+        .w_full()
+        .h(36.0)
+        .gap(8.0)
+        .items_center()
+        .child(text(a.title()).font(t.ui_medium()).color(t.text))
+        .child(spacer());
+    if let Some((_, e)) = s.settings.hotkey_error.as_ref().filter(|(b, _)| *b == a) {
+        r = r.child(
+            text(e.clone())
+                .key("hotkey-error")
+                .font(t.small())
+                .color(t.danger)
+                .truncate()
+                .min_w(0.0),
+        );
+    }
+    if s.cfg.hotkeys.is_custom(a) {
+        r = r.child(crate::ui::icon_btn(
+            t,
+            &format!("hotkey-reset-{}", a.id()),
+            &crate::ui::icons::RESET,
+            &format!("Reset to {}", a.default_keys().label()),
+            false,
+            move |s: &mut App, _| s.reset_hotkey(a),
+        ));
+    }
+    r.child(
+        row()
+            .key(button_key(a))
+            .role("button")
+            .label(format!("{}: {label}", a.title()))
+            .min_w(96.0)
+            .h(28.0)
+            .px(10.0)
+            .center()
+            .radius(7.0)
+            .fill(if recording { t.selected } else { t.code_bg })
+            .hover_fill(if recording { t.selected } else { t.hover })
+            .border(1.0, if recording { t.accent } else { t.border })
+            .focusable(true)
+            .child(
+                text(label)
+                    .font(t.small())
+                    .color(if recording { t.accent } else { t.text }),
+            )
+            .on_press(move |s: &mut App, tx: &mut Tx| s.record_hotkey(a, tx)),
+    )
 }
 
 /// The buttons that pick (or reset) the folder new workspaces go into.
