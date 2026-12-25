@@ -167,7 +167,13 @@ impl App {
         let Some(e) = &mut self.editor else { return };
         let Some(f) = e.find.take() else { return };
         if editable && let Some(m) = &current {
-            e.body.set_selection(m.start, m.end);
+            let (at, end) = (m.start, m.end);
+            if self.select_cell_at(at, tx) {
+                return;
+            }
+            if let Some(e) = &mut self.editor {
+                e.body.set_selection(at, end);
+            }
         }
         if editable && (current.is_some() || f.from_body) {
             tx.focus("note-body", false);

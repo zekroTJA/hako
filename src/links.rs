@@ -163,7 +163,11 @@ pub fn wiki_links_with(src: &str, code: &[Range<usize>]) -> Vec<WikiLink> {
             if ok && j > inner_start {
                 let inner = &src[inner_start..j];
                 let (dest, alias) = match inner.split_once('|') {
-                    Some((d, a)) => (d, Some(a.trim().to_owned()).filter(|a| !a.is_empty())),
+                    // In a table the pipe is escaped: `[[note\|alias]]`.
+                    Some((d, a)) => (
+                        d.strip_suffix('\\').unwrap_or(d),
+                        Some(a.trim().to_owned()).filter(|a| !a.is_empty()),
+                    ),
                     None => (inner, None),
                 };
                 let (target, heading) = match dest.split_once('#') {

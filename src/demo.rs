@@ -89,6 +89,12 @@ pub const SCENES: &[Scene] = &[
             e.body = rune::TextEdit::new(TASKS);
         }
     }),
+    ("table", |s| {
+        demo(s, false);
+        if let Some(e) = &mut s.editor {
+            e.body = rune::TextEdit::new(TABLE);
+        }
+    }),
     ("history", history),
 ];
 
@@ -104,6 +110,13 @@ the one above did\n\n> quoted\n> ```\n> in a quote\n> ```\n\nempty\n```\n```\nen
 const TASKS: &str = "Some text\n- [ ] an open task\n- [x] a finished task\n- a bullet\n  \
 - [ ] a nested task that is long enough to wrap onto a second line, which hangs under the text\n\
 1. [ ] a numbered task\n2. a number\n\n> - [x] in a quote\n\nMore text\nand a line\n";
+
+/// Tables: aligned columns with styled cells, a wide one that wraps, and one in a quote.
+const TABLE: &str = "Text right above\n\n| Item | Amount | Where |\n|------|-----:|:---:|\n\
+| **Seeds** | 24 | [[Garden Planning\\|the plan]] |\n| Soil | 60 | `a \\| b` |\n| ~~Tools~~ |  | one<br>two |\n\n\
+Text between\n\n| Short | Long |\n|---|---|\n| a | A cell with enough text in it to wrap onto a \
+second line, since the table can't be wider than the note |\n| b | https://example.com |\n\n\
+> | in | a quote |\n> |---|---|\n\nThe end\n";
 
 /// "Garden Budget" with three committed versions and the history panel open.
 fn history(s: &mut App) {

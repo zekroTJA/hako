@@ -15,6 +15,7 @@ use crate::hotkeys::Action;
 use crate::live::{self, Decor};
 use crate::search::{FolderHit, Hit, Searcher};
 use crate::ui::graph::Graph;
+use crate::ui::table::{TableHover, TableSel};
 use crate::workspace::Workspace;
 
 /// Seconds after the last keystroke before a note is written to disk.
@@ -114,6 +115,12 @@ pub struct Editor {
     /// method's commit that replaced the selection with `~` or a backtick (dead keys) can be
     /// turned into wrapping it instead. See `format::surround_commit`.
     pub sel_before: Option<(String, (usize, usize))>,
+    /// The caret as last seen, to tell where it came from.
+    pub caret: usize,
+    /// The selected cells of a table, while one has the focus.
+    pub table: Option<TableSel>,
+    /// The table the pointer is on.
+    pub table_hover: Option<TableHover>,
 }
 
 impl Editor {
@@ -143,6 +150,9 @@ impl Editor {
             copied: None,
             resize: None,
             sel_before: None,
+            caret: 0,
+            table: None,
+            table_hover: None,
         }
     }
 }
@@ -672,6 +682,7 @@ impl App {
     pub fn remember_selection(&mut self) {
         if let Some(e) = &mut self.editor {
             let sel = (e.body.anchor, e.body.focus);
+            e.caret = sel.1;
             e.sel_before = (sel.0 != sel.1).then(|| (e.body.text.clone(), sel));
         }
     }

@@ -19,6 +19,7 @@ mod live;
 mod nav;
 mod note;
 mod search;
+mod table;
 mod theme;
 mod trash;
 mod ui;
@@ -75,6 +76,9 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.toggle_graph();
             return true;
         }
+        if s.table_escape(tx) {
+            return true;
+        }
         // The link autocomplete closes first when it's open.
         let completing = s.editor.as_ref().is_some_and(|e| e.complete.is_some());
         if s.find_open() && !completing {
@@ -92,6 +96,14 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return false;
+    }
+    if ev.key == Key::Tab
+        && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt)
+        && matches!(s.overlay, Overlay::None)
+        && s.main == app::Main::Editor
+        && s.table_tab(ev.mods.shift, tx)
+    {
+        return true;
     }
     // Tab in a list item indents it; taken here, before focus navigation can claim it.
     if ev.key == Key::Tab && matches!(s.overlay, Overlay::None) && ui::editor::list_key(s, ev, tx) {
@@ -136,10 +148,7 @@ fn run_action(s: &mut App, action: Action, tx: &mut Tx) -> bool {
     match action {
         Action::Find => return s.open_find(tx),
         Action::NewNote => s.new_note(None, tx),
-        Action::Raw => {
-            s.cfg.raw_editor = !s.cfg.raw_editor;
-            s.save_config();
-        }
+        Action::Raw => s.toggle_raw(tx),
         Action::Graph => s.toggle_graph(),
         Action::History => s.toggle_history(),
         Action::Sidebar => {
@@ -169,7 +178,8 @@ fn run_action(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         | Action::Strikethrough
         | Action::BulletList
         | Action::NumberedList
-        | Action::CheckboxList => return false,
+        | Action::CheckboxList
+        | Action::Table => return false,
     }
     true
 }

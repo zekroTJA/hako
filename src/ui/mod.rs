@@ -8,6 +8,7 @@ pub mod graph;
 pub mod history;
 pub mod icons;
 pub mod search;
+pub mod table;
 
 use std::path::Path;
 

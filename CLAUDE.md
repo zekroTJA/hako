@@ -68,6 +68,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `complete` | `[[` link autocomplete popup open |
 | `code` | code blocks with and without a language, in the dark theme |
 | `tasks` | checkboxes among other list items |
+| `table` | tables: aligned, wrapping, and one in a quote (which stays markdown) |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
@@ -125,6 +126,10 @@ Useful element keys:
 - `toggle-history` opens the history panel; `rev-current` and `rev-<first 10 hash chars>` are its
   entries; `history-restore`, `history-back` and `history-diff` (shows what the version changed) are the preview banner's buttons.
 - `task-<byte>` is the checkbox of the task whose `[ ]` starts at that byte of the note's body.
+- `table-<byte>` is the table starting at that byte of the note's body, and `cell-<byte>-<row>-<col>` its cells
+  (row 0 is the header). `tap` selects a cell and a second `tap` edits it (`table-input`); wait half a second between
+  the two unless a double click is meant. `table-add-row` and `table-add-col` show while the pointer is on the table
+  (`move` there first), at the nearest gap.
 - `embed-<n>` is the note's n-th embed (images and `---` rules count). An image's buttons show
   while the pointer is on it (`move` there first): `embed-<n>-markup` toggles its markdown line,
   `embed-<n>-max` opens the `lightbox`, and `embed-<n>-resize` is the corner to `drag`.
@@ -145,6 +150,9 @@ and divide by 2.
 - A `--snap` run ends the process at `--at`, which kills git worker threads that are still
   running. Don't conclude that commits fail from a short snapshot; use `--realtime` and a
   later `--at`, or check the repo with `git -C %TEMP%/hako-demo/Personal log`.
+- Tables (`src/table.rs`, `src/ui/table.rs`) are drawn over their hidden markdown, which stays the only copy: every edit
+  of a cell is written to the body right away. Keep the body's caret outside of a table that's being used
+  (`park`), or its markdown shows.
 - The live-preview styling is cached on `Editor::decor`. Anything that changes it must be part
   of the hash in `ui/editor.rs::decor`, or be applied afterwards, as `follow_cue` does.
 - Some things can't be verified headlessly: native dialogs, the real window, and the OS's

@@ -15,6 +15,7 @@ Hako is a personal knowledge base and note-taking application which is purely ba
 - Seamless and automatic remote sync via Git remote repositories
 - Backlinks with graph overview
 - Simple and clutter-free UI
+- Tables with visual editing
 - Customizable hotkeys
 - Trash bin for deleted notes with automatic cleanup
 

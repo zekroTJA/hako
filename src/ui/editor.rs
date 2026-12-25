@@ -336,10 +336,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
                 Action::Raw,
             ),
             raw,
-            |s: &mut App, _| {
-                s.cfg.raw_editor = !s.cfg.raw_editor;
-                s.save_config();
-            },
+            |s: &mut App, tx| s.toggle_raw(tx),
         ))
         .child(icon_btn(
             t,
@@ -620,17 +617,23 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
     if ro {
         let mut spans = d.spans.clone();
         crate::ui::find::highlight(s, t, &d, &mut spans);
+        let (mut concealed, mut replaced) = (d.concealed.clone(), d.replaced.clone());
+        let grids = table_widgets(s, e, t, &d, &spans, width, cx, false);
+        hide_tables(&d, &mut concealed, &mut replaced);
         input = input
             .selectable(true)
             .decorations(spans)
-            .replace_ranges(if raw { Vec::new() } else { d.replaced.clone() });
+            .replace_ranges(if raw { Vec::new() } else { replaced });
         if !raw {
-            input = input.conceal(d.concealed.clone());
+            input = input.conceal(concealed);
             for b in &d.tasks {
                 input = input.line_widget_auto(b.at, checkbox(t, b, cx, false));
             }
             for at in code_gaps(&e.body.text, &d) {
                 input = input.line_widget(at, CODE_GAP, el());
+            }
+            for w in grids {
+                input = input.line_widget_auto(w.0, w.1);
             }
             for (n, emb) in d.embeds.iter().enumerate() {
                 input = input.line_widget_auto(
@@ -721,10 +724,31 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
                     e.body.amend_text(wrapped);
                     e.body.set_selection(c.sel.0, c.sel.1);
                 }
+                if !s.cfg.raw_editor
+                    && !matches!(tx.input_cause(), Some(InputCause::Undo | InputCause::Redo))
+                    && let Some(at) = crate::table::unglue(&e.body.text, e.body.focus)
+                {
+                    let mut apart = e.body.text.clone();
+                    apart.insert(at, '\n');
+                    let caret = e.body.focus;
+                    e.body.amend_text(apart);
+                    e.body
+                        .set_caret(if caret >= at { caret + 1 } else { caret });
+                }
             }
             s.body_changed(tx)
         })
-        .on_input_selection(|s: &mut App, _: &mut Tx| {
+        .on_input_selection(|s: &mut App, tx: &mut Tx| {
+            let moved = s
+                .editor
+                .as_ref()
+                .filter(|e| e.body.anchor == e.body.focus && !s.cfg.raw_editor)
+                .map(|e| (e.body.focus, e.caret));
+            if let Some((at, from)) = moved
+                && s.enter_table(at, from, tx)
+            {
+                return;
+            }
             s.remember_selection();
             s.update_complete()
         })
@@ -765,6 +789,8 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         input = input.cursor(rune::Cursor::Pointer);
     }
     crate::ui::find::highlight(s, t, &d, &mut spans);
+    let grids = table_widgets(s, e, t, &d, &spans, width, cx, true);
+    hide_tables(&d, &mut concealed, &mut replaced);
     input = input.decorations(spans);
     if raw {
         input = input.replace_ranges(replaced);
@@ -787,6 +813,9 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             );
             input = input.line_widget_auto(emb.at, w);
         }
+        for (at, w) in grids {
+            input = input.line_widget_auto(at, w);
+        }
         for b in &d.code_blocks {
             if let Some(w) = code_copy(e, t, b, width) {
                 input = input.line_widget_auto(b.range.start, w);
@@ -798,6 +827,52 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         }
     }
     input
+}
+
+/// The note's tables, each with the byte it hangs from.
+#[allow(clippy::too_many_arguments)]
+fn table_widgets(
+    s: &App,
+    e: &Editor,
+    t: &Theme,
+    d: &Decor,
+    spans: &[Span],
+    width: f32,
+    cx: &Cx<App>,
+    interactive: bool,
+) -> Vec<(usize, El)> {
+    d.tables
+        .iter()
+        .map(|table| {
+            let indent = table.rows[0][0].start;
+            let indent = indent_of(&e.body.text, indent, cx);
+            let view = crate::ui::table::View {
+                e,
+                t,
+                table,
+                decor: d,
+                spans,
+                width: (width - indent).max(120.0),
+                ctrl: s.ctrl_held,
+                interactive,
+            };
+            (table.range.start, view.el(cx).pl(indent))
+        })
+        .collect()
+}
+
+/// Hides the tables' markdown altogether, down to one empty line each is drawn over.
+fn hide_tables(
+    d: &Decor,
+    concealed: &mut Vec<std::ops::Range<usize>>,
+    replaced: &mut Vec<(std::ops::Range<usize>, String)>,
+) {
+    for t in &d.tables {
+        let outside = |r: &std::ops::Range<usize>| r.end <= t.range.start || t.range.end <= r.start;
+        concealed.retain(outside);
+        replaced.retain(|(r, _)| outside(r));
+        concealed.push(t.range.clone());
+    }
 }
 
 /// How far around the pointer a link still counts as under it, in points.
@@ -1564,6 +1639,9 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Enter && ev.mods.cmd {
         return s.activate_at_caret(tx);
     }
+    if s.delete_into_table(ev, tx) {
+        return true;
+    }
     if format_key(s, ev, tx) || line_clipboard_key(s, ev, tx) {
         return true;
     }
@@ -1638,6 +1716,10 @@ fn format_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(action) = s.cfg.hotkeys.action(ev, tx).filter(|a| a.formats()) else {
         return false;
     };
+    if action == Action::Table {
+        s.insert_table(tx);
+        return true;
+    }
     let Some(e) = &mut s.editor else { return false };
     let text = &e.body.text;
     let sel = (e.body.anchor, e.body.focus);

@@ -13,6 +13,7 @@ use rune::{Color, LineFill, Span};
 use rune_kit::syntax::{Highlighter, SyntaxTheme};
 
 use crate::links;
+use crate::table::{self, Table};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Style {
@@ -78,6 +79,88 @@ pub struct Decor {
     pub tasks: Vec<TaskBox>,
     /// Code blocks, for their copy button.
     pub code_blocks: Vec<CodeBlock>,
+    /// Tables drawn as grids. `concealed` holds only what's around and hidden inside their cells,
+    /// so the cells' text can be searched.
+    pub tables: Vec<Table>,
+}
+
+/// A piece of the text as drawn, without what is hidden: a table's cell.
+#[derive(Clone, Debug, Default)]
+pub struct Drawn {
+    pub text: String,
+    pub spans: Vec<Span>,
+    pub strikes: Vec<(usize, usize, Option<Color>)>,
+    /// Where unchanged text comes from: its bytes in the note, and where they start in `text`.
+    pieces: Vec<(Range<usize>, usize)>,
+}
+
+impl Drawn {
+    /// `r` of `text`, styled with `spans`, which are for the whole note.
+    pub fn new(text: &str, r: Range<usize>, spans: &[Span], d: &Decor) -> Drawn {
+        let mut out = Drawn::default();
+        let concealed = d.concealed.iter().map(|c| (c, ""));
+        let replaced = d.replaced.iter().map(|(c, s)| (c, s.as_str()));
+        let mut edits: Vec<_> = concealed
+            .chain(replaced)
+            .filter(|(c, _)| c.start < r.end && r.start < c.end)
+            .collect();
+        edits.sort_by_key(|(c, _)| c.start);
+        let mut at = r.start;
+        for (c, s) in edits {
+            if c.start >= at {
+                out.push(text, at..c.start);
+                out.text.push_str(s);
+            }
+            at = at.max(c.end.min(r.end));
+        }
+        out.push(text, at..r.end);
+        for s in spans {
+            let (a, b) = (s.start as usize, s.end as usize);
+            if a < r.end && r.start < b {
+                let (a, b) = (out.shown_at(a), out.shown_at(b));
+                if a < b {
+                    let mut s = s.clone();
+                    (s.start, s.end) = (a as u32, b as u32);
+                    out.spans.push(s);
+                }
+            }
+        }
+        for &(a, b, color) in &d.strikes {
+            if a < r.end && r.start < b {
+                let (a, b) = (out.shown_at(a), out.shown_at(b));
+                if a < b {
+                    out.strikes.push((a, b, color));
+                }
+            }
+        }
+        out
+    }
+
+    fn push(&mut self, text: &str, r: Range<usize>) {
+        if !r.is_empty() {
+            let at = self.text.len();
+            self.text.push_str(&text[r.clone()]);
+            self.pieces.push((r, at));
+        }
+    }
+
+    /// Where byte `at` of the note is in `text`, or what follows it when it's hidden.
+    fn shown_at(&self, at: usize) -> usize {
+        self.pieces
+            .iter()
+            .find(|(src, _)| at <= src.end)
+            .map_or(self.text.len(), |(src, out)| {
+                out + at.saturating_sub(src.start)
+            })
+    }
+
+    /// The byte of the note drawn at byte `at` of `text`.
+    pub fn source_at(&self, at: usize) -> Option<usize> {
+        self.pieces
+            .iter()
+            .find(|(src, out)| *out <= at && at < out + src.len())
+            .map(|(src, out)| src.start + at - out)
+    }
 }
 
 /// A code block: its bytes (fences included, trailing newline not) and the code it holds.
@@ -193,10 +276,17 @@ impl Ctx<'_> {
         a <= e && b >= s
     }
 
-    /// Whether the caret or selection touches `r` itself.
+    /// Whether the caret or selection touches `r` itself. A drawn table's cells don't change with it.
     fn reveal(&self, r: &Range<usize>) -> bool {
-        let Some((a, b)) = self.sel else { return false };
+        let Some((a, b)) = self.sel.filter(|_| !self.in_table(r.start)) else {
+            return false;
+        };
         a <= r.end && b >= r.start
+    }
+
+    /// Whether byte `at` is in a table drawn as a grid.
+    fn in_table(&self, at: usize) -> bool {
+        self.d.tables.iter().any(|t| t.range.contains(&at))
     }
 
     /// The text of `r` as drawn, given what is concealed and replaced so far.
@@ -384,6 +474,10 @@ pub fn decorate(
                 }
             }
             Event::Start(Tag::Table(_)) => {
+                if let Some(t) = grid(&cx, r.clone()) {
+                    cx.d.tables.push(t);
+                    continue;
+                }
                 cx.d.spans
                     .push(Span::new(r.start, r.end).mono().size(st.body_size * 0.88));
                 for (i, b) in text[r.clone()].bytes().enumerate() {
@@ -393,7 +487,9 @@ pub fn decorate(
                     }
                 }
             }
-            Event::Start(Tag::TableHead) => cx.d.spans.push(Span::new(r.start, r.end).bold()),
+            Event::Start(Tag::TableHead) if !cx.in_table(r.start) => {
+                cx.d.spans.push(Span::new(r.start, r.end).bold())
+            }
             Event::Html(_) | Event::InlineHtml(_) => {
                 cx.d.spans.push(Span::new(r.start, r.end).color(st.muted))
             }
@@ -403,6 +499,7 @@ pub fn decorate(
     code_ranges.sort_by_key(|r| r.start);
     wiki(&mut cx, &code_ranges, resolves);
     bare_urls(&mut cx, &code_ranges);
+    tables(&mut cx);
     let mut d = cx.d;
     d.concealed.sort_by_key(|r| r.start);
     d.replaced.sort_by_key(|(r, _)| r.start);
@@ -411,6 +508,47 @@ pub fn decorate(
     d.replaced
         .retain(|(r, _)| !concealed.iter().any(|c| c.start < r.end && r.start < c.end));
     d
+}
+
+/// The table at `r`, when it's drawn as a grid: not in the raw view, nor while its markdown is
+/// being typed.
+fn grid(cx: &Ctx, r: Range<usize>) -> Option<Table> {
+    let t = Table::parse(cx.text, r).filter(|_| !cx.raw)?;
+    let typing = cx
+        .sel
+        .is_some_and(|(a, b)| a == b && t.range.start <= a && a <= t.range.end);
+    (!typing).then_some(t)
+}
+
+/// Hides the markdown between and inside the cells of the tables drawn as grids.
+fn tables(cx: &mut Ctx) {
+    for t in std::mem::take(&mut cx.d.tables) {
+        // Images don't fit in a cell: their markdown shows.
+        let (inside, outside) = std::mem::take(&mut cx.d.embeds)
+            .into_iter()
+            .partition(|e| t.range.contains(&e.at));
+        cx.d.embeds = outside;
+        let images: Vec<Embed> = inside;
+        cx.d.concealed
+            .retain(|c| !images.iter().any(|e| e.at == c.start));
+        let mut at = t.range.start;
+        for cell in t.rows.iter().flatten() {
+            cx.hide(at..cell.start);
+            at = cell.end;
+            let bytes = cx.text.as_bytes();
+            for i in cell.clone() {
+                if bytes[i..].starts_with(b"\\|") {
+                    cx.hide(i..i + 1);
+                } else if bytes[i] == b'<'
+                    && let Some(n) = table::line_break(&cx.text[i..cell.end])
+                {
+                    cx.d.replaced.push((i..i + n, "\n".into()));
+                }
+            }
+        }
+        cx.hide(at..t.range.end);
+        cx.d.tables.push(t);
+    }
 }
 
 fn heading(cx: &mut Ctx, r: Range<usize>, level: HeadingLevel) {
@@ -851,6 +989,25 @@ mod tests {
     fn deco(text: &str, sel: Option<(usize, usize)>) -> Decor {
         let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
         decorate(text, sel, None, false, &st(), &syntax, &|t| t == "Known")
+    }
+
+    #[test]
+    fn tables_show_their_cells() {
+        let text = "| *a* | b |\n|---|---|\n| [[Known\\|x]] | 1<br>2 \\| 3 |\n\nend";
+        let d = deco(text, None);
+        let t = &d.tables[0];
+        let cell = |r: usize, c: usize| Drawn::new(text, t.rows[r][c].clone(), &d.spans, &d);
+        assert_eq!(cell(0, 0).text, "a");
+        assert!(cell(0, 0).spans.iter().any(|s| s.italic && s.end == 1));
+        assert_eq!(cell(1, 0).text, "x");
+        assert_eq!(cell(1, 1).text, "1\n2 | 3");
+        assert_eq!(cell(1, 1).source_at(2), text.find("2 "));
+        assert_eq!(d.links[0].kind, LinkKind::Wiki("Known".into()));
+        // While the caret is in it, it's markdown; a selection over it doesn't change it.
+        assert!(deco(text, Some((3, 3))).tables.is_empty());
+        let all = deco(text, Some((0, text.len())));
+        assert_eq!(all.tables.len(), 1);
+        assert_eq!(all.concealed, d.concealed);
     }
 
     #[test]

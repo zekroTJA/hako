@@ -30,11 +30,12 @@ pub enum Action {
     BulletList,
     NumberedList,
     CheckboxList,
+    Table,
 }
 
 impl Action {
     /// Every action, in the order the settings list them.
-    pub const ALL: [Action; 19] = [
+    pub const ALL: [Action; 20] = [
         Action::Search,
         Action::Find,
         Action::NewNote,
@@ -54,6 +55,7 @@ impl Action {
         Action::BulletList,
         Action::NumberedList,
         Action::CheckboxList,
+        Action::Table,
     ];
 
     /// The name in the config file.
@@ -78,6 +80,7 @@ impl Action {
             Action::BulletList => "bullet-list",
             Action::NumberedList => "numbered-list",
             Action::CheckboxList => "checkbox-list",
+            Action::Table => "table",
         }
     }
 
@@ -102,6 +105,7 @@ impl Action {
             Action::BulletList => "Bullet list",
             Action::NumberedList => "Numbered list",
             Action::CheckboxList => "Checkbox list",
+            Action::Table => "Insert table",
         }
     }
 
@@ -132,6 +136,7 @@ impl Action {
             Action::BulletList => "mod+u",
             Action::NumberedList => "mod+l",
             Action::CheckboxList => "mod+shift+c",
+            Action::Table => "mod+t",
         }
     }
 
@@ -150,6 +155,7 @@ impl Action {
                 | Action::BulletList
                 | Action::NumberedList
                 | Action::CheckboxList
+                | Action::Table
         )
     }
 }
