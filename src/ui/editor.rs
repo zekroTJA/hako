@@ -671,8 +671,22 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
                     s.paste_image(img.png(), tx);
                     return true;
                 }
-                // A url pasted over selected text links the text.
                 let Some(e) = &mut s.editor else { return false };
+                // A line copied whole goes above the caret's. The system may have changed its
+                // line ending on the way.
+                let (a, b) = e.body.range();
+                if a == b
+                    && let Some(line) = &s.line_clip
+                    && content.text().replace("\r\n", "\n") == *line
+                {
+                    let c = crate::format::paste_line(&e.body.text, a, line);
+                    e.body.set_selection(c.range.start, c.range.end);
+                    e.body.insert(&c.insert);
+                    e.body.set_selection(c.sel.0, c.sel.1);
+                    s.body_changed(tx);
+                    return true;
+                }
+                // A url pasted over selected text links the text.
                 let Some(c) = crate::links::link_paste(
                     &e.body.text,
                     (e.body.anchor, e.body.focus),
@@ -1550,7 +1564,7 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Enter && ev.mods.cmd {
         return s.activate_at_caret(tx);
     }
-    if format_key(s, ev, tx) {
+    if format_key(s, ev, tx) || line_clipboard_key(s, ev, tx) {
         return true;
     }
     if list_key(s, ev, tx) {
@@ -1588,6 +1602,32 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     false
+}
+
+/// Copy and cut with nothing selected take the caret's whole line. With a selection the editor
+/// does its usual thing.
+fn line_clipboard_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let cut = rune::Keybind::new("mod+x").matches_tx(ev, tx);
+    if !cut && !rune::Keybind::new("mod+c").matches_tx(ev, tx) {
+        return false;
+    }
+    let Some(e) = &mut s.editor else { return false };
+    let (a, b) = e.body.range();
+    if a != b || e.body.text.is_empty() {
+        // The same text copied as a selection pastes at the caret.
+        s.line_clip = None;
+        return false;
+    }
+    let (line, c) = crate::format::whole_line(&e.body.text, a);
+    s.line_clip = Some(line.clone());
+    tx.copy(line);
+    if cut {
+        e.body.set_selection(c.range.start, c.range.end);
+        e.body.insert(&c.insert);
+        e.body.set_selection(c.sel.0, c.sel.1);
+        s.body_changed(tx);
+    }
+    true
 }
 
 /// Formatting hotkeys in the note body: bold, italic, strikethrough, and bullet, numbered or

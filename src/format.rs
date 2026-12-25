@@ -138,6 +138,40 @@ fn word_at(text: &str, at: usize) -> Range<usize> {
     if s < e && s <= at && at <= e { s..e } else { at..at }
 }
 
+/// Copy and cut without a selection take the whole line the caret (`at`) is on: what goes to the
+/// clipboard, always ending in a newline, and the change that cuts the line out.
+pub fn whole_line(text: &str, at: usize) -> (String, Change) {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map(|i| at + i);
+    let line = format!("{}\n", &text[start..end.unwrap_or(text.len())]);
+    // The last line has no newline of its own: the one before it goes instead.
+    let (range, caret) = match end {
+        Some(end) => (start..end + 1, start),
+        None => {
+            let from = start.saturating_sub(1);
+            (from..text.len(), from)
+        }
+    };
+    let cut = Change {
+        range,
+        insert: String::new(),
+        sel: (caret, caret),
+    };
+    (line, cut)
+}
+
+/// Pastes `line`, taken by `whole_line`, above the line the caret (`at`) is on. The caret stays
+/// where it was in its text.
+pub fn paste_line(text: &str, at: usize, line: &str) -> Change {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let caret = at + line.len();
+    Change {
+        range: start..start,
+        insert: line.to_owned(),
+        sel: (caret, caret),
+    }
+}
+
 /// Typing one of these with text selected puts the pair around the selection instead of
 /// replacing it. The selection stays on the inner text, so a second `*` makes `**bold**` and a
 /// second `~` makes `~~struck~~`. Closing brackets wrap too.
@@ -301,6 +335,39 @@ mod tests {
         assert_eq!(run("a ***bi|g*** dog", Style::Italic), "a **bi|g** dog");
         assert_eq!(run("a ***bi|g*** dog", Style::Bold), "a *bi|g* dog");
         assert_eq!(run("a *bi|g* dog", Style::Bold), "a ***bi|g*** dog");
+    }
+
+    #[test]
+    fn takes_whole_lines() {
+        let cut = |src: &str| {
+            let at = src.find('|').unwrap();
+            let mut text = src.replace('|', "");
+            let (line, c) = whole_line(&text, at);
+            text.replace_range(c.range, &c.insert);
+            text.insert(c.sel.0, '|');
+            (line, text)
+        };
+        let is = |line: &str, rest: &str| (line.to_owned(), rest.to_owned());
+        assert_eq!(cut("a\nb|ü\nc"), is("bü\n", "a\n|c"));
+        assert_eq!(cut("|a\nb"), is("a\n", "|b"));
+        assert_eq!(cut("a\n|\nb"), is("\n", "a\n|b"));
+        assert_eq!(cut("a\nb|"), is("b\n", "a|"));
+        assert_eq!(cut("a|"), is("a\n", "|"));
+    }
+
+    #[test]
+    fn pastes_lines_above() {
+        let paste = |src: &str| {
+            let at = src.find('|').unwrap();
+            let mut text = src.replace('|', "");
+            let c = paste_line(&text, at, "new\n");
+            text.replace_range(c.range, &c.insert);
+            text.insert(c.sel.0, '|');
+            text
+        };
+        assert_eq!(paste("a\nb|c\nd"), "a\nnew\nb|c\nd");
+        assert_eq!(paste("a|"), "new\na|");
+        assert_eq!(paste("a\n|"), "a\nnew\n|");
     }
 
     #[test]

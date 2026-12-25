@@ -365,6 +365,9 @@ pub struct App {
     pub ctrl_held: bool,
     /// Zen mode: only the open note shows; the sidebar slides in over it from the left edge.
     pub zen: bool,
+    /// The line last copied or cut whole (nothing was selected): while it's still what the clipboard
+    /// holds, it pastes above the caret's line.
+    pub line_clip: Option<String>,
     /// In zen mode, the pointer is at the left edge or over the floating sidebar.
     pub zen_peek: bool,
     /// Errors met while opening workspaces at launch, shown once.
@@ -427,6 +430,7 @@ impl App {
             folder_flash: None,
             ctrl_held: false,
             zen: false,
+            line_clip: None,
             zen_peek: false,
             startup_errors: Vec::new(),
             started: false,
