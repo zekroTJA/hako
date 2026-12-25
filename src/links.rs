@@ -332,7 +332,7 @@ pub fn rewrite_wiki_targets(src: &str, map: impl Fn(&str) -> Option<String>) -> 
 }
 
 /// Rewrites markdown link and image urls `map` returns a new url for.
-pub fn rewrite_md_urls(src: &str, map: impl Fn(&str) -> Option<String>) -> Option<String> {
+pub fn rewrite_md_urls(src: &str, mut map: impl FnMut(&str) -> Option<String>) -> Option<String> {
     let edits: Vec<(Range<usize>, String)> = md_links(src)
         .into_iter()
         .filter_map(|l| {

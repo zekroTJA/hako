@@ -14,11 +14,13 @@ use crate::hotkeys::{Action, Hotkeys};
 use crate::live::{LinkKind, MEDIA_EXTS};
 use crate::workspace::{self, relative_url};
 
-/// The payload of a note dragged in the sidebar: the root of its workspace and its path there.
+/// The payload of a note or folder dragged in the sidebar: the root of its workspace and its path
+/// there.
 #[derive(Clone, Debug)]
-pub struct NoteDrag {
+pub struct TreeDrag {
     pub space: PathBuf,
     pub rel: String,
+    pub folder: bool,
 }
 
 /// Two different elements of `v`, both mutable.
@@ -420,19 +422,23 @@ impl App {
         }
     }
 
-    /// A note dragged in the sidebar was dropped on `folder` ("" is the top level) of the active
+    /// A note or folder dragged in the sidebar was dropped on `folder` ("" is the top level) of the active
     /// workspace. It may come from another workspace, opened by hovering its badge mid-drag.
-    pub fn drop_note(&mut self, drag: &NoteDrag, folder: &str, tx: &mut Tx) {
+    pub fn drop_in_tree(&mut self, drag: &TreeDrag, folder: &str, tx: &mut Tx) {
         self.tree_drop = None;
         self.rail_drop = None;
         let (Some(to), Some(from)) = (self.active, self.space_index(&drag.space)) else {
             return;
         };
         if from != to {
-            self.move_note_across(from, &drag.rel, to, folder, tx);
+            if drag.folder {
+                self.move_folder_across(from, &drag.rel, to, folder, tx);
+            } else {
+                self.move_note_across(from, &drag.rel, to, folder, tx);
+            }
             return;
         }
-        if workspace::parent_of(&drag.rel) == folder {
+        if !self.can_drop(drag, folder) {
             return;
         }
         if !folder.is_empty()
@@ -440,14 +446,20 @@ impl App {
         {
             sp.expanded.insert(folder.to_owned());
         }
-        self.move_note(&drag.rel, folder, tx);
+        if drag.folder {
+            let name = drag.rel.rsplit('/').next().unwrap_or(&drag.rel);
+            let dest = self.spaces[to].ws.free_folder(folder, name);
+            self.move_folder(&drag.rel, &dest, tx);
+        } else {
+            self.move_note(&drag.rel, folder, tx);
+        }
     }
 
-    /// A dragged note was dropped on workspace `i`'s badge: it goes to that workspace's top
+    /// A dragged note or folder was dropped on workspace `i`'s badge: it goes to that workspace's top
     /// level, and the workspace opens.
-    pub fn drop_note_on_space(&mut self, drag: &NoteDrag, i: usize, tx: &mut Tx) {
+    pub fn drop_on_space(&mut self, drag: &TreeDrag, i: usize, tx: &mut Tx) {
         self.switch_space(i, tx);
-        self.drop_note(drag, "", tx);
+        self.drop_in_tree(drag, "", tx);
     }
 
     /// Moves note `rel` of workspace `from` into `folder` of workspace `to`, switches to `to`
@@ -485,6 +497,53 @@ impl App {
         self.open_note(&new_rel, tx);
     }
 
+    /// Moves folder `rel` of workspace `from` into `folder` of workspace `to` and switches to `to`.
+    /// The note open in `from` stays open when it was in the folder.
+    fn move_folder_across(&mut self, from: usize, rel: &str, to: usize, folder: &str, tx: &mut Tx) {
+        self.flush();
+        let (src, dst) = pair_mut(&mut self.spaces, from, to);
+        let new_rel = match dst.ws.import_folder(&src.ws, rel, folder) {
+            Ok(r) => r,
+            Err(e) => return self.toast(format!("Couldn't move: {e}"), true),
+        };
+        if !folder.is_empty() {
+            dst.expanded.insert(folder.to_owned());
+        }
+        dst.expanded.extend(
+            src.expanded
+                .iter()
+                .filter_map(|f| workspace::moved_path(f, rel, &new_rel)),
+        );
+        let open = src
+            .current
+            .as_deref()
+            .and_then(|c| workspace::moved_path(c, rel, &new_rel));
+        if open.is_some() {
+            src.current = None;
+        }
+        let deleted = src.ws.delete_folder(rel);
+        if deleted.is_ok() {
+            src.expanded
+                .retain(|f| f != rel && !workspace::in_folder(f, rel));
+        } else {
+            // Some of it may be gone.
+            let _ = src.ws.rescan();
+        }
+        if let Err(e) = deleted {
+            self.toast(
+                format!("Copied the folder, but couldn't remove the original: {e}"),
+                true,
+            );
+        }
+        self.schedule_commit(to);
+        self.schedule_commit(from);
+        self.switch_space(to, tx);
+        match open {
+            Some(open) => self.open_note(&open, tx),
+            None => self.save_config(),
+        }
+    }
+
     /// Tracks which folder a sidebar drag hovers, for highlighting and spring-open.
     pub fn hover_drop(&mut self, folder: &str, over: bool, clock: f64) {
         match (&self.tree_drop, over) {
@@ -495,7 +554,7 @@ impl App {
         }
     }
 
-    /// Tracks which workspace badge a note drag hovers, to switch to it after a moment.
+    /// Tracks which workspace badge a sidebar drag hovers, to switch to it after a moment.
     pub fn hover_space_drop(&mut self, i: usize, over: bool, clock: f64) {
         match (self.rail_drop, over) {
             (Some((j, _)), true) if j == i => {}
@@ -505,17 +564,26 @@ impl App {
         }
     }
 
-    /// Whether the dragged note still exists in the workspace it came from.
-    pub fn drag_valid(&self, drag: &NoteDrag) -> bool {
-        self.space_index(&drag.space)
-            .is_some_and(|i| self.spaces[i].ws.index_of(&drag.rel).is_some())
+    /// Whether the dragged note or folder still exists in the workspace it came from.
+    pub fn drag_valid(&self, drag: &TreeDrag) -> bool {
+        self.space_index(&drag.space).is_some_and(|i| {
+            let ws = &self.spaces[i].ws;
+            if drag.folder {
+                ws.folders.contains(&drag.rel)
+            } else {
+                ws.index_of(&drag.rel).is_some()
+            }
+        })
     }
 
-    /// Whether dropping `drag` on `folder` of the active workspace would move anything.
-    pub fn can_drop(&self, drag: &NoteDrag, folder: &str) -> bool {
+    /// Whether dropping `drag` on `folder` of the active workspace would move anything. A folder
+    /// can't go into itself.
+    pub fn can_drop(&self, drag: &TreeDrag, folder: &str) -> bool {
         self.drag_valid(drag)
             && (self.space().is_none_or(|sp| sp.ws.root != drag.space)
-                || workspace::parent_of(&drag.rel) != folder)
+                || (workspace::parent_of(&drag.rel) != folder
+                    && !(drag.folder
+                        && (folder == drag.rel || workspace::in_folder(folder, &drag.rel)))))
     }
 
     pub fn create_folder(&mut self, parent: &str, name: &str) {
@@ -533,8 +601,6 @@ impl App {
     }
 
     pub fn rename_folder(&mut self, from: &str, name: &str, tx: &mut Tx) {
-        let Some(ai) = self.active else { return };
-        self.flush();
         let clean: String = name
             .trim()
             .chars()
@@ -544,33 +610,44 @@ impl App {
             return;
         }
         let to = workspace::join_rel(workspace::parent_of(from), &clean);
-        let open = self.editor.as_ref().map(|e| e.rel.clone());
-        match self.spaces[ai].ws.move_folder(from, &to) {
-            Ok(_) => {
-                self.spaces[ai].nav.rename(from, &to);
-                if let Some(open) = open
-                    && let Some(rest) = open.strip_prefix(&format!("{from}/"))
-                {
-                    self.open_note(&workspace::join_rel(&to, rest), tx);
+        self.move_folder(from, &to, tx);
+    }
+
+    /// Moves folder `from` of the active workspace to the path `to`. The open note, the
+    /// back/forward history and the folders open in the sidebar follow.
+    fn move_folder(&mut self, from: &str, to: &str, tx: &mut Tx) {
+        let Some(ai) = self.active else { return };
+        self.flush();
+        let sp = &mut self.spaces[ai];
+        let touched = match sp.ws.move_folder(from, to) {
+            Ok(touched) => touched,
+            Err(e) => {
+                self.toast(format!("Couldn't move the folder: {e}"), true);
+                // It may have moved all the same, with only a link left to fix.
+                if self.spaces[ai].ws.folders.iter().any(|f| f == from) {
+                    return;
                 }
-                let sp = &mut self.spaces[ai];
-                let renamed: Vec<String> = sp
-                    .expanded
-                    .iter()
-                    .map(|f| {
-                        if f == from {
-                            to.clone()
-                        } else if let Some(r) = f.strip_prefix(&format!("{from}/")) {
-                            workspace::join_rel(&to, r)
-                        } else {
-                            f.clone()
-                        }
-                    })
-                    .collect();
-                sp.expanded = renamed.into_iter().collect();
-                self.schedule_commit(ai);
+                Vec::new()
             }
-            Err(e) => self.toast(format!("Couldn't rename folder: {e}"), true),
+        };
+        let sp = &mut self.spaces[ai];
+        sp.nav.rename(from, to);
+        sp.expanded = std::mem::take(&mut sp.expanded)
+            .into_iter()
+            .map(|f| workspace::moved_path(&f, from, to).unwrap_or(f))
+            .collect();
+        self.schedule_commit(ai);
+        self.save_config();
+        let Some(open) = self.editor.as_ref().map(|e| e.rel.clone()) else {
+            return;
+        };
+        let rel = workspace::moved_path(&open, from, to).unwrap_or_else(|| open.clone());
+        if self.spaces[ai].ws.index_of(&rel).is_none() {
+            // Merged into a folder that had a note of that name, so it got another one.
+            self.editor = None;
+            self.spaces[ai].current = None;
+        } else if rel != open || touched.contains(&rel) {
+            self.open_note(&rel, tx);
         }
     }
 

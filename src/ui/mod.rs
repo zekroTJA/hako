@@ -13,7 +13,7 @@ use std::path::Path;
 
 use rune::{Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 
-use crate::actions::NoteDrag;
+use crate::actions::TreeDrag;
 use crate::app::{AddMode, App, Main, Overlay, PromptKind};
 use crate::hotkeys::Action;
 use crate::theme::{Theme, badge_color};
@@ -283,6 +283,18 @@ fn rail_drag(s: &mut App, i: usize, count: usize, d: &rune::Drag, tx: &mut Tx) {
     }
 }
 
+/// Makes a sidebar row draggable as `drag`, with a small pill beside the pointer that keeps the
+/// target row readable.
+fn tree_draggable(e: El, drag: TreeDrag, label: String) -> El {
+    e.draggable(move |_: &App| Some(rune::DragPayload::new(drag.clone())))
+        .drag_preview_label(label)
+        .drag_ghost_offset(16.0, 12.0)
+        .on_payload_drag_end(|s: &mut App, _, _: &mut Tx| {
+            s.tree_drop = None;
+            s.rail_drop = None;
+        })
+}
+
 fn rail(s: &App, t: &Theme) -> El {
     let mut badges = col().key("workspaces").gap(8.0).items_center().w_full();
     let count = s.spaces.len();
@@ -290,19 +302,19 @@ fn rail(s: &App, t: &Theme) -> El {
         let active = s.active == Some(i);
         let held = s.rail_drag.filter(|d| d.lifted);
         let lifted = held.is_some_and(|d| d.from == i);
-        // A note dragged here: switches to this workspace after a moment, or lands at its top level.
+        // A note or folder dragged here: switches to this workspace after a moment, or lands at its top level.
         let drop_here = s.rail_drop.is_some_and(|(j, _)| j == i);
         let radius = if active { 11.0 } else { 18.0 };
         let badge = space_badge(sp, t, 36.0, radius, active)
             .accepts_payload(|s: &App, p: &rune::DragPayload| {
-                p.downcast_ref::<NoteDrag>()
+                p.downcast_ref::<TreeDrag>()
                     .is_some_and(|d| s.drag_valid(d))
             })
             .on_payload_hover(move |s: &mut App, h: &rune::PayloadHover, tx: &mut Tx| {
                 s.hover_space_drop(i, h.over(), tx.clock())
             })
-            .on_payload_drop_as(move |s: &mut App, d: &NoteDrag, _, tx: &mut Tx| {
-                s.drop_note_on_space(d, i, tx)
+            .on_payload_drop_as(move |s: &mut App, d: &TreeDrag, _, tx: &mut Tx| {
+                s.drop_on_space(d, i, tx)
             })
             .key(format!("ws-{i}"))
             .role("tab")
@@ -482,7 +494,7 @@ fn sidebar(s: &App, t: &Theme) -> El {
         tree = tree.child(wrap);
     }
     // The empty area below the tree: double-click for a new top-level note, right-click for
-    // a menu of new things, drop a note here to take it out of its folder.
+    // a menu of new things, drop a note or folder here to take it out of its folder.
     let root_target = s.tree_drop.as_ref().is_some_and(|(d, _)| d.is_empty());
     let body = col()
         .key("sb-scroll")
@@ -494,7 +506,7 @@ fn sidebar(s: &App, t: &Theme) -> El {
         .scroll(ScrollSpec::default())
         .on_double_press(|s: &mut App, tx: &mut Tx| s.new_note(Some(String::new()), tx))
         .on_secondary_press(|s: &mut App, p, tx: &mut Tx| s.tree_menu(p, tx));
-    let body = note_drop_target(body, String::new());
+    let body = tree_drop_target(body, String::new());
     col()
         .key("sidebar")
         .w(s.cfg.sidebar_width)
@@ -543,17 +555,23 @@ fn zen_sidebar(s: &App, t: &Theme) -> El {
         .child(panel)
 }
 
-/// Makes `e` accept notes dragged in the sidebar, moving them into `folder`.
-fn note_drop_target(e: El, folder: String) -> El {
-    let (f1, f2, f3) = (folder.clone(), folder.clone(), folder);
-    e.accepts_payload(move |s: &App, p: &rune::DragPayload| {
-        p.downcast_ref::<NoteDrag>()
-            .is_some_and(|d| s.can_drop(d, &f1))
+/// Makes `e` accept notes and folders dragged in the sidebar, moving them into `folder`.
+/// Ones that can't go there are taken too, and stay where they are: refused, they would fall
+/// through to the sidebar behind the row and land at the top level.
+fn tree_drop_target(e: El, folder: String) -> El {
+    let (f1, f2) = (folder.clone(), folder);
+    e.accepts_payload(|s: &App, p: &rune::DragPayload| {
+        p.downcast_ref::<TreeDrag>()
+            .is_some_and(|d| s.drag_valid(d))
     })
     .on_payload_hover(move |s: &mut App, h: &rune::PayloadHover, tx: &mut Tx| {
-        s.hover_drop(&f2, h.over(), tx.clock())
+        let fits = h
+            .payload()
+            .downcast_ref::<TreeDrag>()
+            .is_some_and(|d| s.can_drop(d, &f1));
+        s.hover_drop(&f1, h.over() && fits, tx.clock())
     })
-    .on_payload_drop_as(move |s: &mut App, d: &NoteDrag, _, tx: &mut Tx| s.drop_note(d, &f3, tx))
+    .on_payload_drop_as(move |s: &mut App, d: &TreeDrag, _, tx: &mut Tx| s.drop_in_tree(d, &f2, tx))
 }
 
 fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El {
@@ -572,6 +590,11 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
         let open = sp.expanded.contains(f);
         let name = f.rsplit('/').next().unwrap_or(f).to_owned();
         let (f1, f2, f3) = (f.clone(), f.clone(), f.clone());
+        let drag = TreeDrag {
+            space: sp.ws.root.clone(),
+            rel: f.clone(),
+            folder: true,
+        };
         // A drop target, or a folder just revealed from the breadcrumb.
         let target = s.tree_drop.as_ref().is_some_and(|(d, _)| d == f)
             || s.folder_flash.as_ref().is_some_and(|(d, _)| d == f);
@@ -594,7 +617,7 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
             )
             .hover_fill(if target { t.selected } else { t.hover });
         list = list.child(
-            note_drop_target(folder_row, f.clone())
+            tree_drop_target(tree_draggable(folder_row, drag, name.clone()), f.clone())
                 .focusable(true)
                 .child(
                     icon(
@@ -638,23 +661,15 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
             (Some(e), true) if !e.title.text.trim().is_empty() => e.title.text.trim().to_owned(),
             _ => n.title.clone(),
         };
-        let drag = NoteDrag {
+        let drag = TreeDrag {
             space: sp.ws.root.clone(),
             rel: n.rel.clone(),
+            folder: false,
         };
-        let note_row = row()
-            .key(format!("note:{}", n.rel))
-            .draggable(move |_: &App| Some(rune::DragPayload::new(drag.clone())))
-            // A small pill beside the pointer keeps the target row readable.
-            .drag_preview_label(title.clone())
-            .drag_ghost_offset(16.0, 12.0)
-            .on_payload_drag_end(|s: &mut App, _, _: &mut Tx| {
-                s.tree_drop = None;
-                s.rail_drop = None;
-            });
+        let note_row = tree_draggable(row().key(format!("note:{}", n.rel)), drag, title.clone());
         // Dropping onto a note lands in that note's folder.
         list = list.child(
-            note_drop_target(note_row, folder.to_owned())
+            tree_drop_target(note_row, folder.to_owned())
                 .role("treeitem")
                 .label(title.clone())
                 .a11y_selected(selected)

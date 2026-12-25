@@ -74,6 +74,53 @@ pub fn join_rel(folder: &str, name: &str) -> String {
     }
 }
 
+/// Whether `rel` is somewhere inside `folder` (not `folder` itself).
+pub fn in_folder(rel: &str, folder: &str) -> bool {
+    rel.strip_prefix(folder)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Where `rel` is once folder `from` has become `to`; `None` when it isn't `from` or inside it.
+pub fn moved_path(rel: &str, from: &str, to: &str) -> Option<String> {
+    let rest = rel.strip_prefix(from)?;
+    (rest.is_empty() || rest.starts_with('/')).then(|| format!("{to}{rest}"))
+}
+
+/// Copies directory `from` to `to`, which mustn't exist yet. Links to other directories are
+/// refused, since following them could copy anything.
+fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (path, dest) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_type()?.is_dir() {
+            copy_dir(&path, &dest)?;
+        } else if path.is_dir() {
+            return Err(io::Error::other(format!(
+                "{} is a link to a folder",
+                path.display()
+            )));
+        } else {
+            fs::copy(&path, &dest)?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes `dir` and the directories in it as far as they hold no files.
+fn remove_empty_dirs(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            remove_empty_dirs(&entry.path())?;
+        }
+    }
+    if fs::read_dir(dir)?.next().is_none() {
+        fs::remove_dir(dir)?;
+    }
+    Ok(())
+}
+
 fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
@@ -479,6 +526,17 @@ impl Workspace {
         Ok(self.index_of(&rel).expect("just restored"))
     }
 
+    /// A path for a folder `name` in `parent` that nothing has yet: `name`, `name 2`, …
+    pub fn free_folder(&self, parent: &str, name: &str) -> String {
+        let mut rel = join_rel(parent, name);
+        let mut n = 2;
+        while self.path_of(&rel).exists() {
+            rel = join_rel(parent, &format!("{name} {n}"));
+            n += 1;
+        }
+        rel
+    }
+
     pub fn create_folder(&mut self, parent: &str, name: &str) -> io::Result<String> {
         let clean: String = name
             .trim()
@@ -487,27 +545,119 @@ impl Workspace {
             .collect();
         let clean = clean.trim_matches(['.', ' ']).to_owned();
         let clean = if clean.is_empty() { "New folder".to_owned() } else { clean };
-        let mut rel = join_rel(parent, &clean);
-        let mut n = 2;
-        while self.path_of(&rel).exists() {
-            rel = join_rel(parent, &format!("{clean} {n}"));
-            n += 1;
-        }
+        let rel = self.free_folder(parent, &clean);
         fs::create_dir_all(self.path_of(&rel))?;
         self.add_folder_chain(&rel);
         self.revision += 1;
         Ok(rel)
     }
 
-    /// Renames or moves folder `from` to `to`, moving every note inside (links follow).
+    /// Renames or moves folder `from`, with everything in it, to `to` (links follow). When `to`
+    /// is a folder already, the notes are moved into it. Returns the notes whose text changed.
     pub fn move_folder(&mut self, from: &str, to: &str) -> io::Result<Vec<String>> {
-        if from == to || to.starts_with(&format!("{from}/")) {
+        if from == to || in_folder(to, from) {
             return Ok(Vec::new());
         }
+        let (src, dst) = (self.path_of(from), self.path_of(to));
+        // On a case-insensitive disk, `Notes` "exists" when `notes` is renamed to it.
+        let same = || matches!((src.canonicalize(), dst.canonicalize()), (Ok(a), Ok(b)) if a == b);
+        if dst.exists() && !same() {
+            return self.merge_folder(from, to);
+        }
+        // Links are looked up while the index and the disk still have the old paths.
+        let bodies: Vec<Option<String>> = (0..self.notes.len())
+            .map(|i| self.body_after_folder_move(i, from, to))
+            .collect();
+        if let Some(p) = dst.parent() {
+            fs::create_dir_all(p)?;
+        }
+        fs::rename(&src, &dst)?;
+
+        for f in &mut self.folders {
+            if let Some(moved) = moved_path(f, from, to) {
+                *f = moved;
+            }
+        }
+        self.add_folder_chain(to);
+        let mut touched = Vec::new();
+        let mut result = Ok(());
+        for (n, body) in self.notes.iter_mut().zip(bodies) {
+            let moved = moved_path(&n.rel, from, to);
+            if moved.is_none() && body.is_none() {
+                continue;
+            }
+            let mut file = NoteFile {
+                meta: n.meta.clone(),
+                body: n.body.clone(),
+            };
+            let rel = moved.clone().unwrap_or_else(|| n.rel.clone());
+            if let Some(body) = body {
+                file.body = body;
+                if moved.is_none() {
+                    file.meta.updated = note::now_iso();
+                }
+                result = result.and(fs::write(self.root.join(&rel), file.serialize()));
+                touched.push(rel.clone());
+            }
+            *n = entry_from(rel, file);
+        }
+        self.notes.sort_by(|a, b| a.rel.cmp(&b.rel));
+        self.reindex();
+        result.map(|()| touched)
+    }
+
+    /// Note `i`'s body with its links fixed for folder `from` becoming `to`, if any change.
+    fn body_after_folder_move(&self, i: usize, from: &str, to: &str) -> Option<String> {
+        let n = &self.notes[i];
+        let note_moves = in_folder(&n.rel, from);
+        let dir = moved_path(n.folder(), from, to).unwrap_or_else(|| n.folder().to_owned());
+        let wiki = self.wiki_after_folder_move(&n.body, from, to);
+        let body = wiki.as_deref().unwrap_or(&n.body);
+        let md = links::rewrite_md_urls(body, |u| {
+            if is_external(u) || u.starts_with('#') {
+                return None;
+            }
+            let target = self.resolve_rel(&n.rel, u)?;
+            let from_note = normalize_rel(&join_rel(n.folder(), &links::decode_url(u)));
+            let relative = from_note.as_deref() == Some(target.as_str());
+            match moved_path(&target, from, to) {
+                // Both move together.
+                Some(_) if note_moves && relative => None,
+                Some(moved) => Some(relative_url(&dir, &moved)),
+                None if note_moves && relative => Some(relative_url(&dir, &target)),
+                None => None,
+            }
+            .filter(|new| new != u)
+        });
+        md.or(wiki)
+    }
+
+    /// Rewrites wiki links in `body` that name a note in folder `from` by its path. Links by
+    /// title stay as they are.
+    fn wiki_after_folder_move(&self, body: &str, from: &str, to: &str) -> Option<String> {
+        links::rewrite_wiki_targets(body, |t| {
+            if self.by_title.contains_key(&t.trim().to_lowercase()) {
+                return None;
+            }
+            let moved = moved_path(&self.notes[self.resolve(t)?].rel, from, to)?;
+            Some(moved.trim_end_matches(".md").to_owned()).filter(|new| new != t)
+        })
+    }
+
+    /// `resolve_url` as a path inside the workspace.
+    fn resolve_rel(&self, note_rel: &str, url: &str) -> Option<String> {
+        let path = self.resolve_url(note_rel, url)?;
+        let rel = path.strip_prefix(&self.root).ok()?;
+        Some(rel.to_string_lossy().replace('\\', "/"))
+    }
+
+    /// Moves the notes of folder `from` into the existing folder `to`. Other files stay, and
+    /// `from` with them.
+    fn merge_folder(&mut self, from: &str, to: &str) -> io::Result<Vec<String>> {
         let inside: Vec<String> = self
             .notes
             .iter()
-            .filter(|n| n.rel.starts_with(&format!("{from}/")))
+            .filter(|n| in_folder(&n.rel, from))
             .map(|n| n.rel.clone())
             .collect();
         let mut touched = Vec::new();
@@ -516,43 +666,87 @@ impl Workspace {
                 continue;
             };
             let sub = parent_of(&rel)[from.len()..].trim_start_matches('/');
-            let dest = join_rel(to, sub);
-            let (_, t) = self.move_note(i, &dest)?;
+            let (_, t) = self.move_note(i, &join_rel(to, sub))?;
             touched.extend(t);
         }
-        // Whatever is left (assets, empty subfolders) moves as a directory when possible.
-        let src = self.path_of(from);
-        if src.exists() {
-            let dst = self.path_of(to);
-            if !dst.exists() {
-                if let Some(p) = dst.parent() {
-                    fs::create_dir_all(p)?;
+        remove_empty_dirs(&self.path_of(from))?;
+        self.rescan()?;
+        Ok(touched)
+    }
+
+    /// Copies folder `from` of another workspace `src`, with everything in it, into `parent`
+    /// here, under a free name when its name is taken. Files outside the folder that its notes
+    /// link to are copied into `.assets`. Returns the folder's path here; the caller deletes the
+    /// original. On failure nothing of the folder stays behind here.
+    pub fn import_folder(
+        &mut self,
+        src: &Workspace,
+        from: &str,
+        parent: &str,
+    ) -> io::Result<String> {
+        let to = self.free_folder(parent, from.rsplit('/').next().unwrap_or(from));
+        let dst = self.path_of(&to);
+        let copied = copy_dir(&src.path_of(from), &dst)
+            .and_then(|()| self.adopt_imported_folder(src, from, &to));
+        if let Err(e) = copied {
+            let _ = fs::remove_dir_all(&dst);
+            return Err(e);
+        }
+        Ok(to)
+    }
+
+    /// Fixes the links of the notes just copied to folder `to` and adds them to the index.
+    fn adopt_imported_folder(&mut self, src: &Workspace, from: &str, to: &str) -> io::Result<()> {
+        let mut notes = Vec::new();
+        let mut folders = Vec::new();
+        scan(&self.root, to, &mut notes, &mut folders)?;
+        for n in &mut notes {
+            let old_rel = moved_path(&n.rel, to, from).expect("scanned inside `to`");
+            let wiki = src.wiki_after_folder_move(&n.body, from, to);
+            let body = wiki.as_deref().unwrap_or(&n.body);
+            let mut failed = None;
+            let md = links::rewrite_md_urls(body, |u| {
+                if is_external(u) || u.starts_with('#') {
+                    return None;
                 }
-                fs::rename(&src, &dst)?;
-            } else if fs::read_dir(&src)?.next().is_none() {
-                fs::remove_dir(&src)?;
+                let target = src.resolve_rel(&old_rel, u)?;
+                let from_note =
+                    normalize_rel(&join_rel(parent_of(&old_rel), &links::decode_url(u)));
+                if let Some(moved) = moved_path(&target, from, to) {
+                    // Links between things in the folder still hold, unless written from the root.
+                    return (from_note.as_deref() != Some(target.as_str()))
+                        .then(|| relative_url(parent_of(&n.rel), &moved));
+                }
+                let path = src.path_of(&target);
+                if !path.is_file() || path.extension().is_some_and(|e| e == "md") {
+                    return None;
+                }
+                match self.import_asset(&path) {
+                    Ok(asset) => Some(relative_url(parent_of(&n.rel), &asset)),
+                    Err(e) => {
+                        failed = Some(e);
+                        None
+                    }
+                }
+            });
+            if let Some(e) = failed {
+                return Err(e);
+            }
+            if let Some(body) = md.or(wiki) {
+                let file = NoteFile {
+                    meta: n.meta.clone(),
+                    body,
+                };
+                fs::write(self.path_of(&n.rel), file.serialize())?;
+                *n = entry_from(n.rel.clone(), file);
             }
         }
-        let prefix = format!("{from}/");
-        let mut folders: Vec<String> = self
-            .folders
-            .iter()
-            .map(|f| {
-                if f == from {
-                    to.to_owned()
-                } else if let Some(rest) = f.strip_prefix(&prefix) {
-                    join_rel(to, rest)
-                } else {
-                    f.clone()
-                }
-            })
-            .collect();
-        folders.sort();
-        folders.dedup();
-        self.folders = folders;
+        self.notes.extend(notes);
+        self.notes.sort_by(|a, b| a.rel.cmp(&b.rel));
+        self.folders.extend(folders);
         self.add_folder_chain(to);
         self.reindex();
-        Ok(touched)
+        Ok(())
     }
 
     /// Deletes folder `rel` and everything in it.
@@ -917,5 +1111,95 @@ mod tests {
         assert_eq!(dst.notes[k].rel, "a/b/trip.md");
         assert!(dst.notes[k].body.starts_with("![](../../.assets/pic.png)"));
         assert!(dst.folders.contains(&"a/b".to_owned()));
+    }
+
+    #[test]
+    fn moving_a_folder_takes_everything_and_keeps_links() {
+        let (_d, mut ws) = ws();
+        ws.create_note("a", "One", "![](pic.png) ![](../top.png) [two](b/two.md)")
+            .unwrap();
+        ws.create_note("a/b", "Two", "[[a/one]] and [[One]]")
+            .unwrap();
+        ws.create_note("", "Out", "[one](a/one.md) [[a/b/two]] ![](a/pic.png)")
+            .unwrap();
+        fs::write(ws.root.join("a/pic.png"), b"png").unwrap();
+        fs::write(ws.root.join("top.png"), b"png").unwrap();
+        ws.create_folder("a", "empty").unwrap();
+        ws.create_folder("", "x").unwrap();
+        ws.move_folder("a", "x/a").unwrap();
+
+        let body = |ws: &Workspace, r: &str| ws.notes[ws.index_of(r).unwrap()].body.clone();
+        assert_eq!(
+            body(&ws, "x/a/one.md"),
+            "![](pic.png) ![](../../top.png) [two](b/two.md)\n"
+        );
+        assert_eq!(body(&ws, "x/a/b/two.md"), "[[x/a/one]] and [[One]]\n");
+        assert_eq!(
+            body(&ws, "out.md"),
+            "[one](x/a/one.md) [[x/a/b/two]] ![](x/a/pic.png)\n"
+        );
+        assert!(ws.root.join("x/a/pic.png").is_file());
+        assert!(!ws.root.join("a").exists());
+        assert_eq!(ws.folders, ["x", "x/a", "x/a/b", "x/a/empty"]);
+        // The index matches what's on disk.
+        let fresh = Workspace::open(&ws.root).unwrap();
+        assert_eq!(fresh.folders, ws.folders);
+        for (a, b) in fresh.notes.iter().zip(&ws.notes) {
+            assert_eq!((&a.rel, &a.body), (&b.rel, &b.body));
+        }
+    }
+
+    #[test]
+    fn a_folder_cannot_move_into_itself() {
+        let (_d, mut ws) = ws();
+        ws.create_note("a/b", "One", "").unwrap();
+        ws.move_folder("a", "a/b/a").unwrap();
+        assert!(ws.root.join("a/b/one.md").is_file());
+        // A name that only starts the same isn't inside.
+        ws.create_folder("", "ab").unwrap();
+        ws.move_folder("a", "ab/a").unwrap();
+        assert!(ws.index_of("ab/a/b/one.md").is_some());
+    }
+
+    #[test]
+    fn renaming_onto_a_folder_merges_the_notes() {
+        let (_d, mut ws) = ws();
+        ws.create_note("a", "One", "").unwrap();
+        ws.create_note("b", "One", "").unwrap();
+        fs::write(ws.root.join("a/pic.png"), b"png").unwrap();
+        ws.move_folder("a", "b").unwrap();
+        assert!(ws.index_of("b/one.md").is_some() && ws.index_of("b/one-2.md").is_some());
+        // The picture stayed, so its folder is still listed.
+        assert!(ws.root.join("a/pic.png").is_file());
+        assert_eq!(ws.folders, ["a", "b"]);
+    }
+
+    #[test]
+    fn importing_a_folder_copies_everything_in_it() {
+        let (_a, mut src) = ws();
+        let (_b, mut dst) = ws();
+        src.create_note(
+            "p/a",
+            "One",
+            "![](pic.png) ![](../../top.png) [[p/a/b/two]]",
+        )
+        .unwrap();
+        src.create_note("p/a/b", "Two", "[one](../one.md)").unwrap();
+        fs::write(src.root.join("p/a/pic.png"), b"in").unwrap();
+        fs::write(src.root.join("top.png"), b"out").unwrap();
+        src.create_folder("p/a", "empty").unwrap();
+        dst.create_note("a", "Mine", "").unwrap();
+
+        assert_eq!(dst.import_folder(&src, "p/a", "").unwrap(), "a 2");
+        let body = |r: &str| dst.notes[dst.index_of(r).unwrap()].body.clone();
+        assert_eq!(
+            body("a 2/one.md"),
+            "![](pic.png) ![](../.assets/top.png) [[a 2/b/two]]\n"
+        );
+        assert_eq!(body("a 2/b/two.md"), "[one](../one.md)\n");
+        assert_eq!(fs::read(dst.root.join("a 2/pic.png")).unwrap(), b"in");
+        assert_eq!(fs::read(dst.root.join(".assets/top.png")).unwrap(), b"out");
+        assert_eq!(dst.folders, ["a", "a 2", "a 2/b", "a 2/empty"]);
+        assert!(src.root.join("p/a/one.md").is_file());
     }
 }
