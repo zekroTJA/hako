@@ -76,8 +76,23 @@ pub const SCENES: &[Scene] = &[
         }
         s.update_complete();
     }),
+    ("code", |s| {
+        demo(s, false);
+        s.cfg.theme = crate::config::ThemeMode::Dark;
+        if let Some(e) = &mut s.editor {
+            e.body = rune::TextEdit::new(CODE);
+        }
+    }),
     ("history", history),
 ];
+
+/// Code blocks with and without a language, below text, a blank line, a list item and a quote.
+const CODE: &str = "this is some text\n```\nthis is a code block\n```\nthis is some more text\n\n\
+```\nbelow a blank line\nwith two lines\n```\n\nA longer paragraph that wraps onto a second line, so that \
+the space above the block has to come after its last row.\n```rust\nfn main() {}\n```\n\n\
+- a list item that is long enough to wrap onto a second line, whose rows hang under the text\n\
+  ```\n  in a list\n  ```\n- another list item that is long enough to wrap onto a second line, as \
+the one above did\n\n> quoted\n> ```\n> in a quote\n> ```\n\nempty\n```\n```\nend\n```\none\n```\n```sh\ntwo\n```\nlast\n";
 
 /// "Garden Budget" with three committed versions and the history panel open.
 fn history(s: &mut App) {

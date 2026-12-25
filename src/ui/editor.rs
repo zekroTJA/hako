@@ -559,6 +559,32 @@ fn decor(s: &App, e: &Editor, t: &Theme) -> Rc<Decor> {
     d
 }
 
+/// Room between a code block and text on the line right above or below it, in points.
+const CODE_GAP: f32 = 8.0;
+
+/// Where to leave `CODE_GAP`: the ends of the lines to leave it under. Next to a blank line a
+/// block has room enough. Between two blocks in a row it's there twice, since the backgrounds of
+/// both reach into it.
+fn code_gaps(text: &str, d: &Decor) -> Vec<usize> {
+    let line_end = |at: usize| text[at..].find('\n').map(|i| at + i);
+    let mut gaps = Vec::new();
+    for b in &d.code_blocks {
+        if let Some(end) = text[..b.range.start].rfind('\n') {
+            let start = text[..end].rfind('\n').map_or(0, |i| i + 1);
+            if !is_blank(&text[start..end]) {
+                gaps.push(end);
+            }
+        }
+        if let Some(end) = line_end(b.range.end) {
+            let next = end + 1;
+            if !is_blank(&text[next..line_end(next).unwrap_or(text.len())]) {
+                gaps.push(end);
+            }
+        }
+    }
+    gaps
+}
+
 /// The note's text with live preview styling. `ro` shows it read-only (an old version from the
 /// history panel): selectable, but nothing to type into or click through.
 fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
@@ -600,6 +626,9 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             .replace_ranges(if raw { Vec::new() } else { d.replaced.clone() });
         if !raw {
             input = input.conceal(d.concealed.clone());
+            for at in code_gaps(&e.body.text, &d) {
+                input = input.line_widget(at, CODE_GAP, el());
+            }
             for (n, emb) in d.embeds.iter().enumerate() {
                 input = input.line_widget_auto(
                     emb.at,
@@ -741,6 +770,10 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             if let Some(w) = code_copy(e, t, b, width) {
                 input = input.line_widget_auto(b.range.start, w);
             }
+        }
+        // After the copy buttons, which hang from the line itself.
+        for at in code_gaps(&e.body.text, &d) {
+            input = input.line_widget(at, CODE_GAP, el());
         }
     }
     input

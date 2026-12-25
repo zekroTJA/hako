@@ -422,14 +422,30 @@ fn code_block_decor(cx: &mut Ctx, r: Range<usize>, lang: Option<String>, syntax:
             .bytes()
             .take_while(|&b| b == b'`' || b == b'~' || b == b' ')
             .count();
-        cx.marker(r.start..r.start + ticks, hidden);
+        let line_start = cx.line_start(r.start);
+        // Without a language nothing would be left on the line, so it goes altogether, unless
+        // it's all the block has or something else is on it (a list marker, a quote's `>`).
+        let has_code = if closed { last_start > first_end + 1 } else { block_end > first_end + 1 };
+        let skip = hidden
+            && has_code
+            && text[line_start..r.start].trim().is_empty()
+            && text[r.start + ticks..first_end].trim().is_empty();
+        if skip && !cx.raw {
+            cx.hide(line_start..first_end + 1);
+        } else {
+            cx.marker(r.start..r.start + ticks, hidden);
+        }
         cx.d.spans.push(
             Span::new(r.start + ticks, first_end)
                 .color(st.faint)
                 .size(st.body_size * 0.78),
         );
         if closed {
-            cx.marker(last_start..block_end, hidden);
+            // The closing fence goes with its line, so the block ends at its last line of code.
+            // Not in an empty block without a language: nothing would be left to draw it on.
+            let empty = text[r.start + ticks..last_start].trim().is_empty() && !has_code;
+            let from = if hidden && !cx.raw && !empty { last_start - 1 } else { last_start };
+            cx.marker(from..block_end, hidden);
             (
                 (first_end + 1).min(block_end),
                 last_start.saturating_sub(1).max(first_end),
@@ -948,13 +964,24 @@ mod tests {
         let text = "```rust\nfn main() {}\n```\nafter [[Known]]";
         let d = deco(text, None);
         let shown = concealed_text(text, &d);
-        assert_eq!(shown, "rust\nfn main() {}\n\nafter Known");
+        assert_eq!(shown, "rust\nfn main() {}\nafter Known");
         assert_eq!(d.fills.len(), 1);
         assert!(
             !d.links
                 .iter()
                 .any(|l| matches!(&l.kind, LinkKind::Wiki(t) if t != "Known"))
         );
+    }
+
+    #[test]
+    fn hidden_fences_take_no_line() {
+        let shown = |text: &str, sel| concealed_text(text, &deco(text, sel));
+        assert_eq!(shown("a\n```\ncode\n```\nb", None), "a\ncode\nb");
+        // The caret in the block brings it back.
+        assert_eq!(shown("```\ncode\n```", Some((5, 5))), "```\ncode\n```");
+        // An empty block keeps a line to show, and a list item its marker's line.
+        assert_eq!(shown("a\n```\n```\nb", None), "a\n\n\nb");
+        assert_eq!(shown("> ```\n> code\n> ```", None).lines().count(), 3);
     }
 
     #[test]

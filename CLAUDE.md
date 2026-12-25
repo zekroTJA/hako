@@ -66,6 +66,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `welcome` | no workspaces (welcome screen) |
 | `two` | three workspaces in the rail |
 | `complete` | `[[` link autocomplete popup open |
+| `code` | code blocks with and without a language, in the dark theme |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
