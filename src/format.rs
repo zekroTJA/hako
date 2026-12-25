@@ -102,10 +102,12 @@ fn enclosing(text: &str, a: usize, b: usize, style: Style) -> Option<Range<usize
     let n = style.marker().len();
     Parser::new_ext(text, opts)
         .into_offset_iter()
-        .filter(|(ev, _)| match (ev, style) {
-            (Event::Start(Tag::Strong), Style::Bold) => true,
-            (Event::Start(Tag::Emphasis), Style::Italic) => true,
-            _ => false,
+        .filter(|(ev, _)| {
+            matches!(
+                (ev, style),
+                (Event::Start(Tag::Strong), Style::Bold)
+                    | (Event::Start(Tag::Emphasis), Style::Italic)
+            )
         })
         .map(|(_, r)| r)
         .filter(|r| r.start <= a && b <= r.end && r.len() >= 2 * n)
@@ -181,16 +183,33 @@ mod tests {
 
     fn sur(text: &str, sel: (usize, usize), typed: &str) -> (String, (usize, usize)) {
         let c = surround(text, sel, typed).unwrap();
-        let out = format!("{}{}{}", &text[..c.range.start], c.insert, &text[c.range.end..]);
+        let out = format!(
+            "{}{}{}",
+            &text[..c.range.start],
+            c.insert,
+            &text[c.range.end..]
+        );
         (out, c.sel)
     }
 
     #[test]
     fn surrounds_a_selection() {
-        assert_eq!(sur("a big dog", (2, 5), "("), ("a (big) dog".into(), (3, 6)));
-        assert_eq!(sur("a big dog", (5, 2), "]"), ("a [big] dog".into(), (6, 3)));
-        assert_eq!(sur("a big dog", (2, 5), "`"), ("a `big` dog".into(), (3, 6)));
-        assert_eq!(sur("a big dog", (2, 5), "\""), ("a \"big\" dog".into(), (3, 6)));
+        assert_eq!(
+            sur("a big dog", (2, 5), "("),
+            ("a (big) dog".into(), (3, 6))
+        );
+        assert_eq!(
+            sur("a big dog", (5, 2), "]"),
+            ("a [big] dog".into(), (6, 3))
+        );
+        assert_eq!(
+            sur("a big dog", (2, 5), "`"),
+            ("a `big` dog".into(), (3, 6))
+        );
+        assert_eq!(
+            sur("a big dog", (2, 5), "\""),
+            ("a \"big\" dog".into(), (3, 6))
+        );
         // A second star or tilde doubles the markers.
         let (t, s) = sur("a big dog", (2, 5), "*");
         assert_eq!(sur(&t, s, "*"), ("a **big** dog".into(), (4, 7)));
@@ -206,7 +225,15 @@ mod tests {
         let before = ("a big dog".to_owned(), (2, 5));
         let apply = |text: &str| {
             let c = surround_commit(&before, text).unwrap();
-            (format!("{}{}{}", &text[..c.range.start], c.insert, &text[c.range.end..]), c.sel)
+            (
+                format!(
+                    "{}{}{}",
+                    &text[..c.range.start],
+                    c.insert,
+                    &text[c.range.end..]
+                ),
+                c.sel,
+            )
         };
         assert_eq!(apply("a ~ dog"), ("a ~big~ dog".into(), (3, 6)));
         assert_eq!(apply("a ` dog"), ("a `big` dog".into(), (3, 6)));

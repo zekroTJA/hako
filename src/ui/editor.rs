@@ -661,8 +661,10 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
                 // Dead keys (`~`, backtick) come as an input method's commit, which `body_key`
                 // never sees: wrap the selection they replaced after the fact.
                 use rune::InputCause;
-                if matches!(tx.input_cause(), Some(InputCause::ImeCommit | InputCause::Typed))
-                    && let Some(before) = e.sel_before.take()
+                if matches!(
+                    tx.input_cause(),
+                    Some(InputCause::ImeCommit | InputCause::Typed)
+                ) && let Some(before) = e.sel_before.take()
                     && let Some(c) = crate::format::surround_commit(&before, &e.body.text)
                 {
                     let mut wrapped = e.body.text.clone();
@@ -846,7 +848,9 @@ fn probe_code(s: &mut App, tx: &mut Tx) {
             d.code_blocks
                 .iter()
                 .find(|b| {
-                    let start = e.body.text[..b.range.start].rfind('\n').map_or(0, |i| i + 1);
+                    let start = e.body.text[..b.range.start]
+                        .rfind('\n')
+                        .map_or(0, |i| i + 1);
                     start <= at && at <= b.range.end
                 })
                 .map(|b| b.range.clone())
@@ -905,8 +909,11 @@ fn code_copy(e: &Editor, t: &Theme, b: &live::CodeBlock, width: f32) -> Option<E
         .hover_fill(t.hover)
         .cursor(rune::Cursor::Pointer)
         .child(
-            icon(if copied { &icons::CHECK } else { &icons::COPY }, 14.0)
-                .color(if copied { t.accent } else { t.muted }),
+            icon(if copied { &icons::CHECK } else { &icons::COPY }, 14.0).color(if copied {
+                t.accent
+            } else {
+                t.muted
+            }),
         )
         .on_hover_change(move |s: &mut App, over: bool, _: &mut Tx| {
             if over && let Some(e) = &mut s.editor {

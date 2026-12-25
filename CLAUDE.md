@@ -9,9 +9,13 @@ Edit tool for code changes.
 
 ## Checking work
 
-1. `cargo build -q` (warnings about unused code are expected).
-2. `cargo test -q` runs the unit tests in `src/live.rs`, `src/workspace.rs`, etc.
-3. Check UI changes headlessly: render a PNG and look at it with the Read tool.
+After each change:
+
+1. `cargo build -q`.
+2. `cargo clippy --all-targets`, and fix every issue it reports.
+3. `cargo fmt` (its warnings about nightly-only options are expected).
+4. `cargo test -q` runs the unit tests in `src/live.rs`, `src/workspace.rs`, etc.
+5. Check UI changes headlessly: render a PNG and look at it with the Read tool.
 
 ## Headless snapshots
 
@@ -56,6 +60,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `search` | search overlay with a fuzzy query |
 | `graph` | graph view |
 | `settings` | settings dialog |
+| `hotkeys` | settings dialog on its hotkeys page |
 | `space-settings` | the active workspace's own settings dialog (its context menu) |
 | `add` | add-workspace dialog (clone tab) |
 | `welcome` | no workspaces (welcome screen) |
@@ -118,7 +123,10 @@ Useful element keys:
   `embed-<n>-max` opens the `lightbox`, and `embed-<n>-resize` is the corner to `drag`.
 - `hotkey-<id>` (ids in `src/hotkeys.rs`, e.g. `hotkey-graph`) records a hotkey in the settings: `tap` it,
   then send a `key` event. `hotkey-reset-<id>` and `hotkeys-reset` show only once something is changed.
-  Bring the rows into view first with `{"t": 0.3, "type": "wheel", "x": 590, "y": 500, "dy": -420}`.
+  Start from the `hotkeys` scene.
+- `settings-general`, `settings-hotkeys` and `settings-workspace-<n>` (the n-th open workspace, from 0) are the
+  pages in the settings dialog's sidebar.
+  Scroll a page with e.g. `{"t": 0.3, "type": "wheel", "x": 680, "y": 500, "dy": -400}`.
 
 Find others by searching `src/ui` for `.key(`.
 

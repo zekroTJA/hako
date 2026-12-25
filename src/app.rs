@@ -221,7 +221,18 @@ pub struct AddUi {
     pub auto_commit: bool,
 }
 
+/// A page of the settings dialog, picked in its sidebar.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SettingsPage {
+    #[default]
+    General,
+    Hotkeys,
+    /// The settings of the open workspace at this path.
+    Workspace(PathBuf),
+}
+
 pub struct SettingsUi {
+    pub page: SettingsPage,
     pub remote: TextEdit,
     pub accent: TextEdit,
     pub delay: TextEdit,
@@ -379,6 +390,7 @@ impl App {
                 auto_commit: true,
             },
             settings: SettingsUi {
+                page: SettingsPage::General,
                 remote: TextEdit::new(""),
                 accent: TextEdit::new(""),
                 delay: TextEdit::new(""),

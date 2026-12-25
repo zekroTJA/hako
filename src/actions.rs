@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rune::{FileDialogOptions, PointerPress, PopupItem, PopupMenu, TextEdit, Tx};
 
-use crate::app::{AddMode, App, Confirm, Main, Overlay, PromptKind};
+use crate::app::{AddMode, App, Confirm, Main, Overlay, PromptKind, SettingsPage};
 use crate::config::{SpaceIcon, WorkspaceSettings};
 
 /// Image types a workspace icon can be.
@@ -1076,13 +1076,18 @@ impl App {
     }
 
     pub fn open_settings(&mut self) {
-        if let Some(root) = self.space().map(|s| s.ws.root.clone()) {
-            self.load_space_fields(&root);
-        }
         self.settings.accent = TextEdit::new(self.cfg.accent.clone());
+        self.show_settings_page(SettingsPage::General);
+        self.overlay = Overlay::Settings;
+    }
+
+    pub fn show_settings_page(&mut self, page: SettingsPage) {
+        if let SettingsPage::Workspace(root) = &page {
+            self.load_space_fields(root);
+        }
+        self.settings.page = page;
         self.settings.recording = None;
         self.settings.hotkey_error = None;
-        self.overlay = Overlay::Settings;
     }
 
     /// Opens the settings of the workspace at `root` on their own.

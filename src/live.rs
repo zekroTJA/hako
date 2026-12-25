@@ -266,7 +266,10 @@ pub fn decorate(
                     // The line ending before the closing fence isn't part of the code.
                     let trimmed = code.strip_suffix('\n').unwrap_or(&code);
                     let code = trimmed.strip_suffix('\r').unwrap_or(trimmed).to_owned();
-                    cx.d.code_blocks.push(CodeBlock { range: r.start..end, code });
+                    cx.d.code_blocks.push(CodeBlock {
+                        range: r.start..end,
+                        code,
+                    });
                     code_block_decor(&mut cx, r, lang, syntax);
                 }
             }
@@ -920,13 +923,21 @@ mod tests {
 
     #[test]
     fn code_blocks_record_their_code_for_copying() {
-        let text = "intro\n\n```rust\nfn main() {}\nlet x = 1;\n```\n\n    indented\n    code\n\nafter";
+        let text =
+            "intro\n\n```rust\nfn main() {}\nlet x = 1;\n```\n\n    indented\n    code\n\nafter";
         let d = deco(text, None);
-        let blocks: Vec<_> = d.code_blocks.iter().map(|b| (&text[b.range.clone()], b.code.as_str())).collect();
+        let blocks: Vec<_> = d
+            .code_blocks
+            .iter()
+            .map(|b| (&text[b.range.clone()], b.code.as_str()))
+            .collect();
         assert_eq!(
             blocks,
             [
-                ("```rust\nfn main() {}\nlet x = 1;\n```", "fn main() {}\nlet x = 1;"),
+                (
+                    "```rust\nfn main() {}\nlet x = 1;\n```",
+                    "fn main() {}\nlet x = 1;"
+                ),
                 ("indented\n    code", "indented\ncode"),
             ]
         );

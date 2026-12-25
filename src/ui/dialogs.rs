@@ -3,7 +3,7 @@
 use rune::{El, TextEdit, Tx, col, el, icon, row, spacer, text, text_input};
 use rune_kit::{SegmentedControl, Switch};
 
-use crate::app::{AddMode, App, Confirm, Overlay, PromptKind};
+use crate::app::{AddMode, App, Confirm, Overlay, PromptKind, SettingsPage};
 use crate::config::{ACCENTS, ThemeMode, WorkspaceSettings};
 use crate::hotkeys::{Action, button_key};
 use crate::theme::Theme;
@@ -70,7 +70,9 @@ fn header(t: &Theme, title: &str) -> El {
         .child(
             text(title.to_owned())
                 .font(rune::TextStyle::new(17.0, 650.0))
-                .color(t.text),
+                .color(t.text)
+                .truncate()
+                .min_w(0.0),
         )
         .child(spacer())
         .child(crate::ui::icon_btn(
@@ -83,7 +85,114 @@ fn header(t: &Theme, title: &str) -> El {
         ))
 }
 
+/// The app's settings: a sidebar to pick a page, and that page beside it.
 pub fn settings(s: &App, t: &Theme) -> El {
+    let page = &s.settings.page;
+    let item = |p: SettingsPage, key: &str, label: &str| {
+        let on = p == *page;
+        settings_tab(t, p, key, label, on)
+    };
+    let mut nav = col()
+        .key("settings-nav")
+        .role("tablist")
+        .label("Settings")
+        .w(172.0)
+        .h_full()
+        .px(10.0)
+        .pt(18.0)
+        .gap(2.0)
+        .fill(t.code_bg)
+        .border_sides([0.0, 1.0, 0.0, 0.0], t.border)
+        .child(
+            text("Settings")
+                .font(rune::TextStyle::new(17.0, 650.0))
+                .color(t.text)
+                .px(10.0)
+                .mb(12.0),
+        )
+        .child(item(SettingsPage::General, "settings-general", "General"))
+        .child(item(SettingsPage::Hotkeys, "settings-hotkeys", "Hotkeys"));
+    if !s.spaces.is_empty() {
+        let list = s.spaces.iter().enumerate().map(|(i, sp)| {
+            let root = &sp.ws.root;
+            let key = format!("settings-workspace-{i}");
+            // The path tells workspaces with the same name apart.
+            item(SettingsPage::Workspace(root.clone()), &key, sp.name()).help(path_label(root))
+        });
+        nav = nav.child(section(t, "Workspaces").px(10.0)).child(
+            col()
+                .key("settings-workspaces")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(col().w_full().gap(2.0).pb(10.0).children(list))
+                .scroll(rune::ScrollSpec::default()),
+        );
+    }
+    let space = match page {
+        SettingsPage::Workspace(root) => s.space_index(root),
+        _ => None,
+    };
+    let (title, body) = match (page, space) {
+        (SettingsPage::Hotkeys, _) => ("Hotkeys", hotkeys(s, t)),
+        (SettingsPage::Workspace(root), Some(i)) => {
+            let mut body = vec![space_where(t, root)];
+            body.extend(space_fields(s, t, root));
+            (s.spaces[i].name(), body)
+        }
+        _ => ("General", general(s, t)),
+    };
+    let content = col()
+        .key("settings-page")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(header(t, title).px(22.0).pt(14.0).pb(8.0))
+        .child(
+            col()
+                // Keyed by page, so each one starts at its top.
+                .key(format!("settings-scroll-{page:?}"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(col().w_full().px(22.0).pb(22.0).children(body))
+                .scroll(rune::ScrollSpec::default()),
+        );
+    // One height for every page, so the dialog doesn't jump when switching.
+    card(t, "settings", 740.0)
+        .h(600.0)
+        .max_h_full()
+        .clip_rounded(14.0)
+        .child(row().w_full().h_full().child(nav).child(content))
+}
+
+/// An entry of the settings sidebar.
+fn settings_tab(t: &Theme, page: SettingsPage, key: &str, label: &str, on: bool) -> El {
+    row()
+        .key(key)
+        .role("tab")
+        .label(label)
+        .a11y_selected(on)
+        .w_full()
+        .h(30.0)
+        .px(10.0)
+        .items_center()
+        .radius(7.0)
+        .fill(if on { t.selected } else { t.bg.alpha(0.0) })
+        .hover_fill(if on { t.selected } else { t.hover })
+        .focusable(true)
+        .child(
+            text(label.to_owned())
+                .font(t.ui_medium())
+                .color(if on { t.accent } else { t.text })
+                .truncate()
+                .min_w(0.0),
+        )
+        .on_press(move |s: &mut App| s.show_settings_page(page.clone()))
+}
+
+/// The settings page for the app itself.
+fn general(s: &App, t: &Theme) -> Vec<El> {
     let k = &t.kit;
     let theme_idx = match s.cfg.theme {
         ThemeMode::System => 0,
@@ -154,28 +263,22 @@ pub fn settings(s: &App, t: &Theme) -> El {
             s.save_config();
         })
         .build(k);
-    let mut body = col()
-        .key("settings-body")
-        .w_full()
-        .px(22.0)
-        .pt(18.0)
-        .pb(22.0)
-        .child(header(t, "Settings"))
-        .child(section(t, "Appearance"))
-        .child(setting(
+    let mut out = vec![
+        section(t, "Appearance").mt(6.0),
+        setting(
             t,
             "Theme",
             "Follow the system, or always light or dark.",
             theme,
-        ))
-        .child(setting(
+        ),
+        setting(
             t,
             "Accent colour",
             "Links, selection and highlights.",
             row().gap(10.0).items_center().child(swatches).child(custom),
-        ))
-        .child(section(t, "Editor"))
-        .child(setting(
+        ),
+        section(t, "Editor"),
+        setting(
             t,
             "Raw markdown",
             &format!(
@@ -186,9 +289,9 @@ pub fn settings(s: &App, t: &Theme) -> El {
                 )
             ),
             raw,
-        ))
-        .child(section(t, "Workspaces"))
-        .child(setting(
+        ),
+        section(t, "Workspaces"),
+        setting(
             t,
             "Default location",
             &format!(
@@ -196,43 +299,10 @@ pub fn settings(s: &App, t: &Theme) -> El {
                 path_label(&s.cfg.workspace_parent())
             ),
             workspace_dir(s, t),
-        ))
-        .children(hotkeys(s, t))
-        .children(config_location(t));
-    if let Some(sp) = s.space() {
-        let root = sp.ws.root.clone();
-        body = body.child(
-            // A rule and a framed panel keep the workspace's own settings apart from the app's.
-            el().w_full().h(1.0).fill(t.border).mt(22.0).mb(18.0),
-        );
-        body = body.child(
-            col()
-                .key("settings-workspace")
-                .w_full()
-                .px(16.0)
-                .pt(14.0)
-                .pb(8.0)
-                .radius(10.0)
-                .fill(t.code_bg)
-                .border(1.0, t.border)
-                .child(text("THIS WORKSPACE").font(t.caps()).color(t.accent))
-                .child(
-                    text(sp.name().to_owned())
-                        .font(rune::TextStyle::new(15.0, 650.0))
-                        .color(t.text)
-                        .mt(4.0),
-                )
-                .child(space_where(t, &root))
-                .children(space_fields(s, t, &root)),
-        );
-    }
-    let scroll = col()
-        .key("settings-scroll")
-        .w_full()
-        .max_h(620.0)
-        .child(body)
-        .scroll(rune::ScrollSpec::default());
-    card(t, "settings", 560.0).child(scroll)
+        ),
+    ];
+    out.extend(config_location(t));
+    out
 }
 
 /// The hotkeys: a row for each, whose button records new keys.
@@ -240,8 +310,14 @@ fn hotkeys(s: &App, t: &Theme) -> Vec<El> {
     let keys = &s.cfg.hotkeys;
     let mut head = row()
         .w_full()
+        .mb(6.0)
+        .gap(12.0)
         .items_center()
-        .child(section(t, "Hotkeys"))
+        .child(
+            text("Click a hotkey, then press the new keys. Esc cancels.")
+                .font(t.small())
+                .color(t.muted),
+        )
         .child(spacer());
     if keys.any_custom() {
         head = head.child(
@@ -250,17 +326,12 @@ fn hotkeys(s: &App, t: &Theme) -> Vec<El> {
                 .role("button")
                 .font(t.small())
                 .color(t.accent)
-                .mt(14.0)
                 .focusable(true)
                 .cursor(rune::Cursor::Pointer)
                 .on_press(|s: &mut App| s.reset_hotkeys()),
         );
     }
-    let hint = text("Click a hotkey, then press the new keys. Esc cancels.")
-        .font(t.small())
-        .color(t.muted)
-        .mb(4.0);
-    let mut out = vec![head, hint];
+    let mut out = vec![head];
     out.extend(Action::ALL.map(|a| hotkey(s, t, a)));
     out
 }

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::app::{AddMode, App, Main, Overlay};
+use crate::app::{AddMode, App, Main, Overlay, SettingsPage};
 use crate::config::{Config, ThemeMode};
 
 /// A scene's name and the function that sets it up.
@@ -41,6 +41,11 @@ pub const SCENES: &[Scene] = &[
     ("settings", |s| {
         demo(s, false);
         s.open_settings();
+    }),
+    ("hotkeys", |s| {
+        demo(s, false);
+        s.open_settings();
+        s.show_settings_page(SettingsPage::Hotkeys);
     }),
     ("space-settings", |s| {
         demo(s, false);
