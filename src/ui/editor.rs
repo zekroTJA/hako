@@ -96,7 +96,8 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
     if let Some(b) = version_banner(s, t) {
         pane = pane.child(b);
     }
-    pane = pane.child(scroller);
+    let pane = pane.children(crate::ui::find::bar(s, t, &decor(s, shown, t)));
+    let mut pane = pane.child(scroller);
     if ro {
         return pane;
     }
@@ -591,9 +592,11 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         .line_fills(d.fills.clone())
         .line_layouts(hang_layouts(&e.body.text, &d, cx));
     if ro {
+        let mut spans = d.spans.clone();
+        crate::ui::find::highlight(s, t, &d, &mut spans);
         input = input
             .selectable(true)
-            .decorations(d.spans.clone())
+            .decorations(spans)
             .replace_ranges(if raw { Vec::new() } else { d.replaced.clone() });
         if !raw {
             input = input.conceal(d.concealed.clone());
@@ -715,6 +718,7 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         // Ctrl+click will follow it: show the hand, like a link anywhere else.
         input = input.cursor(rune::Cursor::Pointer);
     }
+    crate::ui::find::highlight(s, t, &d, &mut spans);
     input = input.decorations(spans);
     if raw {
         input = input.replace_ranges(replaced);

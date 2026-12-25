@@ -8,6 +8,7 @@ mod app;
 mod app_icon;
 mod config;
 mod demo;
+mod find;
 mod format;
 mod git;
 mod history;
@@ -74,12 +75,18 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.toggle_graph();
             return true;
         }
+        // The link autocomplete closes first when it's open.
+        let completing = s.editor.as_ref().is_some_and(|e| e.complete.is_some());
+        if s.find_open() && !completing {
+            s.close_find(tx);
+            return true;
+        }
         if s.history.selected.is_some() {
             s.close_preview();
             return true;
         }
         // Leaves zen mode, unless the link autocomplete wants the key to close itself.
-        if s.zen && s.editor.as_ref().is_none_or(|e| e.complete.is_none()) {
+        if s.zen && !completing {
             s.toggle_zen();
             tx.animated();
             return true;
@@ -127,6 +134,7 @@ fn run_action(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         return false;
     }
     match action {
+        Action::Find => return s.open_find(tx),
         Action::NewNote => s.new_note(None, tx),
         Action::Raw => {
             s.cfg.raw_editor = !s.cfg.raw_editor;

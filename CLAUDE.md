@@ -113,6 +113,8 @@ Useful element keys:
 - `welcome-open` opens the add-workspace dialog on its "Open folder" tab; `add-open` ("Choose folder…") then
   asks for the folder (answer it with `file-dialog`). The dialog's tabs are `add-mode-create`, `add-mode-clone`
   and `add-mode-open`, and `add-auto-commit` is its "Commit automatically" switch.
+- `find-input` is the find bar (open it with Ctrl+F, i.e. `{"type": "key", "name": "f", "cmd": true}`);
+  `find-count`, `find-prev`, `find-next` and `find-close` are in it.
 - `trash` opens "Recently deleted" (`trash-restore-<id>`, `trash-delete-<id>`, `trash-empty`); ids are
   `<unix secs>-<slug>`, so tap by coordinates when the id isn't known. Trashed notes live in
   `.hako/trash` as `<id>.md` + `<id>.json`.

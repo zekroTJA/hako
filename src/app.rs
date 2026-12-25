@@ -9,6 +9,7 @@ use std::rc::Rc;
 use rune::{Image, ImageCache, MediaSource, Player, TextEdit, Tx, Waker};
 
 use crate::config::{Config, WorkspaceSettings};
+use crate::find::Find;
 use crate::git::{self, Job, Outcome};
 use crate::hotkeys::Action;
 use crate::live::{self, Decor};
@@ -86,6 +87,8 @@ pub struct Editor {
     /// Live preview styling, cached by (text, caret, look) hash.
     pub decor: RefCell<Option<(u64, Rc<Decor>)>>,
     pub complete: Option<Complete>,
+    /// The find bar, while it's open.
+    pub find: Option<Find>,
     /// Embedded media urls and the files they resolve to.
     pub embeds: HashMap<String, Option<PathBuf>>,
     /// While Ctrl is held: a byte inside the link the pointer is on or near, if any.
@@ -128,6 +131,7 @@ impl Editor {
             title_focused: false,
             decor: RefCell::new(None),
             complete: None,
+            find: None,
             embeds: HashMap::new(),
             hover: None,
             pointer: None,
@@ -329,6 +333,8 @@ pub struct App {
     /// An image shown maximized over the window.
     pub lightbox: Option<PathBuf>,
     pub search: SearchUi,
+    /// What was last searched for in a note's find bar.
+    pub find_last: String,
     pub add: AddUi,
     pub settings: SettingsUi,
     pub graph: Graph,
@@ -382,6 +388,7 @@ impl App {
                 sel: 0,
                 searcher: Searcher::default(),
             },
+            find_last: String::new(),
             add: AddUi {
                 name: TextEdit::new(""),
                 url: TextEdit::new(""),
@@ -1133,6 +1140,7 @@ impl App {
                     let caret = e.body.focus.min(n.body.len());
                     let mut ed = Editor::load(&n.rel, &n.title, &n.tags, &n.body);
                     ed.body.set_caret(caret);
+                    ed.find = self.editor.take().and_then(|e| e.find);
                     self.editor = Some(ed);
                     self.refresh_embeds();
                 }

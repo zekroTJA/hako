@@ -12,6 +12,7 @@ use crate::app::{App, Overlay};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Search,
+    Find,
     NewNote,
     Raw,
     Graph,
@@ -31,8 +32,9 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the settings list them.
-    pub const ALL: [Action; 16] = [
+    pub const ALL: [Action; 17] = [
         Action::Search,
+        Action::Find,
         Action::NewNote,
         Action::Raw,
         Action::Graph,
@@ -54,6 +56,7 @@ impl Action {
     pub fn id(self) -> &'static str {
         match self {
             Action::Search => "search",
+            Action::Find => "find",
             Action::NewNote => "new-note",
             Action::Raw => "raw-markdown",
             Action::Graph => "graph",
@@ -75,6 +78,7 @@ impl Action {
     pub fn title(self) -> &'static str {
         match self {
             Action::Search => "Search",
+            Action::Find => "Find in note",
             Action::NewNote => "New note",
             Action::Raw => "Raw markdown",
             Action::Graph => "Graph",
@@ -97,6 +101,7 @@ impl Action {
         let mac = platform == KeyPlatform::Mac;
         match self {
             Action::Search => "mod+k, mod+p, mod+o",
+            Action::Find => "mod+f",
             Action::NewNote => "mod+n",
             Action::Raw => "mod+e",
             Action::Graph => "mod+g",
@@ -157,11 +162,12 @@ impl Hotkeys {
         !self.0.is_empty()
     }
 
-    /// The action `ev` triggers.
+    /// The action `ev` triggers. The user's own keys go first: a default added in a newer
+    /// version may use the same ones.
     pub fn action(&self, ev: &KeyEvent, tx: &Tx) -> Option<Action> {
-        Action::ALL
-            .into_iter()
-            .find(|a| self.keys(*a).matches_tx(ev, tx))
+        let hit = |a: &Action| self.keys(*a).matches_tx(ev, tx);
+        let own = Action::ALL.into_iter().filter(|a| self.is_custom(*a));
+        own.chain(Action::ALL).find(hit)
     }
 
     /// The main keys of `a` as shown to the user ("⌘K", "Ctrl+K"); empty when it has none.
@@ -446,6 +452,16 @@ mod tests {
         h.set(Action::Graph, chord("mod+p")).unwrap();
         h.set(Action::Search, chord("mod+k")).unwrap();
         assert_eq!(h.keys(Action::Search).chords(), [chord("mod+k")]);
+    }
+
+    #[test]
+    fn own_keys_win_over_defaults() {
+        // As when a config from before find existed has its keys on another action.
+        let h: Hotkeys = serde_json::from_str(r#"{"graph":"mod+f"}"#).unwrap();
+        let ev = press(Key::Command('f'), Mods::CMD);
+        assert_eq!(h.action(&ev, &Tx::default()), Some(Action::Graph));
+        let none = Hotkeys::default();
+        assert_eq!(none.action(&ev, &Tx::default()), Some(Action::Find));
     }
 
     #[test]
