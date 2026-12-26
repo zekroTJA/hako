@@ -4,10 +4,10 @@
 /// macOS: the icon inside Apple's icon grid margins (artwork in the middle 824 of 1024 px), so
 /// it sits at the same size as other apps' icons in the Dock.
 #[cfg(target_os = "macos")]
-const DOCK_PNG: &[u8] = include_bytes!("../assets/png/icon-macos-1024.png");
+const DOCK_PNG: &[u8] = include_bytes!("../../../assets/png/icon-macos-1024.png");
 
 /// Windows and Linux: the window icon; the OS scales it to each size it shows.
-const WINDOW_PNG: &[u8] = include_bytes!("../assets/png/icon-256.png");
+const WINDOW_PNG: &[u8] = include_bytes!("../../../assets/png/icon-256.png");
 
 /// Sets the app icon for the native window `w`. Runs from `App::on_window`, on the UI thread
 /// (the main thread on macOS), so never in headless runs.

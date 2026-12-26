@@ -85,7 +85,7 @@ pub fn palette(s: &App, t: &Theme) -> El {
             results = results.child(text(msg).font(t.ui()).color(t.faint).px(12.0).py(14.0));
         }
         for (i, h) in s.search.folders.iter().enumerate() {
-            results = results.child(folder_hit(sp, h, i, i == s.search.sel, t));
+            results = results.child(folder_hit(h, i, i == s.search.sel, t));
         }
     } else if s.search.hits.is_empty() {
         let q = s.search.query.text.trim();
@@ -190,20 +190,8 @@ pub fn palette(s: &App, t: &Theme) -> El {
 
 /// A folder found by a `/` search: its path, with the matched letters marked, and how many
 /// notes it holds (subfolders included).
-fn folder_hit(
-    sp: &crate::app::Space,
-    h: &crate::search::FolderHit,
-    i: usize,
-    sel: bool,
-    t: &Theme,
-) -> El {
-    let prefix = format!("{}/", h.path);
-    let count = sp
-        .ws
-        .notes
-        .iter()
-        .filter(|n| n.rel.starts_with(&prefix))
-        .count();
+fn folder_hit(h: &crate::search::FolderHit, i: usize, sel: bool, t: &Theme) -> El {
+    let count = h.count;
     row()
         .key(format!("hit-{i}"))
         .role("option")

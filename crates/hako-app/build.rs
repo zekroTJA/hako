@@ -8,8 +8,8 @@ fn main() {
     }
     let version = env!("CARGO_PKG_VERSION");
     let res = rune_update::win_install::resources::Resources::new(
-        "packaging/windows/hako.ico".as_ref(),
-        "packaging/windows/hako.exe.manifest".as_ref(),
+        "../../packaging/windows/hako.ico".as_ref(),
+        "../../packaging/windows/hako.exe.manifest".as_ref(),
         "hako.exe",
         version,
     )

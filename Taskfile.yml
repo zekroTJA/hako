@@ -21,22 +21,22 @@ tasks:
   run:
     desc: Run the app (debug build). Pass app flags after --, e.g. `task run -- --scene dark`
     cmds:
-      - cargo run -- {{.CLI_ARGS}}
+      - cargo run -p hako-app -- {{.CLI_ARGS}}
 
   run:scene:
     desc: Run the app on a demo scene, never touching your real config (SCENE=demo|dark|graph|…)
     cmds:
-      - cargo run -- --scene {{.SCENE}}
+      - cargo run -p hako-app -- --scene {{.SCENE}}
 
   run:release:
     desc: Run an optimized build
     cmds:
-      - cargo run --release -- {{.CLI_ARGS}}
+      - cargo run --release -p hako-app -- {{.CLI_ARGS}}
 
   scenes:
     desc: List the demo scenes
     cmds:
-      - cargo run -q -- --list-scenes
+      - cargo run -q -p hako-app -- --list-scenes
 
   snap:
     desc: Render a scene headlessly to shots/<SCENE>.png (SCENE=…, SIZE=WxH)
@@ -45,6 +45,11 @@ tasks:
       - mkdir -p shots
       - ./target/debug/hako --snap shots/{{.SCENE}}.png --scene {{.SCENE}} --size {{.SIZE}} --settle
       - echo "wrote shots/{{.SCENE}}.png"
+
+  static:
+    desc: Render a workspace as a website, e.g. `task static -- ~/notes -o site`
+    cmds:
+      - cargo run -q --release -p hako-static -- {{.CLI_ARGS}}
 
   # --- Quality ---------------------------------------------------------------------------------
 
@@ -81,7 +86,12 @@ tasks:
     desc: Release binary for the host, or for TARGET=<triple> (e.g. TARGET=aarch64-pc-windows-msvc)
     cmds:
       - "{{if .TARGET}}rustup target add {{.TARGET}}{{end}}"
-      - cargo build --release {{if .TARGET}}--target {{.TARGET}}{{end}}
+      - cargo build --release -p hako-app {{if .TARGET}}--target {{.TARGET}}{{end}}
+
+  release:static:
+    desc: Release binary of hako-static, for the host
+    cmds:
+      - cargo build --release -p hako-static
 
   # --- Bundles (output in target/bundle) -------------------------------------------------------
 
@@ -104,7 +114,7 @@ tasks:
     deps: [rune:install]
     cmds:
       - rustup target add aarch64-apple-darwin
-      - "{{.RUNE}} bundle --target aarch64-apple-darwin --format app,app-zip --icon assets/icon.icns"
+      - "{{.RUNE}} bundle -p hako-app --target aarch64-apple-darwin --format app,app-zip --icon assets/icon.icns"
       - packaging/macos/make-dmg.sh target/bundle/Hako.app target/bundle/hako-macos-aarch64.dmg
 
   bundle:windows:
@@ -117,7 +127,7 @@ tasks:
       - for: { var: ARCHS }
         cmd: |
           rustup target add {{.ITEM}}-pc-windows-msvc
-          {{.RUNE}} bundle --target {{.ITEM}}-pc-windows-msvc --format win-setup,win-zip --icon packaging/windows/hako.ico
+          {{.RUNE}} bundle -p hako-app --target {{.ITEM}}-pc-windows-msvc --format win-setup,win-zip --icon packaging/windows/hako.ico
 
   bundle:linux:
     desc: Flatpak bundle for the host architecture (needs flatpak and flatpak-builder)

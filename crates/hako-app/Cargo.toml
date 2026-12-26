@@ -1,0 +1,52 @@
+[package]
+name = "hako-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A calm, local-first markdown notes app with backlinks, a graph, workspaces and git sync."
+
+# The installed program keeps the app's name.
+[[bin]]
+name = "hako"
+path = "src/main.rs"
+
+[dependencies]
+hako-lib = { workspace = true, features = ["markdown"] }
+# `native-file-dialog` is opt-in: without it every Open/folder dialog request fails.
+rune = { workspace = true, features = ["native-file-dialog"] }
+rune-kit = { workspace = true, features = ["markdown"] }
+# The window/taskbar icon type (`app_icon.rs`); the same crate rune uses, at the same rev.
+rune-window = { workspace = true }
+# HTTPS through the system's TLS, for the update check (`update.rs`).
+rune-update = { workspace = true, features = ["net"] }
+pulldown-cmark = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+dirs = "6"
+
+# macOS: AppKit bindings, to set the Dock icon (`app_icon.rs`).
+[target.'cfg(target_os = "macos")'.dependencies]
+rune-objc = { workspace = true }
+
+# Windows: lets the `setup.exe` built by `rune bundle --format win-setup` install and uninstall
+# the app (`main.rs` hands those invocations to it before the UI starts).
+[target.'cfg(windows)'.dependencies]
+rune-update = { workspace = true, features = ["win-install"] }
+
+# Embeds the Windows exe icon, version info and manifest (`build.rs`); pure Rust, no deps.
+[build-dependencies]
+rune-update = { workspace = true, features = ["win-resources"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# Defaults for `rune bundle` (see `.github/workflows/release.yml`); the formats and icon are
+# chosen per platform on the command line.
+[package.metadata.rune.bundle]
+name = "Hako"
+bin = "hako"
+id = "de.zekro.hako"
+category = "public.app-category.productivity"
+copyright = "Copyright © zekroTJA. MIT License."
+publisher = "CN=zekroTJA"
+min_macos = "13.0"

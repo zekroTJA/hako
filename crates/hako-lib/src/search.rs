@@ -5,9 +5,70 @@
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
-use crate::workspace::Workspace;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq)]
+use crate::note::Meta;
+use crate::workspace::{NoteEntry, Workspace, in_folder};
+
+/// The most results a query gives.
+const LIMIT: usize = 60;
+
+/// What a query finds.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Results {
+    Notes(Vec<Hit>),
+    Folders(Vec<FolderHit>),
+}
+
+/// What searching needs of a workspace, for doing it without the workspace's files.
+#[derive(Serialize, Deserialize)]
+pub struct Index {
+    pub notes: Vec<IndexNote>,
+    pub folders: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct IndexNote {
+    pub rel: String,
+    pub title: String,
+    pub tags: Vec<String>,
+    pub updated: String,
+    pub body: String,
+}
+
+impl From<&Workspace> for Index {
+    fn from(ws: &Workspace) -> Index {
+        let note = |n: &NoteEntry| IndexNote {
+            rel: n.rel.clone(),
+            title: n.title.clone(),
+            tags: n.tags.clone(),
+            updated: n.updated.clone(),
+            body: n.body.clone(),
+        };
+        Index {
+            notes: ws.notes.iter().map(note).collect(),
+            folders: ws.folders.clone(),
+        }
+    }
+}
+
+impl From<Index> for Workspace {
+    fn from(index: Index) -> Workspace {
+        let note = |n: IndexNote| NoteEntry {
+            rel: n.rel,
+            title: n.title,
+            tags: n.tags,
+            body: n.body,
+            updated: n.updated,
+            meta: Meta::default(),
+            link_targets: Vec::new(),
+        };
+        Workspace::from_notes(index.notes.into_iter().map(note).collect(), index.folders)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Hit {
     pub note: usize,
     pub score: u32,
@@ -20,12 +81,14 @@ pub struct Hit {
 }
 
 /// A folder found by a `/` search.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FolderHit {
     pub path: String,
     pub score: u32,
     /// Char indices of the path that matched.
     pub hits: Vec<u32>,
+    /// How many notes are in it, subfolders included.
+    pub count: usize,
 }
 
 pub struct Searcher {
@@ -45,6 +108,14 @@ impl Default for Searcher {
 const SNIPPET_CHARS: usize = 90;
 
 impl Searcher {
+    /// What the search palette shows for `query`.
+    pub fn run(&mut self, ws: &Workspace, query: &str) -> Results {
+        match query.trim_start().strip_prefix('/') {
+            Some(q) => Results::Folders(self.search_folders(ws, q, LIMIT)),
+            None => Results::Notes(self.search(ws, query, LIMIT)),
+        }
+    }
+
     pub fn search(&mut self, ws: &Workspace, query: &str, limit: usize) -> Vec<Hit> {
         let mut tag_filters: Vec<String> = Vec::new();
         let mut words: Vec<&str> = Vec::new();
@@ -163,6 +234,7 @@ impl Searcher {
                     path: f.clone(),
                     score: 0,
                     hits: Vec::new(),
+                    count: 0,
                 })
                 .collect();
             hits.sort_by_key(|h| h.path.to_lowercase());
@@ -183,6 +255,7 @@ impl Searcher {
                         path: f.clone(),
                         score: score.max(own * 3 / 2),
                         hits: idx,
+                        count: 0,
                     });
                 }
             }
@@ -193,6 +266,13 @@ impl Searcher {
             });
         }
         hits.truncate(limit);
+        for h in &mut hits {
+            h.count = ws
+                .notes
+                .iter()
+                .filter(|n| in_folder(&n.rel, &h.path))
+                .count();
+        }
         hits
     }
 
@@ -289,6 +369,21 @@ mod tests {
             ws.notes[hits[0].note].title, "Gardening notes",
             "fuzzy title match"
         );
+    }
+
+    #[test]
+    fn an_index_finds_the_same_as_its_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path()).unwrap();
+        ws.create_note("plants", "Garden", "Tomatoes\nand *basil*")
+            .unwrap();
+        ws.create_note("", "Other", "See the garden").unwrap();
+        let json = serde_json::to_string(&Index::from(&ws)).unwrap();
+        let copy = Workspace::from(serde_json::from_str::<Index>(&json).unwrap());
+        let mut s = Searcher::default();
+        for q in ["", "gard", "basil", "/pl", "/", "nothing"] {
+            assert_eq!(s.run(&ws, q), s.run(&copy, q), "{q:?}");
+        }
     }
 
     #[test]

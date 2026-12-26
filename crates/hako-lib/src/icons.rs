@@ -1,12 +1,15 @@
 //! Line icons, 16-point grid, drawn in the current text colour.
 
-use rune::Icon;
+pub struct Glyph {
+    pub name: &'static str,
+    /// The inside of an `<svg viewBox="0 0 16 16">`.
+    pub body: &'static str,
+}
 
 macro_rules! icon {
     ($name:ident, $id:literal, $body:literal) => {
-        pub static $name: Icon = Icon {
+        pub const $name: Glyph = Glyph {
             name: $id,
-            view: 16.0,
             body: $body,
         };
     };
@@ -171,4 +174,14 @@ icon!(
     CHEVRON_UP,
     "hako-chevron-up",
     r#"<path d="M4.5 9.75L8 6.25L11.5 9.75" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    SUN,
+    "hako-sun",
+    r#"<circle cx="8" cy="8" r="2.6" stroke="currentColor" stroke-width="1.25" fill="none"/><path d="M8 1.9V3.3M8 12.7V14.1M1.9 8H3.3M12.7 8H14.1M3.7 3.7L4.7 4.7M11.3 11.3L12.3 12.3M12.3 3.7L11.3 4.7M4.7 11.3L3.7 12.3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>"#
+);
+icon!(
+    MOON,
+    "hako-moon",
+    r#"<path d="M13 9.6A5.4 5.4 0 0 1 6.4 3A5.4 5.4 0 1 0 13 9.6Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" fill="none"/>"#
 );

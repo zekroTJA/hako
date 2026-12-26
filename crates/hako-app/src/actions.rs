@@ -12,6 +12,7 @@ const ICON_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 use crate::git::{self, Job};
 use crate::hotkeys::{Action, Hotkeys};
 use crate::live::{LinkKind, MEDIA_EXTS};
+use crate::search::Results;
 use crate::workspace::{self, relative_url};
 
 /// A note or folder dragged or copied in the sidebar: the root of its workspace and its path there.
@@ -191,13 +192,7 @@ impl App {
     fn local_link(&self, url: &str) -> Option<(Option<String>, PathBuf)> {
         let sp = self.space()?;
         let e = self.editor.as_ref()?;
-        let p = sp.ws.resolve_url(&e.rel, url)?;
-        let rel = p
-            .strip_prefix(&sp.ws.root)
-            .ok()
-            .map(|r| r.to_string_lossy().replace('\\', "/"));
-        let note = rel.filter(|r| sp.ws.index_of(r).is_some());
-        Some((note, p))
+        sp.ws.local_link(&e.rel, url)
     }
 
     pub fn toggle_task(&mut self, r: std::ops::Range<usize>, tx: &mut Tx) {
@@ -1244,16 +1239,15 @@ impl App {
         self.search.hits.clear();
         self.search.folders.clear();
         let Some(ai) = self.active else { return };
-        let q = self.search.query.text.clone();
         let ws = &self.spaces[ai].ws;
-        // `/…` searches folders.
-        let n = match q.trim_start().strip_prefix('/') {
-            Some(fq) => {
-                self.search.folders = self.search.searcher.search_folders(ws, fq, 60);
+        let results = self.search.searcher.run(ws, &self.search.query.text);
+        let n = match results {
+            Results::Folders(f) => {
+                self.search.folders = f;
                 self.search.folders.len()
             }
-            None => {
-                self.search.hits = self.search.searcher.search(ws, &q, 60);
+            Results::Notes(h) => {
+                self.search.hits = h;
                 self.search.hits.len()
             }
         };

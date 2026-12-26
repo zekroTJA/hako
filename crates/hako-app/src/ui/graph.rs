@@ -1,7 +1,8 @@
-//! The graph: every note as a node, every link as an edge, laid out by a small force
-//! simulation. Drag the background to pan, scroll to zoom, drag nodes to arrange them, click one
+//! The graph: every note as a node, every link as an edge, laid out by
+//! `hako_lib::graph`. Drag the background to pan, scroll to zoom, drag nodes to arrange them, click one
 //! to open it.
 
+use hako_lib::graph::Layout;
 use rune::{
     Cx, Drag, El, LineCap, Phase, Shape, Tx, WheelEvent, canvas, col, el, row, spacer, text,
 };
@@ -11,27 +12,14 @@ use crate::app::{App, Main};
 use crate::theme::Theme;
 use crate::ui::{icon_btn, icons};
 
-#[derive(Clone, Debug, Default)]
-pub struct GNode {
-    pub note: usize,
-    pub x: f32,
-    pub y: f32,
-    pub vx: f32,
-    pub vy: f32,
-    pub fixed: bool,
-    pub deg: usize,
-}
-
 #[derive(Clone, Debug)]
 pub struct Graph {
-    pub nodes: Vec<GNode>,
-    pub edges: Vec<(usize, usize)>,
+    pub layout: Layout,
     pub rev: u64,
     pub built_for: Option<(std::path::PathBuf, Option<String>, bool)>,
     pub pan: [f32; 2],
     pub pan_start: [f32; 2],
     pub zoom: f32,
-    pub alpha: f32,
     pub hover: Option<usize>,
     pub drag_start: [f32; 2],
     /// Show only notes within two links of the open note.
@@ -41,14 +29,12 @@ pub struct Graph {
 impl Default for Graph {
     fn default() -> Self {
         Graph {
-            nodes: Vec::new(),
-            edges: Vec::new(),
+            layout: Layout::default(),
             rev: 0,
             built_for: None,
             pan: [0.0, 0.0],
             pan_start: [0.0, 0.0],
             zoom: 1.0,
-            alpha: 0.0,
             hover: None,
             drag_start: [0.0, 0.0],
             local: false,
@@ -74,150 +60,39 @@ fn rebuild(app: &mut App) {
     if app.graph.built_for.as_ref() == Some(&key) && app.graph.rev == ws.revision {
         return;
     }
-    let include: Vec<usize> = if app.graph.local {
-        let Some(c) = current.as_deref().and_then(|r| ws.index_of(r)) else {
-            app.graph.local = false;
-            return rebuild(app);
-        };
-        let mut set = vec![c];
-        for _ in 0..2 {
-            let frontier = set.clone();
-            for i in frontier {
-                for &j in ws.outgoing[i].iter().chain(&ws.incoming[i]) {
-                    if !set.contains(&j) {
-                        set.push(j);
-                    }
-                }
-            }
-        }
-        set.sort_unstable();
-        set
-    } else {
-        (0..ws.notes.len()).collect()
-    };
-    let old: std::collections::HashMap<String, (f32, f32)> = app
+    let near = current.as_deref().and_then(|r| ws.index_of(r));
+    if app.graph.local && near.is_none() {
+        app.graph.local = false;
+        return rebuild(app);
+    }
+    let old: std::collections::HashMap<&str, (f32, f32)> = app
         .graph
+        .layout
         .nodes
         .iter()
-        .filter_map(|n| ws.notes.get(n.note).map(|e| (e.rel.clone(), (n.x, n.y))))
+        .filter_map(|n| ws.notes.get(n.note).map(|e| (e.rel.as_str(), (n.x, n.y))))
         .collect();
-    let pos_of: std::collections::HashMap<usize, usize> =
-        include.iter().enumerate().map(|(k, &i)| (i, k)).collect();
-    let mut nodes = Vec::with_capacity(include.len());
-    for (k, &i) in include.iter().enumerate() {
-        // A sunflower spiral spreads new nodes evenly and deterministically.
-        let a = k as f32 * 2.399_963;
-        let r = 18.0 * (k as f32 + 0.5).sqrt();
-        let (x, y) = old
-            .get(&ws.notes[i].rel)
-            .copied()
-            .unwrap_or((r * a.cos(), r * a.sin()));
-        let deg = ws.outgoing[i].len() + ws.incoming[i].len();
-        nodes.push(GNode {
-            note: i,
-            x,
-            y,
-            deg,
-            ..GNode::default()
-        });
-    }
-    let mut edges = Vec::new();
-    for &i in &include {
-        for &j in &ws.outgoing[i] {
-            if let (Some(&a), Some(&b)) = (pos_of.get(&i), pos_of.get(&j)) {
-                edges.push((a, b));
-            }
-        }
-    }
-    let fresh = nodes
-        .iter()
-        .filter(|n| !old.contains_key(&ws.notes[n.note].rel))
-        .count();
+    let layout = Layout::new(
+        &ws.outgoing,
+        &ws.incoming,
+        near.filter(|_| app.graph.local),
+        |i| old.get(ws.notes[i].rel.as_str()).copied(),
+    );
     let rev = ws.revision;
     let g = &mut app.graph;
-    g.nodes = nodes;
-    g.edges = edges;
+    g.layout = layout;
     g.rev = rev;
     g.built_for = Some(key);
-    g.alpha = 1.0;
-    // A mostly new layout settles up front (within a small work budget), so
-    // the graph opens calm instead of exploding outward on screen.
-    if fresh * 2 > g.nodes.len() {
-        let n = g.nodes.len().max(1);
-        let budget = (40_000_000 / (n * n)).min(400);
-        for _ in 0..budget {
-            tick(g);
-            if g.alpha < 0.03 {
-                break;
-            }
-        }
-    }
 }
 
 /// Advances the layout; true while it moves.
 pub fn step(app: &mut App, tx: &mut Tx) -> bool {
     rebuild(app);
-    let g = &mut app.graph;
-    if g.alpha < 0.004 || g.nodes.is_empty() {
-        return false;
+    let moves = app.graph.layout.step();
+    if moves {
+        tx.wake_after(std::time::Duration::from_millis(16));
     }
-    for _ in 0..3 {
-        tick(g);
-    }
-    tx.wake_after(std::time::Duration::from_millis(16));
-    true
-}
-
-fn tick(g: &mut Graph) {
-    let n = g.nodes.len();
-    let alpha = g.alpha;
-    let mut force = vec![[0.0f32; 2]; n];
-    // Repulsion between every pair (fine for a few thousand notes).
-    for i in 0..n {
-        for j in i + 1..n {
-            let dx = g.nodes[i].x - g.nodes[j].x;
-            let dy = g.nodes[i].y - g.nodes[j].y;
-            let d2 = (dx * dx + dy * dy).max(25.0);
-            if d2 > 250_000.0 {
-                continue;
-            }
-            let f = 900.0 / d2;
-            force[i][0] += dx * f;
-            force[i][1] += dy * f;
-            force[j][0] -= dx * f;
-            force[j][1] -= dy * f;
-        }
-    }
-    // Links pull toward a comfortable length.
-    for &(a, b) in &g.edges {
-        let dx = g.nodes[b].x - g.nodes[a].x;
-        let dy = g.nodes[b].y - g.nodes[a].y;
-        let d = (dx * dx + dy * dy).sqrt().max(1.0);
-        let f = (d - 70.0) * 0.06 / d;
-        force[a][0] += dx * f;
-        force[a][1] += dy * f;
-        force[b][0] -= dx * f;
-        force[b][1] -= dy * f;
-    }
-    for (node, f) in g.nodes.iter_mut().zip(&force) {
-        if node.fixed {
-            node.vx = 0.0;
-            node.vy = 0.0;
-            continue;
-        }
-        // Gravity keeps loose notes in view.
-        let gx = -node.x * 0.015;
-        let gy = -node.y * 0.015;
-        node.vx = (node.vx + (f[0] + gx) * alpha) * 0.62;
-        node.vy = (node.vy + (f[1] + gy) * alpha) * 0.62;
-        node.x += node.vx.clamp(-40.0, 40.0);
-        node.y += node.vy.clamp(-40.0, 40.0);
-    }
-    g.alpha *= 0.985;
-}
-
-fn radius(deg: usize) -> f32 {
-    4.5 + (deg as f32).sqrt() * 1.8
+    moves
 }
 
 pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
@@ -229,12 +104,14 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
     let current = s.editor.as_ref().map(|e| e.rel.as_str());
     let Some(sp) = s.space() else { return el() };
     let current_node = g
+        .layout
         .nodes
         .iter()
         .position(|n| sp.ws.notes.get(n.note).map(|e| e.rel.as_str()) == current);
     let focus = g.hover.or(current_node);
     let neighbors: Vec<usize> = match focus {
         Some(f) => g
+            .layout
             .edges
             .iter()
             .filter_map(|&(a, b)| {
@@ -250,8 +127,8 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         None => Vec::new(),
     };
     let mut shape = Shape::new();
-    for &(a, b) in &g.edges {
-        let (na, nb) = (&g.nodes[a], &g.nodes[b]);
+    for &(a, b) in &g.layout.edges {
+        let (na, nb) = (&g.layout.nodes[a], &g.layout.nodes[b]);
         let lit = focus.is_some_and(|f| f == a || f == b);
         let color = if lit {
             t.accent.alpha(0.7)
@@ -305,8 +182,8 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
             tx.instant();
             true
         });
-    let show_all_labels = z >= 0.75 && g.nodes.len() <= 400;
-    for (k, n) in g.nodes.iter().enumerate() {
+    let show_all_labels = z >= 0.75 && g.layout.nodes.len() <= 400;
+    for (k, n) in g.layout.nodes.iter().enumerate() {
         let Some(note) = sp.ws.notes.get(n.note) else {
             continue;
         };
@@ -314,7 +191,7 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         if sx < -100.0 || sy < -100.0 || sx > w + 100.0 || sy > h + 100.0 {
             continue;
         }
-        let r = radius(n.deg) * z.sqrt();
+        let r = n.radius() * z.sqrt();
         let is_current = Some(k) == current_node;
         let lit = Some(k) == focus || neighbors.contains(&k);
         let dim = focus.is_some() && !lit;
@@ -347,7 +224,7 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
                 })
                 .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
                     let g = &mut s.graph;
-                    let Some(node) = g.nodes.get_mut(k) else {
+                    let Some(node) = g.layout.nodes.get_mut(k) else {
                         return;
                     };
                     match d.phase {
@@ -356,9 +233,9 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
                             node.fixed = true;
                         }
                         Phase::Move => {
-                            node.x = g.drag_start[0] + d.dx / g.zoom;
-                            node.y = g.drag_start[1] + d.dy / g.zoom;
-                            g.alpha = g.alpha.max(0.25);
+                            let x = g.drag_start[0] + d.dx / g.zoom;
+                            let y = g.drag_start[1] + d.dy / g.zoom;
+                            g.layout.drag(k, x, y);
                         }
                         Phase::Up => {
                             node.fixed = false;
@@ -421,10 +298,14 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         ))
         .child(text("Graph").font(t.ui_medium()).color(t.text))
         .child(
-            text(format!("{} notes · {} links", g.nodes.len(), g.edges.len()))
-                .font(t.small())
-                .color(t.faint)
-                .ml(4.0),
+            text(format!(
+                "{} notes · {} links",
+                g.layout.nodes.len(),
+                g.layout.edges.len()
+            ))
+            .font(t.small())
+            .color(t.faint)
+            .ml(4.0),
         )
         .child(spacer())
         .child(scope);

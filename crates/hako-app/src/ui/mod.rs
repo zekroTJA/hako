@@ -18,6 +18,8 @@ use rune::{Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 
 use crate::actions::TreeDrag;
 use crate::app::{AddMode, App, Main, Overlay, PromptKind};
+use hako_lib::theme::{initials, is_light};
+
 use crate::config::Config;
 use crate::hotkeys::Action;
 use crate::theme::{Theme, badge_color};
@@ -182,26 +184,6 @@ pub fn button(
         .on_press(on)
 }
 
-fn initials(name: &str) -> String {
-    let words: Vec<&str> = name
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let s: String = match words.as_slice() {
-        [] => "?".into(),
-        [one] => one.chars().take(2).collect(),
-        [a, b, ..] => a.chars().take(1).chain(b.chars().take(1)).collect(),
-    };
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f
-            .to_uppercase()
-            .chain(c.flat_map(char::to_lowercase))
-            .collect(),
-        None => s,
-    }
-}
-
 /// What a workspace's badge shows: its image, its emoji, or its initials on a coloured tile.
 /// `size` is the tile's side and `radius` its corner rounding (images are clipped to it).
 pub fn space_badge(sp: &crate::app::Space, t: &Theme, size: f32, radius: f32, active: bool) -> El {
@@ -240,9 +222,7 @@ pub fn space_badge(sp: &crate::app::Space, t: &Theme, size: f32, radius: f32, ac
                 tile.fill(dim(badge_color(&sp.ws.root.to_string_lossy(), t.dark)))
             };
             // White letters, unless a light custom colour needs dark ones.
-            let light = custom.is_some_and(|[r, g, b]| {
-                0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 > 170.0
-            });
+            let light = custom.is_some_and(is_light);
             tile.child(
                 text(initials(sp.name()))
                     .font(rune::TextStyle::new(size * 0.36, 650.0))
@@ -642,22 +622,13 @@ fn tree_drop_target(e: El, folder: String) -> El {
 fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El {
     let Some(sp) = s.space() else { return list };
     let indent = 8.0 + depth as f32 * 14.0;
-    let prefix = if folder.is_empty() { String::new() } else { format!("{folder}/") };
-    let subfolders: Vec<&String> = sp
-        .ws
-        .folders
-        .iter()
-        .filter(|f| {
-            f.starts_with(&prefix) && !f[prefix.len()..].contains('/') && f.len() > prefix.len()
-        })
-        .collect();
-    for f in subfolders {
+    for f in sp.ws.subfolders(folder) {
         let open = sp.expanded.contains(f);
         let name = f.rsplit('/').next().unwrap_or(f).to_owned();
-        let (f1, f2, f3) = (f.clone(), f.clone(), f.clone());
+        let (f1, f2, f3) = (f.to_owned(), f.to_owned(), f.to_owned());
         let drag = TreeDrag {
             space: sp.ws.root.clone(),
-            rel: f.clone(),
+            rel: f.to_owned(),
             folder: true,
         };
         // A drop target, or a folder just revealed from the breadcrumb.
@@ -682,7 +653,7 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
             )
             .hover_fill(if target { t.selected } else { t.hover });
         list = list.child(
-            tree_drop_target(tree_draggable(folder_row, drag, name.clone()), f.clone())
+            tree_drop_target(tree_draggable(folder_row, drag, name.clone()), f.to_owned())
                 .focusable(true)
                 .child(
                     icon(
@@ -712,14 +683,7 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
         }
     }
     let current = s.editor.as_ref().map(|e| e.rel.as_str());
-    let mut notes: Vec<&crate::workspace::NoteEntry> = sp
-        .ws
-        .notes
-        .iter()
-        .filter(|n| n.folder() == folder)
-        .collect();
-    notes.sort_by_key(|n| n.title.to_lowercase());
-    for n in notes {
+    for n in sp.ws.notes_in(folder) {
         let selected = current == Some(n.rel.as_str());
         let (r1, r2, r4) = (n.rel.clone(), n.rel.clone(), n.rel.clone());
         // While typing a new title, show it live in the tree.

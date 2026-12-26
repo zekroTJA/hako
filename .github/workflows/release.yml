@@ -57,7 +57,7 @@ jobs:
           # Optional: a Developer ID identity already in the keychain; ad-hoc signing otherwise.
           APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
         run: |
-          rune bundle --target aarch64-apple-darwin --format app,app-zip --icon assets/icon.icns
+          rune bundle -p hako-app --target aarch64-apple-darwin --format app,app-zip --icon assets/icon.icns
           # rune's own dmg holds only the app; this one adds the Applications link.
           packaging/macos/make-dmg.sh target/bundle/Hako.app target/bundle/hako-macos-aarch64.dmg
       - uses: actions/upload-artifact@v4
@@ -93,7 +93,7 @@ jobs:
         with:
           rev: ${{ env.RUNE_REV }}
       - name: Bundle
-        run: rune bundle --target ${{ matrix.target }} --format win-setup,win-zip --icon packaging/windows/hako.ico
+        run: rune bundle -p hako-app --target ${{ matrix.target }} --format win-setup,win-zip --icon packaging/windows/hako.ico
       - uses: actions/upload-artifact@v4
         with:
           name: bundle-${{ matrix.target }}

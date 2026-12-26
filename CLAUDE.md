@@ -4,6 +4,19 @@ A markdown notes app in Rust on the Rune UI framework (`github.com/anomalyco/run
 `rev` in `Cargo.toml`). A local copy of Rune's source is at `F:\dev\_vendor\rune`. Grep it for
 APIs: the `rune-el` crate holds the element builders and handlers.
 
+## Crates
+
+- `crates/hako-app` is the app (its binary is `hako`).
+- `crates/hako-static` is a CLI that renders a workspace as a static, read-only website.
+- `crates/hako-lib` is what both share: workspaces, links, search, the graph's layout, the live preview's styling (`live.rs`), tables,
+  highlighting, colours and icons. It must not depend on Rune's UI crates, and has to compile to WebAssembly without its
+  default features.
+- `crates/hako-wasm` is the library's search and graph for the website. `hako-static`'s `build.rs` compiles it, which needs the
+  `wasm32-unknown-unknown` target (in `rust-toolchain.toml`).
+
+A markdown feature goes into `hako-lib` first, then into both `hako-app/src/live.rs` or `ui/editor.rs` and
+`hako-static/src/render.rs` with `style.css`. Paths like `src/demo.rs` below are in `crates/hako-app`, unless said otherwise.
+
 Platform: Windows. There is no Python; use the Bash tool (Git Bash) or PowerShell, and the
 Edit tool for code changes.
 
@@ -14,7 +27,7 @@ After each change:
 1. `cargo build -q`.
 2. `cargo clippy --all-targets`, and fix every issue it reports.
 3. `cargo fmt` (its warnings about nightly-only options are expected).
-4. `cargo test -q` runs the unit tests in `src/live.rs`, `src/workspace.rs`, etc.
+4. `cargo test -q` runs the unit tests of all crates.
 5. Check UI changes headlessly: render a PNG and look at it with the Read tool.
 
 ## Headless snapshots
@@ -156,12 +169,18 @@ Find others by searching `src/ui` for `.key(`.
 To find coordinates for a click, take a plain snapshot first, read where the target is drawn,
 and divide by 2.
 
+### The website
+
+`./target/debug/hako-static <workspace> -o shots/site` writes one (`--help` lists the options). It works from the disk, so
+open its `index.html` in a headless browser to check it. The demo scenes leave their workspace in `%TEMP%/hako-demo/Personal`,
+which can be used for it. Compare the page with a snapshot of the app, in both themes.
+
 ### Gotchas
 
 - A `--snap` run ends the process at `--at`, which kills git worker threads that are still
   running. Don't conclude that commits fail from a short snapshot; use `--realtime` and a
   later `--at`, or check the repo with `git -C %TEMP%/hako-demo/Personal log`.
-- Tables (`src/table.rs`, `src/ui/table.rs`) are drawn over their hidden markdown, which stays the only copy: every edit
+- Tables (`hako-lib/src/table.rs`, `src/ui/table.rs`) are drawn over their hidden markdown, which stays the only copy: every edit
   of a cell is written to the body right away. Keep the body's caret outside of a table that's being used
   (`park`), or its markdown shows.
 - The live-preview styling is cached on `Editor::decor`. Anything that changes it must be part

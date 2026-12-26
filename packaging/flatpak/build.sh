@@ -13,7 +13,7 @@ arch="$(uname -m)"
 version="${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)}"
 
 cd "$root"
-cargo build --release
+cargo build --release -p hako-app
 install -m755 target/release/hako "$here/hako"
 
 # Stamp the release into a copy of the metainfo, so the checked-in file stays untouched.

@@ -171,6 +171,23 @@ impl Workspace {
         Ok(ws)
     }
 
+    /// A workspace of notes that were already read, without a folder on disk.
+    pub fn from_notes(notes: Vec<NoteEntry>, folders: Vec<String>) -> Workspace {
+        let mut ws = Workspace {
+            root: PathBuf::new(),
+            name: String::new(),
+            notes,
+            folders,
+            by_title: HashMap::new(),
+            by_path: HashMap::new(),
+            outgoing: Vec::new(),
+            incoming: Vec::new(),
+            revision: 0,
+        };
+        ws.reindex();
+        ws
+    }
+
     /// Reads every note from disk again (after a pull, say).
     pub fn rescan(&mut self) -> io::Result<()> {
         let mut notes = Vec::new();
@@ -264,6 +281,50 @@ impl Workspace {
         } else {
             n.rel.trim_end_matches(".md").to_owned()
         }
+    }
+
+    /// The folders right inside `folder`.
+    pub fn subfolders(&self, folder: &str) -> Vec<&str> {
+        let inside = |f: &&str| !f.is_empty() && parent_of(f) == folder;
+        self.folders
+            .iter()
+            .map(String::as_str)
+            .filter(inside)
+            .collect()
+    }
+
+    /// The notes right inside `folder`, by title.
+    pub fn notes_in(&self, folder: &str) -> Vec<&NoteEntry> {
+        let mut notes: Vec<_> = self.notes.iter().filter(|n| n.folder() == folder).collect();
+        notes.sort_by_key(|n| n.title.to_lowercase());
+        notes
+    }
+
+    /// The notes linking to note `i`, by title, each with the line of text its link is in.
+    pub fn mentions(&self, i: usize) -> Vec<(usize, String)> {
+        let mut sources = self.incoming[i].clone();
+        sources.sort_by_key(|&j| self.notes[j].title.to_lowercase());
+        let links_here = |line: &&str| {
+            links::wiki_links(line)
+                .iter()
+                .any(|w| self.resolve(&w.target) == Some(i))
+        };
+        let context = |j: usize| {
+            let line = self.notes[j].body.lines().find(links_here).unwrap_or("");
+            let line = line.trim().trim_start_matches(['-', '*', '>', '#', ' ']);
+            line.to_owned()
+        };
+        sources.into_iter().map(|j| (j, context(j))).collect()
+    }
+
+    /// Where a relative link in the note at `note_rel` leads: the note it names, or the file.
+    pub fn local_link(&self, note_rel: &str, url: &str) -> Option<(Option<String>, PathBuf)> {
+        let path = self.resolve_url(note_rel, url)?;
+        let rel = path
+            .strip_prefix(&self.root)
+            .ok()
+            .map(|r| r.to_string_lossy().replace('\\', "/"));
+        Some((rel.filter(|r| self.index_of(r).is_some()), path))
     }
 
     pub fn all_tags(&self) -> Vec<(String, usize)> {

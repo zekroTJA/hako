@@ -6,7 +6,7 @@ use rune::{Color, TextStyle};
 use rune_kit::{Kit, PaletteSeed};
 
 use crate::config::{Config, ThemeMode};
-use crate::live;
+use hako_lib::theme::{self as palette, Syntax};
 
 #[derive(Clone)]
 pub struct Theme {
@@ -41,17 +41,11 @@ impl Theme {
             ThemeMode::Light => false,
             ThemeMode::Dark => true,
         };
-        let accent = hex(&cfg.accent).unwrap_or_else(|| hex("#7c6cf0").expect("valid"));
-        let (bg, fg) = if dark {
-            (hex("#1c1c1f"), hex("#e6e4e0"))
-        } else {
-            (hex("#fdfcfa"), hex("#2b2a28"))
-        };
-        let (bg, fg) = (bg.expect("valid"), fg.expect("valid"));
+        let accent = hex(&cfg.accent).unwrap_or_else(|| color(palette::DEFAULT_ACCENT));
+        let p = if dark { &palette::DARK } else { &palette::LIGHT };
+        let (bg, fg) = (color(p.bg), color(p.text));
         let mut kit = Kit::from_palette(PaletteSeed { bg, fg, accent });
         kit.c.border_focus = accent;
-        let panel = if dark { hex("#19191b") } else { hex("#f6f4f1") }.expect("valid");
-        let rail = if dark { hex("#151517") } else { hex("#efece8") }.expect("valid");
         let body = TextStyle::new(BODY_SIZE, 400.0).lh(BODY_SIZE * 1.65);
         let mono = TextStyle {
             family: rune::Family::Mono,
@@ -61,32 +55,27 @@ impl Theme {
             dark,
             accent,
             bg,
-            panel,
-            rail,
+            panel: color(p.panel),
+            rail: color(p.rail),
             text: fg,
-            muted: fg.alpha(0.62),
-            faint: fg.alpha(0.36),
-            border: fg.alpha(if dark { 0.09 } else { 0.08 }),
-            hover: fg.alpha(if dark { 0.06 } else { 0.05 }),
-            selected: accent.alpha(if dark { 0.22 } else { 0.14 }),
-            code_bg: fg.alpha(if dark { 0.07 } else { 0.05 }),
-            spoiler: hex(if dark { "#45454c" } else { "#2b2a28" }).expect("valid"),
-            danger: hex("#d9534f").expect("valid"),
+            muted: fg.alpha(palette::MUTED),
+            faint: fg.alpha(palette::FAINT),
+            border: fg.alpha(p.border),
+            hover: fg.alpha(p.hover),
+            selected: accent.alpha(p.selected),
+            code_bg: fg.alpha(p.code_bg),
+            spoiler: color(p.spoiler),
+            danger: color("#d9534f"),
             kit,
             body,
             mono,
         }
     }
 
-    pub fn live_style(&self) -> live::Style {
-        live::Style {
-            muted: self.muted,
-            faint: self.faint,
-            accent: self.accent,
-            code_bg: self.code_bg,
-            quote_bar: self.accent.alpha(0.55),
-            body_size: BODY_SIZE,
-        }
+    /// The colour of a token in highlighted code.
+    pub fn syntax(&self, kind: Syntax) -> Color {
+        let p = if self.dark { &palette::DARK } else { &palette::LIGHT };
+        color(p.syntax(kind))
     }
 
     pub fn ui(&self) -> TextStyle {
@@ -112,9 +101,10 @@ impl Theme {
 
 /// A stable pleasant colour for a workspace badge, from its name.
 pub fn badge_color(name: &str, dark: bool) -> Color {
-    let h = name
-        .bytes()
-        .fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
-    let hue = (h % 360) as f32;
-    rune::oklch(if dark { 0.62 } else { 0.66 }, 0.11, hue)
+    let (l, c) = palette::badge_tone(dark);
+    rune::oklch(l, c, palette::badge_hue(name) as f32)
+}
+
+fn color(s: &str) -> Color {
+    hex(s).expect("a valid colour")
 }

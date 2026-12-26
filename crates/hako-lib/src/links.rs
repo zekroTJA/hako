@@ -391,46 +391,6 @@ pub fn is_external(url: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
 }
 
-/// Pasting a url over selected text links the text: `here` becomes `[here](url)`. `None` when
-/// the paste isn't a lone url, or the selection isn't plain text on one line.
-pub fn link_paste(text: &str, sel: (usize, usize), pasted: &str) -> Option<crate::lists::Change> {
-    let url = pasted.trim();
-    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
-    let label = text.get(a..b)?;
-    let lone_url = !url.contains(char::is_whitespace)
-        && is_external(url)
-        && ["http://", "https://", "ftp://", "mailto:"]
-            .iter()
-            .any(|p| url.to_ascii_lowercase().starts_with(p));
-    // Replacing a url with another, or wrapping text that's already markup, is a plain paste.
-    if !lone_url
-        || label.trim().is_empty()
-        || label.contains(['\n', '[', ']'])
-        || is_external(label.trim())
-    {
-        return None;
-    }
-    // Unbalanced parentheses would end the link early; angle brackets keep the url whole.
-    let depth = url.chars().try_fold(0i32, |d, c| match c {
-        '(' => Some(d + 1),
-        ')' if d == 0 => None,
-        ')' => Some(d - 1),
-        _ => Some(d),
-    });
-    let dest = if depth == Some(0) { url.to_owned() } else { format!("<{url}>") };
-    // Spaces selected around the word stay outside the link.
-    let inner = label.trim();
-    let lead = &label[..label.len() - label.trim_start().len()];
-    let trail = &label[label.trim_end().len()..];
-    let insert = format!("{lead}[{inner}]({dest}){trail}");
-    let caret = a + insert.len() - trail.len();
-    Some(crate::lists::Change {
-        range: a..b,
-        insert,
-        sel: (caret, caret),
-    })
-}
-
 /// Percent-decodes `%20`-style escapes in a local url.
 pub fn decode_url(url: &str) -> String {
     let b = url.as_bytes();
@@ -456,71 +416,6 @@ pub fn decode_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Pastes `url` over the selected `word` in `text`; the result with `|` at the caret.
-    fn paste_over(text: &str, word: &str, url: &str) -> Option<String> {
-        let a = text.find(word).unwrap();
-        let c = link_paste(text, (a, a + word.len()), url)?;
-        let mut out = format!(
-            "{}{}{}",
-            &text[..c.range.start],
-            c.insert,
-            &text[c.range.end..]
-        );
-        out.insert(c.sel.0, '|');
-        Some(out)
-    }
-
-    #[test]
-    fn pasting_a_url_over_text_links_it() {
-        let docs = "You can find the docs here.";
-        assert_eq!(
-            paste_over(docs, "here", "https://foobar.com").unwrap(),
-            "You can find the docs [here](https://foobar.com)|."
-        );
-        assert_eq!(
-            paste_over(docs, "here", "  https://foobar.com\n").unwrap(),
-            "You can find the docs [here](https://foobar.com)|."
-        );
-        assert_eq!(
-            paste_over(docs, " here", "https://x.io").unwrap(),
-            "You can find the docs [here](https://x.io)|."
-        );
-        assert_eq!(
-            paste_over(docs, "the docs", "mailto:a@b.c").unwrap(),
-            "You can find [the docs](mailto:a@b.c)| here."
-        );
-        assert_eq!(
-            paste_over(
-                "see Rust",
-                "Rust",
-                "https://en.wikipedia.org/wiki/Rust_(language)"
-            )
-            .unwrap(),
-            "see [Rust](https://en.wikipedia.org/wiki/Rust_(language))|"
-        );
-        assert_eq!(
-            paste_over("see Rust", "Rust", "https://x.io/a)b").unwrap(),
-            "see [Rust](<https://x.io/a)b>)|"
-        );
-    }
-
-    #[test]
-    fn other_pastes_stay_plain() {
-        let docs = "You can find the docs here.";
-        // Not a url, or more than one.
-        assert_eq!(paste_over(docs, "here", "there"), None);
-        assert_eq!(paste_over(docs, "here", "note:2"), None);
-        assert_eq!(paste_over(docs, "here", "https://a.io https://b.io"), None);
-        // Nothing selected, a url replaced by a url, markup, or several lines.
-        assert_eq!(link_paste(docs, (5, 5), "https://a.io"), None);
-        assert_eq!(
-            paste_over("go https://old.io now", "https://old.io", "https://new.io"),
-            None
-        );
-        assert_eq!(paste_over("a [[Note]] b", "[[Note]]", "https://a.io"), None);
-        assert_eq!(paste_over("one\ntwo", "one\ntwo", "https://a.io"), None);
-    }
 
     #[test]
     fn finds_wiki_links_outside_code() {

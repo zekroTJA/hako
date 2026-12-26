@@ -19,6 +19,7 @@ Hako is a personal knowledge base and note-taking application which is purely ba
 - Spoilers for text and images with `||double pipes||`
 - Customizable hotkeys
 - Trash bin for deleted notes with automatic cleanup
+- Publish a workspace as a static website with [`hako-static`](#publish-a-workspace-as-a-website)
 
 ## Screenshots
 
@@ -63,3 +64,24 @@ To build the bundle and install it on your system right away, run `install` inst
 ```
 task install
 ```
+
+## Publish a workspace as a website
+
+`hako-static` is a command line tool that renders a workspace as a static, read-only website. It looks like the app, has the same workspace-wide search and graph, and follows the browser's light or dark setting unless you switch it. The files can be put on any web host, or opened right from the disk.
+
+```
+cargo install --git https://github.com/zekroTJA/hako hako-static
+hako-static ~/notes --output site --accent teal
+```
+
+Building it needs Rust's `wasm32-unknown-unknown` target, as the search and the graph run as WebAssembly in the browser (`rustup target add wasm32-unknown-unknown`).
+
+| Option | |
+|---|---|
+| `-o`, `--output <DIR>` | The folder to write the website to (default: `site`) |
+| `-a`, `--accent <COLOR>` | `Iris` (default), `Ocean`, `Teal`, `Moss`, `Amber`, `Coral`, `Rose`, `Graphite`, or a hex code like `"#7c6cf0"` |
+| `-t`, `--title <NAME>` | The website's name (default: the name of the workspace's folder) |
+| `--home <NOTE>` | The note to start on, by its title or path (default: `index` or `readme` at the top level, else the first note) |
+| `-f`, `--force` | Write into a folder that has other files in it |
+
+All notes of the workspace are published, but only those attached files that notes use. The text in spoilers is covered, not removed.

@@ -1,28 +1,77 @@
 //! Live preview: how the editor dresses the raw markdown it edits.
 //!
 //! The editor's text is always the note's markdown. This module parses it and returns styling
-//! for it: heading sizes, bold and italic, code fonts and syntax colours, quote bars, link
-//! colours, and the syntax markers to hide (`**`, `#`, `[[`…) everywhere except around the caret,
+//! for it: headings, bold and italic, code and its syntax, quotes, links, and the syntax markers to hide (`**`, `#`, `[[`…) everywhere except around the caret,
 //! as Obsidian's live preview does. Images, videos and rules are drawn as widgets under their line.
 
 use std::borrow::Cow;
 use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use rune::{Color, LineFill, Span};
-use rune_kit::syntax::{Highlighter, SyntaxTheme};
 
+use crate::highlight::{self, Syntax};
 use crate::links;
 use crate::table::{self, Table};
 
-#[derive(Clone, Copy, Debug)]
-pub struct Style {
-    pub muted: Color,
-    pub faint: Color,
-    pub accent: Color,
-    pub code_bg: Color,
-    pub quote_bar: Color,
-    pub body_size: f32,
+/// What a piece of the text is, for whoever draws it to pick colours and fonts by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Heading(u8),
+    Bold,
+    Italic,
+    /// Struck through; the line itself is in `Decor::strikes`.
+    Struck,
+    InlineCode,
+    /// A whole code block, fences included.
+    CodeBlock,
+    /// The language after a code block's opening fence.
+    CodeInfo,
+    Syntax(Syntax),
+    /// Quotes, finished tasks and HTML.
+    Muted,
+    /// Markdown markers that show.
+    Marker,
+    /// A list's `-` or number.
+    Bullet,
+    Number,
+    /// The raw `[ ]` of a task, ticked or not.
+    TaskMarker(bool),
+    Link,
+    /// A link to a note, and whether that exists.
+    WikiLink(bool),
+    /// A table that shows as markdown, and its header.
+    TableSource,
+    TableHead,
+    /// The text of a spoiler that isn't covered.
+    OpenSpoiler,
+}
+
+/// A styled piece of the text. Later ones go over earlier ones.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub range: Range<usize>,
+    pub look: Look,
+}
+
+/// A line through text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Strike {
+    pub range: Range<usize>,
+    /// It is a finished task's rather than `~~struck~~` text.
+    pub done: bool,
+}
+
+/// A block whose lines are drawn on a background (code) or beside a bar (a quote).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fill {
+    pub range: Range<usize>,
+    pub kind: FillKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillKind {
+    Code,
+    Quote,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,11 +121,11 @@ pub struct LinkHit {
 
 #[derive(Clone, Debug, Default)]
 pub struct Decor {
-    pub spans: Vec<Span>,
+    pub marks: Vec<Mark>,
     pub concealed: Vec<Range<usize>>,
     pub replaced: Vec<(Range<usize>, String)>,
-    pub fills: Vec<LineFill>,
-    pub strikes: Vec<(usize, usize, Option<Color>)>,
+    pub fills: Vec<Fill>,
+    pub strikes: Vec<Strike>,
     pub embeds: Vec<Embed>,
     pub links: Vec<LinkHit>,
     /// List item lines, whose wrapped lines hang under the item's text rather than its marker.
@@ -100,131 +149,6 @@ pub struct Spoiler {
     pub at: usize,
     /// What is between its markers.
     pub inner: Range<usize>,
-}
-
-/// The spoilers of a note that were clicked open. They stay open while the note is edited, and
-/// close when it is loaded again.
-#[derive(Debug, Default)]
-pub struct Opened {
-    /// The text `at` belongs to.
-    text: String,
-    /// Where the opening `||` of each one starts.
-    at: Vec<usize>,
-}
-
-impl Opened {
-    pub fn open(&mut self, at: usize, text: &str) {
-        self.follow(text);
-        self.text = text.to_owned();
-        self.at.push(at);
-    }
-
-    /// Covers the spoiler at `at` again.
-    pub fn close(&mut self, at: usize, text: &str) {
-        self.follow(text);
-        self.at.retain(|&o| o != at);
-    }
-
-    /// The opened spoilers in `text`, the note as it is now: moved along with what was typed
-    /// before them, and without those whose opening marker was changed.
-    pub fn follow(&mut self, text: &str) -> &[usize] {
-        if self.at.is_empty() || self.text == text {
-            return &self.at;
-        }
-        let (old, new) = (self.text.as_bytes(), text.as_bytes());
-        let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-        let room = old.len().min(new.len()) - same;
-        let ends = old.iter().rev().zip(new.iter().rev());
-        let tail = old.len() - ends.take(room).take_while(|(a, b)| a == b).count();
-        self.at.retain_mut(|at| {
-            if *at >= tail {
-                *at = *at + new.len() - old.len();
-                return true;
-            }
-            *at + 2 <= same
-        });
-        self.text = text.to_owned();
-        &self.at
-    }
-}
-
-/// A piece of the text as drawn, without what is hidden: a table's cell.
-#[derive(Clone, Debug, Default)]
-pub struct Drawn {
-    pub text: String,
-    pub spans: Vec<Span>,
-    pub strikes: Vec<(usize, usize, Option<Color>)>,
-    /// Where unchanged text comes from: its bytes in the note, and where they start in `text`.
-    pieces: Vec<(Range<usize>, usize)>,
-}
-
-impl Drawn {
-    /// `r` of `text`, styled with `spans`, which are for the whole note.
-    pub fn new(text: &str, r: Range<usize>, spans: &[Span], d: &Decor) -> Drawn {
-        let mut out = Drawn::default();
-        let concealed = d.concealed.iter().map(|c| (c, ""));
-        let replaced = d.replaced.iter().map(|(c, s)| (c, s.as_str()));
-        let mut edits: Vec<_> = concealed
-            .chain(replaced)
-            .filter(|(c, _)| c.start < r.end && r.start < c.end)
-            .collect();
-        edits.sort_by_key(|(c, _)| c.start);
-        let mut at = r.start;
-        for (c, s) in edits {
-            if c.start >= at {
-                out.push(text, at..c.start);
-                out.text.push_str(s);
-            }
-            at = at.max(c.end.min(r.end));
-        }
-        out.push(text, at..r.end);
-        for s in spans {
-            let (a, b) = (s.start as usize, s.end as usize);
-            if a < r.end && r.start < b {
-                let (a, b) = (out.shown_at(a), out.shown_at(b));
-                if a < b {
-                    let mut s = s.clone();
-                    (s.start, s.end) = (a as u32, b as u32);
-                    out.spans.push(s);
-                }
-            }
-        }
-        for &(a, b, color) in &d.strikes {
-            if a < r.end && r.start < b {
-                let (a, b) = (out.shown_at(a), out.shown_at(b));
-                if a < b {
-                    out.strikes.push((a, b, color));
-                }
-            }
-        }
-        out
-    }
-
-    fn push(&mut self, text: &str, r: Range<usize>) {
-        if !r.is_empty() {
-            let at = self.text.len();
-            self.text.push_str(&text[r.clone()]);
-            self.pieces.push((r, at));
-        }
-    }
-
-    /// Where byte `at` of the note is in `text`, or what follows it when it's hidden.
-    fn shown_at(&self, at: usize) -> usize {
-        self.pieces
-            .iter()
-            .find(|(src, _)| at <= src.end)
-            .map_or(self.text.len(), |(src, out)| {
-                out + at.saturating_sub(src.start)
-            })
-    }
-
-    /// The byte of the note drawn at byte `at` of `text`.
-    pub fn source_at(&self, at: usize) -> Option<usize> {
-        self.pieces
-            .iter()
-            .find(|(src, out)| *out <= at && at < out + src.len())
-            .map(|(src, out)| src.start + at - out)
-    }
 }
 
 /// A code block: its bytes (fences included, trailing newline not) and the code it holds.
@@ -296,28 +220,11 @@ pub fn heading_size(level: u8, body: f32) -> f32 {
     }
 }
 
-pub const MEDIA_EXTS: [&str; 12] = [
-    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "mp4", "mov", "webm", "m4v",
-];
 pub const VIDEO_EXTS: [&str; 4] = ["mp4", "mov", "webm", "m4v"];
 
 pub fn is_video(url: &str) -> bool {
     let ext = url.rsplit('.').next().unwrap_or("").to_lowercase();
     VIDEO_EXTS.contains(&ext.as_str())
-}
-
-/// Whether an image file may be an animation: a GIF, or a PNG or WebP that says so up front.
-pub fn is_animated(bytes: &[u8]) -> bool {
-    let find = |what: &[u8]| bytes.windows(4).position(|w| w == what);
-    if bytes.starts_with(b"\x89PNG") {
-        // An animated PNG has an `acTL` chunk before its pixels.
-        let pixels = find(b"IDAT").unwrap_or(bytes.len());
-        return bytes[..pixels].windows(4).any(|w| w == b"acTL");
-    }
-    if bytes.starts_with(b"RIFF") && bytes.get(8..16) == Some(b"WEBPVP8X") {
-        return bytes.get(20).is_some_and(|flags| flags & 0x02 != 0);
-    }
-    bytes.starts_with(b"GIF8")
 }
 
 struct Ctx<'a> {
@@ -326,7 +233,6 @@ struct Ctx<'a> {
     /// A byte on a line whose image markup shows anyway (its image's "show markdown" button).
     peek: Option<usize>,
     raw: bool,
-    st: &'a Style,
     /// The markup of every embedded image, in order.
     images: Vec<Range<usize>>,
     d: Decor,
@@ -403,6 +309,10 @@ impl Ctx<'_> {
         }
     }
 
+    fn mark(&mut self, range: Range<usize>, look: Look) {
+        self.d.marks.push(Mark { range, look });
+    }
+
     fn marker(&mut self, r: Range<usize>, hidden: bool) {
         if r.start >= r.end {
             return;
@@ -410,9 +320,7 @@ impl Ctx<'_> {
         if hidden && !self.raw {
             self.d.concealed.push(r);
         } else {
-            self.d
-                .spans
-                .push(Span::new(r.start, r.end).color(self.st.faint));
+            self.mark(r, Look::Marker);
         }
     }
 }
@@ -421,15 +329,12 @@ impl Ctx<'_> {
 /// focused, which hides every marker). `raw` keeps every character visible and only colours.
 /// `opened` has where the spoilers start that were clicked open.
 /// `resolves` says whether a wiki link target names an existing note.
-#[allow(clippy::too_many_arguments)]
 pub fn decorate(
     text: &str,
     sel: Option<(usize, usize)>,
     peek: Option<usize>,
     opened: &[usize],
     raw: bool,
-    st: &Style,
-    syntax: &SyntaxTheme,
     resolves: &dyn Fn(&str) -> bool,
 ) -> Decor {
     let mut cx = Ctx {
@@ -437,7 +342,6 @@ pub fn decorate(
         sel,
         peek,
         raw,
-        st,
         images: Vec::new(),
         d: Decor::default(),
     };
@@ -468,8 +372,8 @@ pub fn decorate(
         }
         match ev {
             Event::Start(Tag::Heading { level, .. }) => heading(&mut cx, r, level),
-            Event::Start(Tag::Emphasis) => inline_pair(&mut cx, r, 1, |s| s.italic()),
-            Event::Start(Tag::Strong) => inline_pair(&mut cx, r, 2, |s| s.bold()),
+            Event::Start(Tag::Emphasis) => inline_pair(&mut cx, r, 1, Look::Italic),
+            Event::Start(Tag::Strong) => inline_pair(&mut cx, r, 2, Look::Bold),
             Event::Start(Tag::Strikethrough) => {
                 let n = text[r.clone()]
                     .bytes()
@@ -477,19 +381,17 @@ pub fn decorate(
                     .count()
                     .clamp(1, 2);
                 if r.end >= r.start + 2 * n {
-                    cx.d.strikes.push((r.start + n, r.end - n, None));
+                    cx.d.strikes.push(Strike {
+                        range: r.start + n..r.end - n,
+                        done: false,
+                    });
                 }
-                inline_pair(&mut cx, r, n, |s| s.color(st.muted));
+                inline_pair(&mut cx, r, n, Look::Struck);
             }
             Event::Code(_) => {
                 code_ranges.push(r.clone());
                 let n = text[r.clone()].bytes().take_while(|&b| b == b'`').count();
-                cx.d.spans.push(
-                    Span::new(r.start, r.end)
-                        .mono()
-                        .bg(st.code_bg, 3.0)
-                        .size(st.body_size * 0.9),
-                );
+                cx.mark(r.clone(), Look::InlineCode);
                 let hidden = !cx.reveal(&r);
                 if r.end >= r.start + 2 * n {
                     cx.marker(r.start..r.start + n, hidden);
@@ -516,7 +418,7 @@ pub fn decorate(
                         range: r.start..end,
                         code,
                     });
-                    code_block_decor(&mut cx, r, lang, syntax);
+                    code_block_decor(&mut cx, r, lang);
                 }
             }
             Event::Text(t) if code_block.is_some() => {
@@ -548,17 +450,17 @@ pub fn decorate(
                     });
                     cx.d.replaced.push((r.clone(), BOX_ROOM.into()));
                 } else {
-                    let color = if checked { st.accent } else { st.muted };
-                    cx.d.spans
-                        .push(Span::new(r.start, r.end).mono().color(color));
+                    cx.mark(r.clone(), Look::TaskMarker(checked));
                 }
-                if checked && let Some(item) = item_stack.last() {
+                if checked && !item_stack.is_empty() {
                     let end = cx.line_end(r.end);
                     if r.end + 1 < end {
-                        cx.d.strikes.push((r.end + 1, end, Some(st.faint)));
-                        cx.d.spans.push(Span::new(r.end, end).color(st.muted));
+                        cx.d.strikes.push(Strike {
+                            range: r.end + 1..end,
+                            done: true,
+                        });
+                        cx.mark(r.end..end, Look::Muted);
                     }
-                    let _ = item;
                 }
             }
             Event::Start(Tag::Link { dest_url, .. }) => link(&mut cx, r, dest_url.to_string()),
@@ -583,21 +485,15 @@ pub fn decorate(
                     cx.d.tables.push(t);
                     continue;
                 }
-                cx.d.spans
-                    .push(Span::new(r.start, r.end).mono().size(st.body_size * 0.88));
+                cx.mark(r.clone(), Look::TableSource);
                 for (i, b) in text[r.clone()].bytes().enumerate() {
                     if b == b'|' {
-                        cx.d.spans
-                            .push(Span::new(r.start + i, r.start + i + 1).color(st.faint));
+                        cx.mark(r.start + i..r.start + i + 1, Look::Marker);
                     }
                 }
             }
-            Event::Start(Tag::TableHead) if !cx.in_table(r.start) => {
-                cx.d.spans.push(Span::new(r.start, r.end).bold())
-            }
-            Event::Html(_) | Event::InlineHtml(_) => {
-                cx.d.spans.push(Span::new(r.start, r.end).color(st.muted))
-            }
+            Event::Start(Tag::TableHead) if !cx.in_table(r.start) => cx.mark(r, Look::TableHead),
+            Event::Html(_) | Event::InlineHtml(_) => cx.mark(r, Look::Muted),
             _ => {}
         }
     }
@@ -610,7 +506,6 @@ pub fn decorate(
     cover_lines(&mut cx, &markers);
     bare_urls(&mut cx, &code_ranges);
     tables(&mut cx);
-    cover_strikes(&mut cx.d);
     let mut d = cx.d;
     d.concealed.sort_by_key(|r| r.start);
     d.replaced.sort_by_key(|(r, _)| r.start);
@@ -671,13 +566,7 @@ fn heading(cx: &mut Ctx, r: Range<usize>, level: HeadingLevel) {
         return;
     }
     let end = r.start + text.trim_end_matches(['\n', '\r']).len();
-    let size = if cx.raw { cx.st.body_size } else { heading_size(level, cx.st.body_size) };
-    cx.d.spans
-        .push(
-            Span::new(r.start, end)
-                .size(size)
-                .weight(if level <= 2 { 680.0 } else { 640.0 }),
-        );
+    cx.mark(r.start..end, Look::Heading(level));
     let hashes = text.bytes().take_while(|&b| b == b'#').count();
     if hashes > 0 {
         let spaces = text[hashes..]
@@ -689,32 +578,25 @@ fn heading(cx: &mut Ctx, r: Range<usize>, level: HeadingLevel) {
     }
 }
 
-fn inline_pair(cx: &mut Ctx, r: Range<usize>, n: usize, style: impl Fn(Span) -> Span) {
+fn inline_pair(cx: &mut Ctx, r: Range<usize>, n: usize, look: Look) {
     if r.end < r.start + 2 * n {
         return;
     }
-    cx.d.spans.push(style(Span::new(r.start, r.end)));
+    cx.mark(r.clone(), look);
     let hidden = !cx.reveal(&r);
     cx.marker(r.start..r.start + n, hidden);
     cx.marker(r.end - n..r.end, hidden);
 }
 
-fn code_block_decor(cx: &mut Ctx, r: Range<usize>, lang: Option<String>, syntax: &SyntaxTheme) {
-    let st = *cx.st;
+fn code_block_decor(cx: &mut Ctx, r: Range<usize>, lang: Option<String>) {
     let text = cx.text;
     let block = &text[r.clone()];
     let block_end = r.start + block.trim_end_matches(['\n', '\r']).len();
-    cx.d.fills.push(
-        LineFill::new(r.start, block_end.max(r.start + 1))
-            .bg(st.code_bg)
-            .radius(6.0)
-            .outset(8.0, 3.0),
-    );
-    cx.d.spans.push(
-        Span::new(r.start, block_end)
-            .mono()
-            .size(st.body_size * 0.88),
-    );
+    cx.d.fills.push(Fill {
+        range: r.start..block_end.max(r.start + 1),
+        kind: FillKind::Code,
+    });
+    cx.mark(r.start..block_end, Look::CodeBlock);
     let fenced = lang.is_some();
     let (content_start, content_end) = if fenced {
         let first_end = cx.line_end(r.start);
@@ -741,11 +623,7 @@ fn code_block_decor(cx: &mut Ctx, r: Range<usize>, lang: Option<String>, syntax:
         } else {
             cx.marker(r.start..r.start + ticks, hidden);
         }
-        cx.d.spans.push(
-            Span::new(r.start + ticks, first_end)
-                .color(st.faint)
-                .size(st.body_size * 0.78),
-        );
+        cx.mark(r.start + ticks..first_end, Look::CodeInfo);
         if closed {
             // The closing fence goes with its line, so the block ends at its last line of code.
             // Not in an empty block without a language: nothing would be left to draw it on.
@@ -765,20 +643,20 @@ fn code_block_decor(cx: &mut Ctx, r: Range<usize>, lang: Option<String>, syntax:
     if content_end > content_start {
         let code = &text[content_start..content_end];
         let lang = lang.filter(|l| !l.is_empty());
-        let ranges = Highlighter::builtin().highlight(lang.as_deref(), code);
-        cx.d.spans.extend(syntax.spans(&ranges, content_start));
+        for (t, kind) in highlight::highlight(lang.as_deref(), code) {
+            let range = content_start + t.start..content_start + t.end;
+            cx.mark(range, Look::Syntax(kind));
+        }
     }
 }
 
 fn quote(cx: &mut Ctx, r: Range<usize>) {
-    let st = *cx.st;
     let end = r.start + cx.text[r.clone()].trim_end_matches(['\n', '\r']).len();
-    cx.d.fills.push(
-        LineFill::new(r.start, end.max(r.start + 1))
-            .left_bar(3.0, st.quote_bar)
-            .outset(6.0, 1.0),
-    );
-    cx.d.spans.push(Span::new(r.start, end).color(st.muted));
+    cx.d.fills.push(Fill {
+        range: r.start..end.max(r.start + 1),
+        kind: FillKind::Quote,
+    });
+    cx.mark(r.start..end, Look::Muted);
     let mut at = r.start;
     while at < end {
         let le = cx.line_end(at);
@@ -814,11 +692,7 @@ fn list_item(cx: &mut Ctx, r: Range<usize>) {
     let hidden = !cx.reveal_lines(&line);
     hang(cx, r.start, hidden && !cx.raw);
     if matches!(first, b'-' | b'*' | b'+') {
-        cx.d.spans.push(
-            Span::new(r.start, r.start + 1)
-                .color(cx.st.accent)
-                .weight(700.0),
-        );
+        cx.mark(r.start..r.start + 1, Look::Bullet);
         let rest = &text[1..];
         let is_task = rest.len() >= 4
             && rest.as_bytes()[0] == b' '
@@ -836,8 +710,7 @@ fn list_item(cx: &mut Ctx, r: Range<usize>) {
     } else {
         let digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
         if digits > 0 && matches!(b.get(digits), Some(b'.') | Some(b')')) {
-            cx.d.spans
-                .push(Span::new(r.start, r.start + digits + 1).color(cx.st.muted));
+            cx.mark(r.start..r.start + digits + 1, Look::Number);
         }
     }
 }
@@ -906,15 +779,10 @@ fn hang(cx: &mut Ctx, at: usize, shown: bool) {
 }
 
 fn link(cx: &mut Ctx, r: Range<usize>, url: String) {
-    let st = *cx.st;
     let src = &cx.text[r.clone()];
     if src.starts_with('<') {
         // Autolink `<https://…>`.
-        cx.d.spans.push(
-            Span::new(r.start, r.end)
-                .color(st.accent)
-                .underline(st.accent.alpha(0.4)),
-        );
+        cx.mark(r.clone(), Look::Link);
         let hidden = !cx.reveal(&r);
         cx.marker(r.start..r.start + 1, hidden);
         cx.marker(r.end - 1..r.end, hidden);
@@ -923,11 +791,7 @@ fn link(cx: &mut Ctx, r: Range<usize>, url: String) {
             return;
         };
         let text_range = r.start + 1..r.start + close;
-        cx.d.spans.push(
-            Span::new(text_range.start, text_range.end)
-                .color(st.accent)
-                .underline(st.accent.alpha(0.4)),
-        );
+        cx.mark(text_range, Look::Link);
         let hidden = !cx.reveal(&r);
         cx.marker(r.start..r.start + 1, hidden);
         cx.marker(r.start + close..r.end, hidden);
@@ -976,8 +840,7 @@ fn image(cx: &mut Ctx, r: Range<usize>, url: String) {
     if hidden && !cx.raw {
         cx.hide(r.clone());
     } else {
-        cx.d.spans
-            .push(Span::new(r.start, r.end).color(cx.st.faint));
+        cx.mark(r.clone(), Look::Marker);
     }
     let (url, width) = links::split_width(&url);
     let url = url.to_owned();
@@ -1022,10 +885,8 @@ fn cover_lines(cx: &mut Ctx, markers: &[usize]) {
 }
 
 fn wiki(cx: &mut Ctx, code: &[Range<usize>], resolves: &dyn Fn(&str) -> bool) {
-    let st = *cx.st;
     for l in links::wiki_links_with(cx.text, code) {
-        let ok = resolves(&l.target);
-        let color = if ok { st.accent } else { st.muted };
+        let look = Look::WikiLink(resolves(&l.target));
         let start = l.range.start + usize::from(l.embed);
         let inner = start + 2..l.range.end - 2;
         let hidden = !cx.reveal(&l.range);
@@ -1034,17 +895,9 @@ fn wiki(cx: &mut Ctx, code: &[Range<usize>], resolves: &dyn Fn(&str) -> bool) {
         if let Some(pipe) = cx.text[inner.clone()].find('|') {
             // `[[target|alias]]` shows only the alias.
             cx.marker(inner.start..inner.start + pipe + 1, hidden);
-            cx.d.spans.push(
-                Span::new(inner.start + pipe + 1, inner.end)
-                    .color(color)
-                    .underline(color.alpha(0.35)),
-            );
+            cx.mark(inner.start + pipe + 1..inner.end, look);
         } else {
-            cx.d.spans.push(
-                Span::new(inner.start, inner.end)
-                    .color(color)
-                    .underline(color.alpha(0.35)),
-            );
+            cx.mark(inner, look);
         }
         cx.d.links.push(LinkHit {
             range: l.range.clone(),
@@ -1140,29 +993,16 @@ fn spoilers(cx: &mut Ctx, skip: &[Range<usize>], blocks: &[usize], opened: &[usi
         }
         if !covered {
             // Tinted, to tell it was one. Below everything else.
-            let tint = Span::new(inner.start, inner.end).bg(cx.st.code_bg, 2.0);
-            cx.d.spans.insert(0, tint);
+            let tint = Mark {
+                range: inner.clone(),
+                look: Look::OpenSpoiler,
+            };
+            cx.d.marks.insert(0, tint);
             continue;
         }
         cx.d.covered.push(spoiler);
     }
     markers
-}
-
-/// Takes the lines through struck text out of the covered spoilers.
-fn cover_strikes(d: &mut Decor) {
-    for c in &d.covered {
-        d.strikes = std::mem::take(&mut d.strikes)
-            .into_iter()
-            .flat_map(|(a, b, color)| {
-                [
-                    (a, b.min(c.inner.start), color),
-                    (a.max(c.inner.end), b, color),
-                ]
-            })
-            .filter(|(a, b, _)| a < b)
-            .collect();
-    }
 }
 
 /// `https://…` written bare in text.
@@ -1195,11 +1035,7 @@ fn bare_urls(cx: &mut Ctx, code: &[Range<usize>]) {
         let len = rest[..len].find("||").unwrap_or(len);
         let url = rest[..len].trim_end_matches(['.', ',', ';', ':', '!', '?', '"', '\'']);
         let end = start + url.len();
-        cx.d.spans.push(
-            Span::new(start, end)
-                .color(cx.st.accent)
-                .underline(cx.st.accent.alpha(0.4)),
-        );
+        cx.mark(start..end, Look::Link);
         let rendered = !cx.raw && !cx.reveal(&(start..end));
         cx.d.links.push(LinkHit {
             range: start..end,
@@ -1213,17 +1049,6 @@ fn bare_urls(cx: &mut Ctx, code: &[Range<usize>]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn st() -> Style {
-        Style {
-            muted: Color::BLACK,
-            faint: Color::BLACK,
-            accent: Color::BLACK,
-            code_bg: Color::BLACK,
-            quote_bar: Color::BLACK,
-            body_size: 15.0,
-        }
-    }
 
     fn concealed_text(text: &str, d: &Decor) -> String {
         let mut out = String::new();
@@ -1239,36 +1064,13 @@ mod tests {
     }
 
     fn deco(text: &str, sel: Option<(usize, usize)>) -> Decor {
-        let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
-        decorate(text, sel, None, &[], false, &st(), &syntax, &|t| {
-            t == "Known"
-        })
-    }
-
-    #[test]
-    fn tables_show_their_cells() {
-        let text = "| *a* | b |\n|---|---|\n| [[Known\\|x]] | 1<br>2 \\| 3 |\n\nend";
-        let d = deco(text, None);
-        let t = &d.tables[0];
-        let cell = |r: usize, c: usize| Drawn::new(text, t.rows[r][c].clone(), &d.spans, &d);
-        assert_eq!(cell(0, 0).text, "a");
-        assert!(cell(0, 0).spans.iter().any(|s| s.italic && s.end == 1));
-        assert_eq!(cell(1, 0).text, "x");
-        assert_eq!(cell(1, 1).text, "1\n2 | 3");
-        assert_eq!(cell(1, 1).source_at(2), text.find("2 "));
-        assert_eq!(d.links[0].kind, LinkKind::Wiki("Known".into()));
-        // While the caret is in it, it's markdown; a selection over it doesn't change it.
-        assert!(deco(text, Some((3, 3))).tables.is_empty());
-        let all = deco(text, Some((0, text.len())));
-        assert_eq!(all.tables.len(), 1);
-        assert_eq!(all.concealed, d.concealed);
+        decorate(text, sel, None, &[], false, &|t| t == "Known")
     }
 
     #[test]
     fn spoilers_are_covered_until_opened() {
-        let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
         let covered = |text: &str, sel, opened: &[usize]| {
-            let d = decorate(text, sel, None, opened, false, &st(), &syntax, &|_| true);
+            let d = decorate(text, sel, None, opened, false, &|_| true);
             let inner = d.covered.iter().map(|c| text[c.inner.clone()].to_owned());
             (inner.collect::<Vec<_>>(), concealed_text(text, &d))
         };
@@ -1302,9 +1104,8 @@ mod tests {
         ] {
             assert!(covered(text, None, &[]).0.is_empty(), "{text:?}");
         }
-        // The lines through struck text and the ends of URLs stop at the cover.
-        let d = deco("~~x ||y|| z~~ ||https://a.b||", None);
-        assert_eq!(d.strikes, [(2, 6, None), (7, 11, None)]);
+        // URLs end where their spoiler does.
+        let d = deco("||https://a.b||", None);
         assert_eq!(d.links[0].kind, LinkKind::Url("https://a.b".into()));
     }
 
@@ -1329,20 +1130,6 @@ mod tests {
     }
 
     #[test]
-    fn opened_spoilers_move_with_the_text() {
-        let mut o = Opened::default();
-        o.open(2, "a ||b|| ||c||");
-        o.open(8, "a ||b|| ||c||");
-        assert_eq!(o.follow("a ||bbb|| ||c||"), [2, 10]);
-        assert_eq!(o.follow("xa ||bbb|| ||c||"), [3, 11]);
-        o.close(11, "xa ||bbb|| ||c||");
-        assert_eq!(o.follow("xa ||bbb|| ||c||"), [3]);
-        o.open(11, "xa ||bbb|| ||c||");
-        assert_eq!(o.follow("xa |bbb|| ||c||"), [10]);
-        assert_eq!(o.follow(""), [0; 0]);
-    }
-
-    #[test]
     fn only_hash_lines_are_headings() {
         for text in [
             "foo\n-\n",
@@ -1353,13 +1140,13 @@ mod tests {
         ] {
             let d = deco(text, None);
             assert!(
-                d.spans.is_empty() && d.concealed.is_empty(),
+                d.marks.is_empty() && d.concealed.is_empty(),
                 "{text:?} was styled: {:?}",
-                d.spans
+                d.marks
             );
         }
         let d = deco("# foo\n", None);
-        assert!(!d.spans.is_empty());
+        assert!(!d.marks.is_empty());
         assert_eq!(concealed_text("# foo\n", &d), "foo\n");
     }
 
@@ -1408,9 +1195,8 @@ mod tests {
     #[test]
     fn a_lone_image_covers_its_line_until_revealed() {
         let text = "Intro\n![cat](cat.png)\nSee ![dog](dog.png) here\n";
-        let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
         let cover = |sel, peek| {
-            let d = decorate(text, sel, peek, &[], false, &st(), &syntax, &|_| true);
+            let d = decorate(text, sel, peek, &[], false, &|_| true);
             d.embeds.iter().map(|e| e.cover).collect::<Vec<_>>()
         };
         // Alone on its line: covers it. Inside a paragraph: sits below.
@@ -1419,7 +1205,7 @@ mod tests {
         let cat = text.find("![cat").unwrap();
         assert_eq!(cover(Some((cat + 2, cat + 2)), None), [false, false]);
         assert_eq!(cover(None, Some(cat)), [false, false]);
-        let d = decorate(text, None, Some(cat), &[], false, &st(), &syntax, &|_| true);
+        let d = decorate(text, None, Some(cat), &[], false, &|_| true);
         assert_eq!(
             concealed_text(text, &d),
             "Intro\n![cat](cat.png)\nSee  here\n"
@@ -1508,13 +1294,17 @@ mod tests {
         let text = "- 30. Geburtstag\n- - x\n> 1. quoted\n";
         let d = deco(text, None);
         // Only the bullet is styled on its line, not `30.` or the second `-`.
-        assert!(!d.spans.iter().any(|s| s.start == 2 || s.start == 19));
+        assert!(
+            !d.marks
+                .iter()
+                .any(|m| m.range.start == 2 || m.range.start == 19)
+        );
         assert_eq!(
             d.hangs.iter().map(|h| h.line_start).collect::<Vec<_>>(),
             vec![0, 17]
         );
         // A numbered item after a quote marker is still one.
-        assert!(d.spans.iter().any(|s| s.start == 25 && s.end == 27));
+        assert!(d.marks.iter().any(|m| m.range == (25..27)));
     }
 
     #[test]
@@ -1594,21 +1384,8 @@ mod tests {
     #[test]
     fn raw_mode_hides_nothing() {
         let text = "# T **b** [[Known]]";
-        let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
-        let d = decorate(text, None, None, &[], true, &st(), &syntax, &|_| true);
+        let d = decorate(text, None, None, &[], true, &|_| true);
         assert!(d.concealed.is_empty() && d.replaced.is_empty() && d.embeds.is_empty());
-    }
-
-    #[test]
-    fn tells_animated_images() {
-        let png = |chunks: &[u8]| [&b"\x89PNG\r\n\x1a\n"[..], chunks].concat();
-        assert!(is_animated(&png(b"IHDR....acTL....IDAT")));
-        assert!(!is_animated(&png(b"IHDR....IDAT..acTL")));
-        let webp = |flags: u8| [&b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0"[..], &[flags, 0, 0, 0]].concat();
-        assert!(is_animated(&webp(0x12)));
-        assert!(!is_animated(&webp(0x10)));
-        assert!(is_animated(b"GIF89a"));
-        assert!(!is_animated(b"\xff\xd8\xff\xe0"));
     }
 
     #[test]

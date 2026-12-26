@@ -14,19 +14,15 @@ mod format;
 mod git;
 mod history;
 mod hotkeys;
-mod links;
 mod lists;
 mod live;
 mod nav;
-mod note;
-mod search;
-mod table;
 mod theme;
 mod trash;
 mod ui;
 mod update;
-mod workspace;
 
+use hako_lib::{links, note, search, table, workspace};
 use rune::{AppSpec, ImageCache, Key, KeyEvent, Tx, Waker};
 
 use crate::app::{App, Overlay};

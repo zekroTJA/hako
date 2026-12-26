@@ -1,3 +1,5 @@
 [toolchain]
 channel = "1.99.1"
 components = ["clippy", "rustfmt"]
+# For the search in the pages `hako-static` writes (`crates/hako-static/build.rs`).
+targets = ["wasm32-unknown-unknown"]

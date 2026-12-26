@@ -1,0 +1,21 @@
+[package]
+name = "hako-lib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What the Hako app and hako-static share: workspaces, search, markdown and colours."
+
+[features]
+default = ["markdown"]
+# Styling notes. Without it the crate has only what searching and the graph need.
+markdown = ["dep:pulldown-cmark", "dep:rune-highlights"]
+
+[dependencies]
+nucleo-matcher = "0.3"
+pulldown-cmark = { workspace = true, optional = true }
+rune-highlights = { workspace = true, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
