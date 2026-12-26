@@ -912,10 +912,11 @@ fn overlay(s: &App, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
 
 /// A maximized image over the darkened window, fitted to it. A click or Escape closes it.
 fn lightbox(s: &App, cx: &mut Cx<App>) -> Option<El> {
-    let p = s.lightbox.as_ref()?;
-    let Some(crate::app::Media::Image(img)) = s.media.get(p) else {
+    let l = s.lightbox.as_ref()?;
+    let Some(crate::app::Media::Image(img)) = s.media.get(&l.path) else {
         return None;
     };
+    let shown = l.full.as_ref().filter(|_| l.sharp).unwrap_or(img);
     let [vw, vh] = cx
         .layout_with("root", |r| [r[2], r[3]])
         .unwrap_or([1180.0, 760.0]);
@@ -940,7 +941,7 @@ fn lightbox(s: &App, cx: &mut Cx<App>) -> Option<El> {
                 el().key("lightbox-img")
                     .size(iw * scale, ih * scale)
                     .radius(6.0)
-                    .pixels(img.pixels())
+                    .pixels(shown.pixels())
                     .role("img")
                     .inert(),
             ),

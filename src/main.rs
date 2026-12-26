@@ -244,6 +244,12 @@ fn main() {
             full_size_content: false,
             ..rune::Chrome::DEFAULT
         })
+        // Keep the textures of images scrolled out of view: by default large ones are dropped at
+        // once, and blink when they come back, since they're uploaded again in the background.
+        .image_gpu_budget(Some(rune::GpuBudget {
+            resident: 192 * 1024 * 1024,
+            volatile: 192 * 1024 * 1024,
+        }))
         .color_scheme(scheme)
         .on_key_capture(on_key)
         .on_modifiers(on_mods)

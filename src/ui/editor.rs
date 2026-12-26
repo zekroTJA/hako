@@ -1437,7 +1437,7 @@ fn media_frame(
     if let Some(p) = image.clone() {
         bar = bar.child(
             btn("max", &icons::MAXIMIZE, "Maximize", false)
-                .on_press(move |s: &mut App, _: &mut Tx| s.lightbox = Some(p.clone())),
+                .on_press(move |s: &mut App, _: &mut Tx| s.open_lightbox(p.clone())),
         );
     }
     frame = frame.child(bar.absolute(8.0, 8.0));

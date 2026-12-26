@@ -236,6 +236,20 @@ pub fn is_video(url: &str) -> bool {
     VIDEO_EXTS.contains(&ext.as_str())
 }
 
+/// Whether an image file may be an animation: a GIF, or a PNG or WebP that says so up front.
+pub fn is_animated(bytes: &[u8]) -> bool {
+    let find = |what: &[u8]| bytes.windows(4).position(|w| w == what);
+    if bytes.starts_with(b"\x89PNG") {
+        // An animated PNG has an `acTL` chunk before its pixels.
+        let pixels = find(b"IDAT").unwrap_or(bytes.len());
+        return bytes[..pixels].windows(4).any(|w| w == b"acTL");
+    }
+    if bytes.starts_with(b"RIFF") && bytes.get(8..16) == Some(b"WEBPVP8X") {
+        return bytes.get(20).is_some_and(|flags| flags & 0x02 != 0);
+    }
+    bytes.starts_with(b"GIF8")
+}
+
 struct Ctx<'a> {
     text: &'a str,
     sel: Option<(usize, usize)>,
@@ -1246,6 +1260,18 @@ mod tests {
         let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
         let d = decorate(text, None, None, true, &st(), &syntax, &|_| true);
         assert!(d.concealed.is_empty() && d.replaced.is_empty() && d.embeds.is_empty());
+    }
+
+    #[test]
+    fn tells_animated_images() {
+        let png = |chunks: &[u8]| [&b"\x89PNG\r\n\x1a\n"[..], chunks].concat();
+        assert!(is_animated(&png(b"IHDR....acTL....IDAT")));
+        assert!(!is_animated(&png(b"IHDR....IDAT..acTL")));
+        let webp = |flags: u8| [&b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0"[..], &[flags, 0, 0, 0]].concat();
+        assert!(is_animated(&webp(0x12)));
+        assert!(!is_animated(&webp(0x10)));
+        assert!(is_animated(b"GIF89a"));
+        assert!(!is_animated(b"\xff\xd8\xff\xe0"));
     }
 
     #[test]

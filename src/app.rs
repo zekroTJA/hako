@@ -158,6 +158,33 @@ impl Editor {
     }
 }
 
+/// The widest an embedded image is decoded for the note, in pixels: the column at 2x.
+const MEDIA_MAX_WIDTH: f32 = crate::ui::editor::COLUMN * 2.0;
+
+/// An image shown maximized over the window.
+pub struct Lightbox {
+    pub path: PathBuf,
+    /// The image at its full size; the note's own copy may be reduced (`load_image`).
+    pub full: Option<Image>,
+    /// `full` is on the GPU. Until then the note's copy shows, so nothing blinks.
+    pub sharp: bool,
+}
+
+/// Decodes an image for the note, no larger than it can be shown there: the renderer drops large
+/// textures once they scroll out of view, and paints nothing while it uploads them again.
+/// `intrinsic_size` is still the file's own size.
+fn load_image(cache: &ImageCache, bytes: Vec<u8>) -> Image {
+    let wide = rune::probe_raster(&bytes, rune::ImageLimits::new())
+        .is_ok_and(|i| i.upright_size.unwrap_or(i.encoded_size)[0] as f32 > MEDIA_MAX_WIDTH);
+    // Resizing keeps only an animation's first frame.
+    if wide && !live::is_animated(&bytes) {
+        let size = [MEDIA_MAX_WIDTH, f32::MAX];
+        cache.load_resized(bytes, size, 1.0, rune::SurfaceFit::Fit)
+    } else {
+        cache.load(bytes)
+    }
+}
+
 pub enum Media {
     Image(Image),
     Video(Player),
@@ -342,7 +369,7 @@ pub struct App {
     pub main: Main,
     pub overlay: Overlay,
     /// An image shown maximized over the window.
-    pub lightbox: Option<PathBuf>,
+    pub lightbox: Option<Lightbox>,
     pub search: SearchUi,
     /// What was last searched for in a note's find bar.
     pub find_last: String,
@@ -978,6 +1005,13 @@ impl App {
             }
         }
         changed |= self.load_media();
+        if let Some(l) = &mut self.lightbox
+            && !l.sharp
+            && l.full.as_ref().is_some_and(Image::is_resident)
+        {
+            l.sharp = true;
+            changed = true;
+        }
         if self
             .media
             .values()
@@ -1226,6 +1260,22 @@ impl App {
         changed
     }
 
+    /// Shows an embedded image maximized.
+    pub fn open_lightbox(&mut self, path: PathBuf) {
+        let full = match (std::fs::read(&path), &self.images) {
+            (Ok(bytes), Some(cache)) => Some(cache.load(bytes)),
+            _ => None,
+        };
+        if let Some(img) = &full {
+            img.warm();
+        }
+        self.lightbox = Some(Lightbox {
+            path,
+            full,
+            sharp: false,
+        });
+    }
+
     /// Decodes media the open note (or the old version previewed) embeds that isn't loaded yet.
     fn load_media(&mut self) -> bool {
         let Some(e) = &self.editor else { return false };
@@ -1251,7 +1301,7 @@ impl App {
                 Media::Video(player)
             } else {
                 match (std::fs::read(&p), &self.images) {
-                    (Ok(bytes), Some(cache)) => Media::Image(cache.load(bytes)),
+                    (Ok(bytes), Some(cache)) => Media::Image(load_image(cache, bytes)),
                     _ => Media::Missing,
                 }
             };
@@ -1344,5 +1394,32 @@ impl App {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A blank 32-bit BMP.
+    fn bmp(w: u32, h: u32) -> Vec<u8> {
+        let len = 54 + w * h * 4;
+        let mut b = b"BM".to_vec();
+        for n in [len, 0, 54, 40, w, h, 1 | 32 << 16] {
+            b.extend(n.to_le_bytes());
+        }
+        b.resize(len as usize, 0);
+        b
+    }
+
+    #[test]
+    fn wide_images_are_reduced_but_keep_their_size() {
+        let cache = ImageCache::new(std::sync::Arc::new(|| {}));
+        let wide = load_image(&cache, bmp(2880, 400));
+        assert_eq!(wide.wait(), Ok([1440, 200]));
+        assert_eq!(wide.intrinsic_size(), Some([2880.0, 400.0]));
+        // The width decides: a tall image isn't made narrower than it can be shown.
+        let tall = load_image(&cache, bmp(1000, 3000));
+        assert_eq!(tall.wait(), Ok([1000, 3000]));
     }
 }
