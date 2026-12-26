@@ -89,12 +89,19 @@ pub fn moved_path(rel: &str, from: &str, to: &str) -> Option<String> {
 /// Copies directory `from` to `to`, which mustn't exist yet. Links to other directories are
 /// refused, since following them could copy anything.
 fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    copy_dir_without(from, to, to)
+}
+
+/// `copy_dir`, leaving out `skip`: a copy put inside its original mustn't be copied into itself.
+fn copy_dir_without(from: &Path, to: &Path, skip: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let (path, dest) = (entry.path(), to.join(entry.file_name()));
         if entry.file_type()?.is_dir() {
-            copy_dir(&path, &dest)?;
+            if path != skip {
+                copy_dir_without(&path, &dest, skip)?;
+            }
         } else if path.is_dir() {
             return Err(io::Error::other(format!(
                 "{} is a link to a folder",
@@ -105,6 +112,18 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// What a copy of `name` is called: `name copy`, then `name copy 2`, … A copy's copy counts on.
+fn copy_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = name
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .trim_end();
+    let base = base.strip_suffix(" copy").unwrap_or(name);
+    (1..)
+        .map(|n| if n == 1 { format!("{base} copy") } else { format!("{base} copy {n}") })
+        .find(|n| !taken(n))
+        .expect("endless")
 }
 
 /// Removes `dir` and the directories in it as far as they hold no files.
@@ -179,7 +198,20 @@ impl Workspace {
         self.by_path.clear();
         for (i, n) in self.notes.iter().enumerate() {
             self.by_path.insert(n.rel.clone(), i);
-            self.by_title.entry(n.title.to_lowercase()).or_insert(i);
+            // Of notes with the same title the oldest has it, so a copy doesn't take over the
+            // links to its original.
+            let age = |i: usize| {
+                let n = &self.notes[i];
+                (&n.meta.created, n.rel.len(), &n.rel)
+            };
+            self.by_title
+                .entry(n.title.to_lowercase())
+                .and_modify(|j| {
+                    if age(i) < age(*j) {
+                        *j = i;
+                    }
+                })
+                .or_insert(i);
         }
         let mut outgoing = vec![Vec::new(); self.notes.len()];
         let mut incoming = vec![Vec::new(); self.notes.len()];
@@ -436,19 +468,9 @@ impl Workspace {
         }
         fs::rename(self.path_of(&old.rel), self.path_of(&new_rel))?;
         let mut touched = self.rewrite_links_to(i, &old.rel, &new_rel, None)?;
-        // The note's own relative links now start from another folder.
-        let old_dir = old.folder().to_owned();
-        let own = links::rewrite_md_urls(&old.body, |u| {
-            if is_external(u) || u.starts_with('#') {
-                return None;
-            }
-            let target = normalize_rel(&join_rel(&old_dir, &links::decode_url(u)))?;
-            Some(relative_url(folder, &target)).filter(|n| n != u)
-        });
-        let body = own.unwrap_or(old.body.clone());
         let file = NoteFile {
             meta: old.meta.clone(),
-            body,
+            body: body_from_folder(&old, folder),
         };
         fs::write(self.path_of(&new_rel), file.serialize())?;
         self.notes[i] = entry_from(new_rel.clone(), file);
@@ -458,12 +480,154 @@ impl Workspace {
         Ok((self.index_of(&new_rel).expect("moved"), touched))
     }
 
+    /// Copies note `i` into `folder`. The copy keeps its title unless a note there has it.
+    pub fn copy_note(&mut self, i: usize, folder: &str) -> io::Result<usize> {
+        let n = &self.notes[i];
+        let file = NoteFile {
+            meta: n.meta.clone(),
+            body: body_from_folder(n, folder),
+        };
+        let title = self.copy_title(&n.title, folder);
+        self.add_copy(file, title, folder)
+    }
+
+    /// `copy_note` for a note of another workspace. Its files come along, as in `import_note`.
+    pub fn copy_note_from(&mut self, src: &Workspace, i: usize, folder: &str) -> io::Result<usize> {
+        let n = &src.notes[i];
+        let title = self.copy_title(&n.title, folder);
+        let file = self.imported(src, n, folder);
+        self.add_copy(file, title, folder)
+    }
+
+    fn copy_title(&self, title: &str, folder: &str) -> String {
+        let taken = |t: &str| {
+            let t = t.to_lowercase();
+            let here = |n: &&NoteEntry| n.folder() == folder;
+            self.notes
+                .iter()
+                .filter(here)
+                .any(|n| n.title.to_lowercase() == t)
+        };
+        if taken(title) { copy_name(title, taken) } else { title.to_owned() }
+    }
+
+    fn add_copy(&mut self, mut file: NoteFile, title: String, folder: &str) -> io::Result<usize> {
+        let rel = self.free_path(folder, &title, None);
+        file.meta.title = title;
+        file.meta.created = note::now_iso();
+        self.restore_note(&rel, &file.serialize())
+    }
+
+    /// Copies folder `from`, with everything in it, into `parent`, which may be inside of it. The
+    /// copy keeps its name unless something there has it. Links between the folder's notes lead
+    /// to their copies. Returns the copy's path; on failure nothing of it stays behind.
+    pub fn copy_folder(&mut self, from: &str, parent: &str) -> io::Result<String> {
+        let to = self.copy_folder_path(from, parent);
+        let titles = self.titles_in(from, &to);
+        let bodies: Vec<(String, Option<String>)> = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| {
+                let rel = moved_path(&n.rel, from, &to)?;
+                Some((rel, self.body_after_folder_move(i, from, &to)))
+            })
+            .collect();
+        let dst = self.path_of(&to);
+        let copied = copy_dir(&self.path_of(from), &dst).and_then(|()| {
+            self.rescan()?;
+            for (rel, body) in bodies {
+                if let (Some(i), Some(body)) = (self.index_of(&rel), body) {
+                    self.notes[i].body = body;
+                }
+            }
+            self.finish_copy(&to, &titles)
+        });
+        self.after_copy(copied, to)
+    }
+
+    /// `copy_folder` for a folder of another workspace.
+    pub fn copy_folder_from(
+        &mut self,
+        src: &Workspace,
+        from: &str,
+        parent: &str,
+    ) -> io::Result<String> {
+        let to = self.copy_folder_path(from, parent);
+        self.import_folder_as(src, from, &to)?;
+        let copied = self.finish_copy(&to, &src.titles_in(from, &to));
+        self.after_copy(copied, to)
+    }
+
+    fn after_copy(&mut self, copied: io::Result<()>, to: String) -> io::Result<String> {
+        if let Err(e) = copied {
+            let _ = fs::remove_dir_all(self.path_of(&to));
+            let _ = self.rescan();
+            return Err(e);
+        }
+        Ok(to)
+    }
+
+    fn copy_folder_path(&self, from: &str, parent: &str) -> String {
+        let name = from.rsplit('/').next().unwrap_or(from);
+        let taken = |n: &str| self.path_of(&join_rel(parent, n)).exists();
+        let name = if taken(name) { copy_name(name, taken) } else { name.to_owned() };
+        join_rel(parent, &name)
+    }
+
+    /// The titles (in lower case) that name a note in folder `from`, and the note's path once the
+    /// folder is `to`.
+    fn titles_in(&self, from: &str, to: &str) -> HashMap<String, String> {
+        self.by_title
+            .iter()
+            .filter_map(|(t, &i)| Some((t.clone(), moved_path(&self.notes[i].rel, from, to)?)))
+            .collect()
+    }
+
+    /// Writes the notes just copied to folder `to`. They count as new, and a link among them by a
+    /// title that another note has too (the original) names the copy's path instead.
+    fn finish_copy(&mut self, to: &str, titles: &HashMap<String, String>) -> io::Result<()> {
+        let now = note::now_iso();
+        let copies: Vec<usize> = (0..self.notes.len())
+            .filter(|&i| in_folder(&self.notes[i].rel, to))
+            .collect();
+        for &i in &copies {
+            self.notes[i].meta.created = now.clone();
+        }
+        self.reindex();
+        for i in copies {
+            let n = &self.notes[i];
+            let body = links::redirect_titles(&n.body, |t| {
+                let rel = titles.get(&t.trim().to_lowercase())?;
+                let other = self.resolve(t).is_none_or(|j| self.notes[j].rel != *rel);
+                other.then(|| rel.trim_end_matches(".md").to_owned())
+            });
+            let file = NoteFile {
+                meta: n.meta.clone(),
+                body: body.unwrap_or_else(|| n.body.clone()),
+            };
+            fs::write(self.path_of(&n.rel), file.serialize())?;
+            self.notes[i] = entry_from(n.rel.clone(), file);
+        }
+        self.reindex();
+        Ok(())
+    }
+
     /// Copies note `i` of another workspace `src` into `folder` here, under a free name when its
     /// file name is taken. Files its relative links point at (images, attachments) are copied
     /// into `.assets` and the links rewritten to them. Returns its index here; the caller
     /// deletes the original.
     pub fn import_note(&mut self, src: &Workspace, i: usize, folder: &str) -> io::Result<usize> {
         let n = &src.notes[i];
+        let file = self.imported(src, n, folder);
+        self.restore_note(
+            &join_rel(folder, &format!("{}.md", n.stem())),
+            &file.serialize(),
+        )
+    }
+
+    /// Note `n` of `src` as it goes into `folder` here, its files copied.
+    fn imported(&self, src: &Workspace, n: &NoteEntry, folder: &str) -> NoteFile {
         let body = links::rewrite_md_urls(&n.body, |u| {
             if is_external(u) || u.starts_with('#') {
                 return None;
@@ -478,14 +642,10 @@ impl Workspace {
             let copied = self.import_asset(&path).ok()?;
             Some(relative_url(folder, &copied))
         });
-        let file = NoteFile {
+        NoteFile {
             meta: n.meta.clone(),
             body: body.unwrap_or_else(|| n.body.clone()),
-        };
-        self.restore_note(
-            &join_rel(folder, &format!("{}.md", n.stem())),
-            &file.serialize(),
-        )
+        }
     }
 
     pub fn delete_note(&mut self, i: usize) -> io::Result<()> {
@@ -685,14 +845,17 @@ impl Workspace {
         parent: &str,
     ) -> io::Result<String> {
         let to = self.free_folder(parent, from.rsplit('/').next().unwrap_or(from));
-        let dst = self.path_of(&to);
-        let copied = copy_dir(&src.path_of(from), &dst)
-            .and_then(|()| self.adopt_imported_folder(src, from, &to));
-        if let Err(e) = copied {
-            let _ = fs::remove_dir_all(&dst);
-            return Err(e);
-        }
+        self.import_folder_as(src, from, &to)?;
         Ok(to)
+    }
+
+    fn import_folder_as(&mut self, src: &Workspace, from: &str, to: &str) -> io::Result<()> {
+        let dst = self.path_of(to);
+        copy_dir(&src.path_of(from), &dst)
+            .and_then(|()| self.adopt_imported_folder(src, from, to))
+            .inspect_err(|_| {
+                let _ = fs::remove_dir_all(&dst);
+            })
     }
 
     /// Fixes the links of the notes just copied to folder `to` and adds them to the index.
@@ -866,6 +1029,21 @@ pub fn relative_url(from_dir: &str, target: &str) -> String {
     parts.extend(to[common..].iter().map(|s| (*s).to_owned()));
     let url = parts.join("/");
     url.replace(' ', "%20")
+}
+
+/// Note `n`'s body for being in `folder`: its relative links start from there.
+fn body_from_folder(n: &NoteEntry, folder: &str) -> String {
+    if n.folder() == folder {
+        return n.body.clone();
+    }
+    links::rewrite_md_urls(&n.body, |u| {
+        if is_external(u) || u.starts_with('#') {
+            return None;
+        }
+        let target = normalize_rel(&join_rel(n.folder(), &links::decode_url(u)))?;
+        Some(relative_url(folder, &target)).filter(|n| n != u)
+    })
+    .unwrap_or_else(|| n.body.clone())
 }
 
 fn entry_from(rel: String, mut file: NoteFile) -> NoteEntry {
@@ -1172,6 +1350,95 @@ mod tests {
         // The picture stayed, so its folder is still listed.
         assert!(ws.root.join("a/pic.png").is_file());
         assert_eq!(ws.folders, ["a", "b"]);
+    }
+
+    #[test]
+    fn copies_notes() {
+        let (_d, mut ws) = ws();
+        let i = ws
+            .create_note("a", "Trip", "![](pic.png) [[Trip]]")
+            .unwrap();
+        ws.create_note("", "Out", "[[Trip]]").unwrap();
+        let rel = "a/trip.md";
+        let title = |ws: &Workspace, i: usize| (ws.notes[i].rel.clone(), ws.notes[i].title.clone());
+        let is = |r: &str, t: &str| (r.to_owned(), t.to_owned());
+        let j = ws.copy_note(i, "a").unwrap();
+        assert_eq!(title(&ws, j), is("a/trip-copy.md", "Trip copy"));
+        let k = ws.copy_note(j, "a").unwrap();
+        assert_eq!(title(&ws, k), is("a/trip-copy-2.md", "Trip copy 2"));
+        // Elsewhere it keeps its title, and the links to the original stay with it.
+        let k = ws.copy_note(ws.index_of(rel).unwrap(), "").unwrap();
+        assert_eq!(title(&ws, k), is("trip.md", "Trip"));
+        assert_eq!(ws.notes[k].body, "![](a/pic.png) [[Trip]]\n");
+        let (_e, mut other) = self::ws();
+        let i = ws.index_of(rel).unwrap();
+        for t in ["Trip", "Trip copy"] {
+            let j = other.copy_note_from(&ws, i, "b").unwrap();
+            assert_eq!(other.notes[j].title, t);
+        }
+        assert_eq!(copy_name("Chapter 3", |_| false), "Chapter 3 copy");
+    }
+
+    #[test]
+    fn the_oldest_note_has_the_title() {
+        let (_d, mut ws) = ws();
+        for (rel, created) in [("a.md", "2026-02-01"), ("b/a.md", "2026-01-01")] {
+            let text = format!("---\ntitle: Same\ncreated: {created}\n---\n");
+            ws.restore_note(rel, &text).unwrap();
+        }
+        assert_eq!(ws.notes[ws.resolve("same").unwrap()].rel, "b/a.md");
+    }
+
+    #[test]
+    fn copies_folders() {
+        let (_d, mut ws) = ws();
+        ws.create_note("a", "One", "![](pic.png) ![](../top.png) [[a/b/two]]")
+            .unwrap();
+        ws.create_note("a/b", "Two", "[[One]] [[one|x]] [[Out]]\n| [[One]] |")
+            .unwrap();
+        ws.create_note("", "Out", "[[One]]").unwrap();
+        fs::write(ws.root.join("a/pic.png"), b"png").unwrap();
+        let body = |ws: &Workspace, r: &str| ws.notes[ws.index_of(r).unwrap()].body.clone();
+        assert_eq!(ws.copy_folder("a", "").unwrap(), "a copy");
+        assert_eq!(
+            body(&ws, "a copy/one.md"),
+            "![](pic.png) ![](../top.png) [[a copy/b/two]]\n"
+        );
+        assert_eq!(
+            body(&ws, "a copy/b/two.md"),
+            "[[a copy/one|One]] [[a copy/one|x]] [[Out]]\n| [[a copy/one\\|One]] |\n"
+        );
+        assert_eq!(
+            body(&ws, "a/b/two.md"),
+            "[[One]] [[one|x]] [[Out]]\n| [[One]] |\n"
+        );
+        assert_eq!(ws.notes[ws.resolve("One").unwrap()].rel, "a/one.md");
+        assert!(ws.root.join("a copy/pic.png").is_file());
+        // Into itself, once and not endlessly.
+        assert_eq!(ws.copy_folder("a", "a/b").unwrap(), "a/b/a");
+        assert!(ws.index_of("a/b/a/b/two.md").is_some());
+        assert!(!ws.root.join("a/b/a/b/a").exists());
+        assert_eq!(
+            body(&ws, "a/b/a/one.md")
+                .matches("../../../top.png")
+                .count(),
+            1
+        );
+        // The index matches what's on disk.
+        let fresh = Workspace::open(&ws.root).unwrap();
+        assert_eq!(fresh.folders, ws.folders);
+        for (a, b) in fresh.notes.iter().zip(&ws.notes) {
+            assert_eq!((&a.rel, &a.body), (&b.rel, &b.body));
+        }
+        let (_e, mut other) = self::ws();
+        other.create_note("", "One", "").unwrap();
+        other.notes[0].meta.created = "2020".into();
+        assert_eq!(other.copy_folder_from(&ws, "a copy", "").unwrap(), "a copy");
+        assert_eq!(
+            other.copy_folder_from(&ws, "a copy", "").unwrap(),
+            "a copy 2"
+        );
+        assert!(other.index_of("a copy 2/b/two.md").is_some());
     }
 
     #[test]

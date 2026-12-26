@@ -335,6 +335,34 @@ pub fn rewrite_wiki_targets(src: &str, map: impl Fn(&str) -> Option<String>) -> 
     if edits.is_empty() { None } else { Some(apply_edits(src, edits)) }
 }
 
+/// Points wiki links at the target `map` returns, still showing the text they had.
+pub fn redirect_titles(src: &str, map: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut edits = Vec::new();
+    let links = wiki_links(src);
+    let ranges: Vec<_> = links.iter().map(|l| l.range.clone()).collect();
+    for l in links {
+        let Some(target) = map(&l.target) else {
+            continue;
+        };
+        if l.alias.is_none() && !l.embed {
+            let start = src[..l.range.start].rfind('\n').map_or(0, |i| i + 1);
+            let line = src[start..].lines().next().unwrap_or("");
+            // On a table's line, one with a pipe outside of links, it has to be escaped.
+            let table = line
+                .match_indices('|')
+                .any(|(i, _)| !in_ranges(&ranges, start + i));
+            let pipe = if table { "\\|" } else { "|" };
+            let end = l.range.end - 2;
+            let shown = &src[l.target_range.start..end];
+            edits.push((l.target_range.clone(), target));
+            edits.push((end..end, format!("{pipe}{shown}")));
+        } else {
+            edits.push((l.target_range, target));
+        }
+    }
+    if edits.is_empty() { None } else { Some(apply_edits(src, edits)) }
+}
+
 /// Rewrites markdown link and image urls `map` returns a new url for.
 pub fn rewrite_md_urls(src: &str, mut map: impl FnMut(&str) -> Option<String>) -> Option<String> {
     let edits: Vec<(Range<usize>, String)> = md_links(src)

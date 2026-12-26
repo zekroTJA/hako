@@ -697,8 +697,9 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
                     s.save_config();
                 })
                 .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.folder_menu(&f2, p, tx))
-                .on_key(move |s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
-                    delete_key(s, ev, crate::app::Confirm::DeleteFolder(f3.clone()))
+                .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+                    clipboard_key(s, ev, &f3, true, tx)
+                        || delete_key(s, ev, crate::app::Confirm::DeleteFolder(f3.clone()))
                 }),
         );
         if open {
@@ -749,8 +750,9 @@ fn tree_rows(s: &App, t: &Theme, mut list: El, folder: &str, depth: usize) -> El
                 )
                 .on_press(move |s: &mut App, tx: &mut Tx| s.open_note(&r1, tx))
                 .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| s.note_menu(&r2, p, tx))
-                .on_key(move |s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
-                    delete_key(s, ev, crate::app::Confirm::DeleteNote(r4.clone()))
+                .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+                    clipboard_key(s, ev, &r4, false, tx)
+                        || delete_key(s, ev, crate::app::Confirm::DeleteNote(r4.clone()))
                 }),
         );
     }
@@ -988,6 +990,21 @@ pub fn path_label(p: &Path) -> String {
         }
     }
     s
+}
+
+/// Copy and paste on a focused sidebar row, the note or folder `rel`.
+fn clipboard_key(s: &mut App, ev: &rune::KeyEvent, rel: &str, folder: bool, tx: &mut Tx) -> bool {
+    if !matches!(s.overlay, Overlay::None) {
+        return false;
+    }
+    if rune::Keybind::new("mod+c").matches_tx(ev, tx) {
+        s.copy_in_tree(rel, folder);
+    } else if rune::Keybind::new("mod+v").matches_tx(ev, tx) {
+        s.paste_in_tree(rel, folder, tx);
+    } else {
+        return false;
+    }
+    true
 }
 
 /// Backspace or Delete on a focused sidebar row (the editor doesn't have focus then) asks to

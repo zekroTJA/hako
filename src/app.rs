@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use rune::{Image, ImageCache, MediaSource, Player, TextEdit, Tx, Waker};
 
+use crate::actions::TreeDrag;
 use crate::config::{Config, WorkspaceSettings};
 use crate::find::Find;
 use crate::git::{self, Job, Outcome};
@@ -378,6 +379,8 @@ pub struct App {
     /// The line last copied or cut whole (nothing was selected): while it's still what the clipboard
     /// holds, it pastes above the caret's line.
     pub line_clip: Option<String>,
+    /// The note or folder last copied in the sidebar.
+    pub tree_clip: Option<TreeDrag>,
     /// In zen mode, the pointer is at the left edge or over the floating sidebar.
     pub zen_peek: bool,
     /// Errors met while opening workspaces at launch, shown once.
@@ -441,6 +444,7 @@ impl App {
             ctrl_held: false,
             zen: false,
             line_clip: None,
+            tree_clip: None,
             zen_peek: false,
             startup_errors: Vec::new(),
             started: false,
@@ -730,6 +734,9 @@ impl App {
                 let saved = &sp.ws.notes[i];
                 if e.rel != saved.rel {
                     sp.nav.rename(&e.rel, &saved.rel);
+                    if let Some(c) = &mut self.tree_clip {
+                        c.follow(&sp.ws.root, &e.rel, &saved.rel);
+                    }
                 }
                 e.rel = saved.rel.clone();
                 e.body_dirty = false;

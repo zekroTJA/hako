@@ -14,13 +14,25 @@ use crate::hotkeys::{Action, Hotkeys};
 use crate::live::{LinkKind, MEDIA_EXTS};
 use crate::workspace::{self, relative_url};
 
-/// The payload of a note or folder dragged in the sidebar: the root of its workspace and its path
-/// there.
-#[derive(Clone, Debug)]
+/// A note or folder dragged or copied in the sidebar: the root of its workspace and its path there.
+#[derive(Clone, Debug, PartialEq)]
 pub struct TreeDrag {
     pub space: PathBuf,
     pub rel: String,
     pub folder: bool,
+}
+
+impl TreeDrag {
+    /// Something in workspace `space` moved: keeps to it if this is it or was inside.
+    pub fn follow(&mut self, space: &Path, from: &str, to: &str) {
+        if self.space == space {
+            if self.rel == from {
+                self.rel = to.to_owned();
+            } else if let Some(rel) = workspace::moved_path(&self.rel, from, to) {
+                self.rel = rel;
+            }
+        }
+    }
 }
 
 /// Two different elements of `v`, both mutable.
@@ -409,12 +421,102 @@ impl App {
             Ok((i, _)) => {
                 let new_rel = self.spaces[ai].ws.notes[i].rel.clone();
                 self.spaces[ai].nav.rename(rel, &new_rel);
+                self.clip_moved(ai, rel, &new_rel);
                 if self.editor.as_ref().is_some_and(|e| e.rel == rel) {
                     self.open_note(&new_rel, tx);
                 }
                 self.schedule_commit(ai);
             }
             Err(e) => self.toast(format!("Couldn't move: {e}"), true),
+        }
+    }
+
+    fn clip_moved(&mut self, space: usize, from: &str, to: &str) {
+        if let Some(c) = &mut self.tree_clip {
+            c.follow(&self.spaces[space].ws.root, from, to);
+        }
+    }
+
+    /// Whether there's a copied note or folder to paste.
+    fn can_paste(&self) -> bool {
+        self.tree_clip.as_ref().is_some_and(|c| self.drag_valid(c))
+    }
+
+    /// The sidebar's note or folder `rel` of the active workspace.
+    fn tree_item(&self, rel: &str, folder: bool) -> Option<TreeDrag> {
+        Some(TreeDrag {
+            space: self.space()?.ws.root.clone(),
+            rel: rel.to_owned(),
+            folder,
+        })
+    }
+
+    pub fn copy_in_tree(&mut self, rel: &str, folder: bool) {
+        self.tree_clip = self.tree_item(rel, folder);
+    }
+
+    /// Pastes the copied note or folder onto one in the sidebar: into a folder, or beside a note.
+    /// Onto the copied folder itself, the copy goes beside it.
+    pub fn paste_in_tree(&mut self, rel: &str, folder: bool, tx: &mut Tx) {
+        let Some(clip) = self.tree_clip.clone() else {
+            return;
+        };
+        let itself = self.tree_item(rel, folder).as_ref() == Some(&clip);
+        let into = if folder && !itself { rel } else { workspace::parent_of(rel) };
+        self.copy_to(&clip, into, tx);
+    }
+
+    /// Puts a copy of a note or folder beside it.
+    pub fn duplicate(&mut self, rel: &str, folder: bool, tx: &mut Tx) {
+        if let Some(item) = self.tree_item(rel, folder) {
+            self.copy_to(&item, workspace::parent_of(rel), tx);
+        }
+    }
+
+    /// Copies a note or folder, of any open workspace, into `folder` of the active one. A copied
+    /// note opens; a folder shows in the sidebar.
+    fn copy_to(&mut self, item: &TreeDrag, folder: &str, tx: &mut Tx) {
+        // Saving may rename the open note.
+        let open = self.editor.as_ref().map(|e| e.rel.clone());
+        self.flush();
+        let mut item = item.clone();
+        if let (Some(sp), Some(old), Some(e)) = (self.space(), open, &self.editor) {
+            item.follow(&sp.ws.root, &old, &e.rel);
+        }
+        let (Some(to), Some(from)) = (self.active, self.space_index(&item.space)) else {
+            return;
+        };
+        if !self.drag_valid(&item) {
+            return self.toast("What you copied isn't there anymore", true);
+        }
+        let copied = if item.folder {
+            if from == to {
+                self.spaces[to].ws.copy_folder(&item.rel, folder)
+            } else {
+                let (src, dst) = pair_mut(&mut self.spaces, from, to);
+                dst.ws.copy_folder_from(&src.ws, &item.rel, folder)
+            }
+        } else {
+            let i = self.spaces[from].ws.index_of(&item.rel).expect("valid");
+            let copied = if from == to {
+                self.spaces[to].ws.copy_note(i, folder)
+            } else {
+                let (src, dst) = pair_mut(&mut self.spaces, from, to);
+                dst.ws.copy_note_from(&src.ws, i, folder)
+            };
+            copied.map(|i| self.spaces[to].ws.notes[i].rel.clone())
+        };
+        match copied {
+            Ok(rel) => {
+                self.schedule_commit(to);
+                if item.folder {
+                    self.reveal_folder(&rel, tx);
+                } else {
+                    self.close_preview();
+                    self.open_note(&rel, tx);
+                }
+            }
+            Err(e) => self.toast(format!("Couldn't copy: {e}"), true),
         }
     }
 
@@ -632,6 +734,7 @@ impl App {
             .into_iter()
             .map(|f| workspace::moved_path(&f, from, to).unwrap_or(f))
             .collect();
+        self.clip_moved(ai, from, to);
         self.schedule_commit(ai);
         self.save_config();
         let Some(open) = self.editor.as_ref().map(|e| e.rel.clone()) else {
@@ -691,6 +794,9 @@ impl App {
         }
         let menu = PopupMenu::new()
             .item(PopupItem::new("open", "Open"))
+            .item(PopupItem::new("duplicate", "Duplicate"))
+            .item(PopupItem::new("copy", "Copy"))
+            .item(PopupItem::new("paste", "Paste").enabled(self.can_paste()))
             .submenu("Move to", moves)
             .item(PopupItem::new("reveal", "Show in file manager"))
             .separator()
@@ -701,6 +807,9 @@ impl App {
             press,
             move |s: &mut App, picked, tx: &mut Tx| match picked {
                 Some("open") => s.open_note(&rel, tx),
+                Some("duplicate") => s.duplicate(&rel, false, tx),
+                Some("copy") => s.copy_in_tree(&rel, false),
+                Some("paste") => s.paste_in_tree(&rel, false, tx),
                 Some("reveal") => {
                     if let Some(sp) = s.space() {
                         let _ = tx.reveal_path(sp.ws.path_of(&rel));
@@ -720,12 +829,14 @@ impl App {
         }
         let menu = PopupMenu::new()
             .item(PopupItem::new("note", "New note"))
-            .item(PopupItem::new("folder", "New folder…"));
+            .item(PopupItem::new("folder", "New folder…"))
+            .item(PopupItem::new("paste", "Paste").enabled(self.can_paste()));
         tx.popup_menu(
             menu,
             press,
             |s: &mut App, picked, tx: &mut Tx| match picked {
                 Some("note") => s.new_note(Some(String::new()), tx),
+                Some("paste") => s.paste_in_tree("", true, tx),
                 Some("folder") => s.prompt(
                     PromptKind::NewFolder {
                         parent: String::new(),
@@ -743,6 +854,9 @@ impl App {
             .item(PopupItem::new("note", "New note here"))
             .item(PopupItem::new("folder", "New folder inside…"))
             .item(PopupItem::new("rename", "Rename…"))
+            .item(PopupItem::new("duplicate", "Duplicate"))
+            .item(PopupItem::new("copy", "Copy"))
+            .item(PopupItem::new("paste", "Paste").enabled(self.can_paste()))
             .item(PopupItem::new("reveal", "Show in file manager"))
             .separator()
             .item(PopupItem::new("delete", "Delete…"));
@@ -752,6 +866,9 @@ impl App {
             press,
             move |s: &mut App, picked, tx: &mut Tx| match picked {
                 Some("note") => s.new_note(Some(rel.clone()), tx),
+                Some("duplicate") => s.duplicate(&rel, true, tx),
+                Some("copy") => s.copy_in_tree(&rel, true),
+                Some("paste") => s.paste_in_tree(&rel, true, tx),
                 Some("folder") => s.prompt(
                     PromptKind::NewFolder {
                         parent: rel.clone(),
