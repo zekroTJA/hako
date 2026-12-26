@@ -33,7 +33,7 @@ fn field(
         .on_edit(move |s: &mut App| lens(s))
 }
 
-fn section(t: &Theme, title: &str) -> El {
+pub fn section(t: &Theme, title: &str) -> El {
     text(title.to_uppercase())
         .font(t.caps())
         .color(t.faint)
@@ -41,7 +41,7 @@ fn section(t: &Theme, title: &str) -> El {
         .mb(4.0)
 }
 
-fn setting(t: &Theme, title: &str, detail: &str, control: El) -> El {
+pub fn setting(t: &Theme, title: &str, detail: &str, control: El) -> El {
     row()
         .w_full()
         .py(8.0)
@@ -301,6 +301,7 @@ fn general(s: &App, t: &Theme) -> Vec<El> {
             workspace_dir(s, t),
         ),
     ];
+    out.extend(crate::ui::update::settings(s, t));
     out.extend(config_location(t));
     out
 }

@@ -71,6 +71,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `table` | tables: aligned, wrapping, and one in a quote (which stays markdown) |
 | `images` | images side by side: sharing a row, with a set width, wrapping, inside text |
 | `spoilers` | spoilers (text in double pipes): plain, styled, wrapping, in other blocks, and around images |
+| `update` | the "new version" notification (scenes never check for updates themselves) |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
@@ -143,6 +144,9 @@ Useful element keys:
 - `hotkey-<id>` (ids in `src/hotkeys.rs`, e.g. `hotkey-graph`) records a hotkey in the settings: `tap` it,
   then send a `key` event. `hotkey-reset-<id>` and `hotkeys-reset` show only once something is changed.
   Start from the `hotkeys` scene.
+- `update-notification` is the "new version" card, with `update-download`, `update-hide` and `update-disable` (start from
+  the `update` scene). On the General settings page, `update-check` asks GitHub (needs `--realtime`), `update-auto` is the
+  "Check on startup" switch, and `settings-download` shows once a newer version was found.
 - `settings-general`, `settings-hotkeys` and `settings-workspace-<n>` (the n-th open workspace, from 0) are the
   pages in the settings dialog's sidebar.
   Scroll a page with e.g. `{"t": 0.3, "type": "wheel", "x": 680, "y": 500, "dy": -400}`.

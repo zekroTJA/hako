@@ -68,6 +68,8 @@ pub struct Config {
     pub history_open: bool,
     /// The history preview shows what a version changed (a diff) instead of the version itself.
     pub history_diff: bool,
+    /// Look for a newer version when the app starts.
+    pub check_updates: bool,
     /// Every workspace known to the switcher, in order.
     pub workspaces: Vec<WorkspaceConfig>,
     /// Paths of workspaces open in the switcher at last quit; reopened on launch.
@@ -91,6 +93,7 @@ impl Default for Config {
             sidebar_width: 248.0,
             history_open: false,
             history_diff: false,
+            check_updates: true,
             workspaces: Vec::new(),
             open: Vec::new(),
             active: None,
@@ -311,6 +314,7 @@ mod tests {
             serde_json::from_str(r#"{"theme":"dark","workspaces":[{"path":"C:/notes"}]}"#).unwrap();
         assert_eq!(c.theme, ThemeMode::Dark);
         assert!(c.auto_commit);
+        assert!(c.check_updates);
         assert!(c.workspaces[0].auto_sync);
         assert_eq!(parse_hex("#7c6cf0"), Some([0x7c, 0x6c, 0xf0]));
         assert_eq!(parse_hex("nope"), None);

@@ -15,6 +15,10 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "be5483d4f996ae894
 ] }
 # The window/taskbar icon type (`app_icon.rs`); the same crate rune uses, at the same rev.
 rune-window = { git = "https://github.com/anomalyco/rune", rev = "be5483d4f996ae89454e2f06410dffff49380879" }
+# HTTPS through the system's TLS, for the update check (`update.rs`).
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "be5483d4f996ae89454e2f06410dffff49380879", default-features = false, features = [
+    "net",
+] }
 nucleo-matcher = "0.3"
 pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }

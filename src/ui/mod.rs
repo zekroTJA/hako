@@ -10,6 +10,7 @@ pub mod icons;
 pub mod lightbox;
 pub mod search;
 pub mod table;
+pub mod update;
 
 use std::path::Path;
 
@@ -71,6 +72,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             root = root
                 .child(sidebar_edge(s, &t, side_w, window).absolute(RAIL_W + side_w - 4.0, 0.0));
         }
+    }
+    if let Some(n) = update::notification(s, &t) {
+        root = root.child(n);
     }
     if let Some(o) = overlay(s, &t, cx) {
         root = root.child(o);

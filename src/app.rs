@@ -385,6 +385,7 @@ pub struct App {
     media_ready: usize,
     pub waker: Option<Waker>,
     pub toast: Option<Toast>,
+    pub updates: crate::update::Updates,
     pub clock: f64,
     pub drop_hover: bool,
     /// The folder a note dragged in the sidebar would land in ("" is the top
@@ -462,6 +463,7 @@ impl App {
             media_ready: 0,
             waker: None,
             toast: None,
+            updates: crate::update::Updates::default(),
             clock: 0.0,
             drop_hover: false,
             tree_drop: None,
@@ -908,9 +910,14 @@ impl App {
                 self.toast(err, true);
                 changed = true;
             }
+            // Demo scenes stay offline.
+            if self.persist && self.cfg.check_updates {
+                self.check_updates(true);
+            }
         }
         changed |= self.drain_git(tx);
         changed |= self.poll_history();
+        changed |= self.poll_updates();
         changed |= self.load_space_icons();
         changed |= self.purge_trash(clock, tx);
         // Debounced saves.

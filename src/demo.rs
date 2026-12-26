@@ -119,6 +119,16 @@ pub const SCENES: &[Scene] = &[
         }
         s.refresh_embeds();
     }),
+    ("update", |s| {
+        demo(s, false);
+        s.updates.found(
+            Ok(Some(crate::update::Release {
+                version: "99.0.0".into(),
+                url: "https://github.com/zekroTJA/hako/releases/latest".into(),
+            })),
+            true,
+        );
+    }),
     ("history", history),
 ];
 

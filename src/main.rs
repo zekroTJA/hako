@@ -24,6 +24,7 @@ mod table;
 mod theme;
 mod trash;
 mod ui;
+mod update;
 mod workspace;
 
 use rune::{AppSpec, ImageCache, Key, KeyEvent, Tx, Waker};
