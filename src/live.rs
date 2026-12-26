@@ -43,9 +43,11 @@ pub struct Embed {
     /// A byte offset on the line the widget sits under.
     pub at: usize,
     pub widget: Widget,
-    /// The widget covers its line (the markup is hidden and nothing else is on the line) rather
-    /// than sitting below it.
+    /// The widget covers its line (the markup is hidden and nothing but images is on the line)
+    /// rather than sitting below it.
     pub cover: bool,
+    /// Where its line starts: the images on one line are drawn side by side.
+    pub line: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -257,6 +259,8 @@ struct Ctx<'a> {
     peek: Option<usize>,
     raw: bool,
     st: &'a Style,
+    /// The markup of every embedded image, in order.
+    images: Vec<Range<usize>>,
     d: Decor,
 }
 
@@ -363,6 +367,7 @@ pub fn decorate(
         peek,
         raw,
         st,
+        images: Vec::new(),
         d: Decor::default(),
     };
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
@@ -484,6 +489,7 @@ pub fn decorate(
                         at: r.start,
                         widget: Widget::Rule,
                         cover: false,
+                        line: cx.line_start(r.start),
                     });
                 }
             }
@@ -511,6 +517,7 @@ pub fn decorate(
         }
     }
     code_ranges.sort_by_key(|r| r.start);
+    cover_lines(&mut cx);
     wiki(&mut cx, &code_ranges, resolves);
     bare_urls(&mut cx, &code_ranges);
     tables(&mut cx);
@@ -885,14 +892,33 @@ fn image(cx: &mut Ctx, r: Range<usize>, url: String) {
     let (url, width) = links::split_width(&url);
     let url = url.to_owned();
     if !cx.raw && !links::is_external(&url) {
-        // An image alone on its line takes the line's place until the caret or its button asks
-        // for the markup; one inside a paragraph sits below its line.
-        let alone = cx.text[line.clone()].trim() == src.trim();
+        cx.images.push(r.clone());
         cx.d.embeds.push(Embed {
             at: r.start,
             widget: Widget::Media { url, alt, width },
-            cover: hidden && alone,
+            cover: hidden,
+            line: line.start,
         });
+    }
+}
+
+/// Images with nothing else on their line take the line's place until the caret or their button
+/// asks for the markup; ones inside a paragraph sit below its line.
+fn cover_lines(cx: &mut Ctx) {
+    for e in cx.d.embeds.iter_mut().filter(|e| e.cover) {
+        let mut at = e.line;
+        let mut blank = true;
+        for r in cx.images.iter().filter(|r| r.start >= e.line) {
+            // The rest of the line, or what's before the next image on it.
+            let gap = &cx.text[at..r.start.max(at)];
+            if gap.contains('\n') {
+                break;
+            }
+            blank &= gap.trim().is_empty();
+            at = at.max(r.end);
+        }
+        let rest = cx.text[at..].lines().next().unwrap_or_default();
+        e.cover = blank && rest.trim().is_empty();
     }
 }
 
@@ -1106,6 +1132,25 @@ mod tests {
             concealed_text(text, &d),
             "Intro\n![cat](cat.png)\nSee  here\n"
         );
+    }
+
+    #[test]
+    fn images_on_one_line_cover_it_together() {
+        let text = "![a](a.png) ![b](b.png)\n![c](c.png)\n![d](d.png) and ![e](e.png)\n";
+        let row = |sel| {
+            let d = deco(text, sel);
+            d.embeds
+                .iter()
+                .map(|e| (e.line, e.cover))
+                .collect::<Vec<_>>()
+        };
+        let (c, d) = (text.find("![c").unwrap(), text.find("![d").unwrap());
+        assert_eq!(
+            row(None),
+            [(0, true), (0, true), (c, true), (d, false), (d, false)]
+        );
+        // The caret in one shows the markup of both.
+        assert_eq!(row(Some((2, 2)))[..3], [(0, false), (0, false), (c, true)]);
     }
 
     #[test]

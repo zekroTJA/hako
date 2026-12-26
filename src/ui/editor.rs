@@ -635,20 +635,8 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             for w in grids {
                 input = input.line_widget_auto(w.0, w.1);
             }
-            for (n, emb) in d.embeds.iter().enumerate() {
-                input = input.line_widget_auto(
-                    emb.at,
-                    embed_widget(
-                        s,
-                        e,
-                        t,
-                        emb,
-                        n,
-                        width.max(200.0),
-                        indent_of(&e.body.text, emb.at, cx),
-                        false,
-                    ),
-                );
+            for (at, w) in embed_widgets(s, e, t, &d, width, cx, false) {
+                input = input.line_widget_auto(at, w);
             }
         }
         return input;
@@ -800,18 +788,8 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         for b in &d.tasks {
             input = input.line_widget_auto(b.at, checkbox(t, b, cx, true));
         }
-        for (n, emb) in d.embeds.iter().enumerate() {
-            let w = embed_widget(
-                s,
-                e,
-                t,
-                emb,
-                n,
-                width.max(200.0),
-                indent_of(&e.body.text, emb.at, cx),
-                true,
-            );
-            input = input.line_widget_auto(emb.at, w);
+        for (at, w) in embed_widgets(s, e, t, &d, width, cx, true) {
+            input = input.line_widget_auto(at, w);
         }
         for (at, w) in grids {
             input = input.line_widget_auto(at, w);
@@ -1294,58 +1272,196 @@ fn hang_layouts(text: &str, d: &Decor, cx: &Cx<App>) -> Vec<rune::LineLayout> {
     out
 }
 
-/// The widget for an embed: a rule, or an image or video. `interactive` is off for a read-only
-/// old version, which has no buttons or resize corner.
-#[allow(clippy::too_many_arguments)]
-fn embed_widget(
+/// The widgets for the note's embeds, each with the byte it hangs from. `interactive` is off for
+/// a read-only old version, whose images have no buttons or resize corner.
+fn embed_widgets(
     s: &App,
     e: &Editor,
     t: &Theme,
-    emb: &live::Embed,
+    d: &Decor,
+    width: f32,
+    cx: &Cx<App>,
+    interactive: bool,
+) -> Vec<(usize, El)> {
+    let mut out = Vec::new();
+    let mut n = 0;
+    for line in d.embeds.chunk_by(|a, b| a.line == b.line) {
+        let at = line[0].at;
+        let el = if line[0].widget == Widget::Rule {
+            row()
+                .key(format!("embed-{n}"))
+                .w_full()
+                .h(22.0)
+                .items_center()
+                .child(el().w_full().h(1.0).fill(t.border.alpha(0.9)))
+        } else {
+            let indent = indent_of(&e.body.text, at, cx);
+            media_line(s, e, t, line, n, width.max(200.0), indent, interactive)
+        };
+        // Below all of its line, which may wrap, not just below the row its markup starts in.
+        let end = if line[0].cover {
+            at
+        } else {
+            let rest = &e.body.text[at..];
+            at + rest.find('\n').unwrap_or(rest.len())
+        };
+        out.push((end, el));
+        n += line.len();
+    }
+    out
+}
+
+/// The space between images side by side, and between their rows.
+const MEDIA_GAP: f32 = 8.0;
+/// Images side by side go on in another row rather than get lower than this.
+const MEDIA_MIN_H: f32 = 96.0;
+
+/// An image or video to lay out beside others.
+#[derive(Clone, Copy)]
+struct MediaSize {
+    w: f32,
+    h: f32,
+    /// Its width was asked for: it isn't made smaller to make room.
+    fixed: bool,
+}
+
+/// Lays out the images of a line in rows at most `width` wide: how many are in each row, and
+/// every one's width. The ones in a row get the same height, but no larger than they are.
+fn media_rows(items: &[MediaSize], width: f32) -> (Vec<usize>, Vec<f32>) {
+    let mut best = fill_rows(items, width, MEDIA_MIN_H);
+    if best.0.len() > 1 {
+        // The highest rows that aren't more of them, so the last one isn't left with a single
+        // huge image.
+        for step in 1..64 {
+            let next = fill_rows(items, width, MEDIA_MIN_H + 8.0 * step as f32);
+            if next.0.len() > best.0.len() {
+                break;
+            }
+            best = next;
+        }
+    }
+    best
+}
+
+/// `media_rows`, with as many in each row as fit without getting lower than `min_h`.
+fn fill_rows(items: &[MediaSize], width: f32, min_h: f32) -> (Vec<usize>, Vec<f32>) {
+    let (mut rows, mut widths) = (Vec::new(), Vec::new());
+    let mut from = 0;
+    while from < items.len() {
+        let mut n = 1;
+        let mut fitted = fit_row(&items[from..=from], width, min_h).0;
+        while from + n < items.len() {
+            let (next, fits) = fit_row(&items[from..=from + n], width, min_h);
+            if !fits {
+                break;
+            }
+            fitted = next;
+            n += 1;
+        }
+        rows.push(n);
+        widths.extend(fitted);
+        from += n;
+    }
+    (rows, widths)
+}
+
+/// The widths of `items` side by side, and whether they fit there without getting lower than `min_h`.
+fn fit_row(items: &[MediaSize], width: f32, min_h: f32) -> (Vec<f32>, bool) {
+    let mut widths: Vec<Option<f32>> = items
+        .iter()
+        .map(|m| m.fixed.then_some(m.w.min(width)))
+        .collect();
+    let gaps = MEDIA_GAP * (items.len() - 1) as f32;
+    loop {
+        let room = width - gaps - widths.iter().flatten().sum::<f32>();
+        let open = || items.iter().zip(&widths).filter(|(_, w)| w.is_none());
+        let ratios: f32 = open().map(|(m, _)| m.w / m.h).sum();
+        if ratios <= 0.0 {
+            // Half a point of slack, as widths in the markup are rounded.
+            return (widths.into_iter().flatten().collect(), room >= -0.5);
+        }
+        let h = room / ratios;
+        // Ones smaller than that keep their size, which leaves more room for the others.
+        if open().any(|(m, _)| m.h <= h) {
+            for (m, w) in items.iter().zip(&mut widths) {
+                if w.is_none() && m.h <= h {
+                    *w = Some(m.w);
+                }
+            }
+            continue;
+        }
+        let widths = items.iter().zip(widths);
+        let widths = widths.map(|(m, w)| w.unwrap_or((m.w / m.h * h).max(1.0)));
+        return (widths.collect(), h >= min_h);
+    }
+}
+
+/// The images and videos of one line, side by side. `n` is the first one's index in the note.
+#[allow(clippy::too_many_arguments)]
+fn media_line(
+    s: &App,
+    e: &Editor,
+    t: &Theme,
+    line: &[live::Embed],
     n: usize,
     width: f32,
     indent: f32,
     interactive: bool,
 ) -> El {
-    let key = format!("embed-{n}");
-    match &emb.widget {
-        Widget::Rule => row()
-            .key(key)
-            .w_full()
-            .h(22.0)
-            .items_center()
-            .child(el().w_full().h(1.0).fill(t.border.alpha(0.9))),
-        Widget::Media {
-            url,
-            alt,
-            width: asked,
-        } => {
-            let at = emb.at;
-            // Lined up with its indented markup, and no wider than what's left of the column.
-            let width = (width - indent).max(48.0);
+    // Lined up with its indented markup, and no wider than what's left of the column.
+    let width = (width - indent).max(48.0);
+    let media: Vec<_> = line
+        .iter()
+        .filter_map(|emb| {
+            let Widget::Media {
+                url,
+                alt,
+                width: asked,
+            } = &emb.widget
+            else {
+                return None;
+            };
             let path = e.embeds.get(url).cloned().flatten();
             let media = path.as_ref().and_then(|p| s.media.get(p));
             // Mid-resize, the width being dragged to; else the one the markup asks for.
             let asked = e
                 .resize
-                .filter(|r| r.0 == at)
+                .filter(|r| r.0 == emb.at)
                 .map(|r| r.1)
                 .or(asked.map(|w| w as f32));
-            let (child, w, h) = media_el(t, &key, url, alt, path.as_ref(), media, width, asked);
-            let mut child = child;
+            Some((emb.at, url, alt, path, media, asked))
+        })
+        .collect();
+    let sizes: Vec<_> = media
+        .iter()
+        .map(|(.., path, media, asked)| {
+            media_size(path.as_ref(), *media, width, *asked, line.len() == 1)
+        })
+        .collect();
+    let (rows, widths) = if let [one] = sizes[..] {
+        (vec![1], vec![one.w.min(width)])
+    } else {
+        media_rows(&sizes, width)
+    };
+    // Any of their buttons shows the line's markup, and hides it again.
+    let peeked = line.iter().any(|emb| e.peek == Some(emb.at));
+
+    let mut stack = col().gap(MEDIA_GAP);
+    let mut total = MEDIA_GAP * (rows.len() - 1) as f32;
+    let mut k = 0;
+    for count in rows {
+        let mut side = row().gap(MEDIA_GAP).items_start();
+        let mut height = 0.0f32;
+        for i in k..k + count {
+            let (at, url, alt, path, media, _) = &media[i];
+            let key = format!("embed-{}", n + i);
+            let (w, h) = (widths[i], sizes[i].h * widths[i] / sizes[i].w);
+            let mut child = media_el(t, &key, url, alt, path.as_ref(), *media, w, h);
             let image = matches!(media, Some(Media::Image(_)));
             let video = matches!(media, Some(Media::Video(_)));
             if interactive && (image || video) {
-                child = media_frame(
-                    e,
-                    &key,
-                    at,
-                    child,
-                    w,
-                    h,
-                    width,
-                    image.then(|| path.clone()).flatten(),
-                );
+                let file = path.clone().filter(|_| image);
+                child = media_frame(e, &key, *at, child, w, h, width, file, peeked);
             }
             if let Some(p) = path.clone().filter(|p| p.exists()) {
                 if image {
@@ -1357,31 +1473,38 @@ fn embed_widget(
                     media_menu(&p, video, press, tx)
                 });
             }
-            if emb.cover {
-                // Drawn over its (hidden, empty) markup line, so the image follows the text above
-                // without a gap: one line less is reserved below it, and it's pulled up by a line.
-                let line = t.body.line_height;
-                col()
-                    .key(key)
-                    .w_full()
-                    .h((h + 8.0 - line).max(1.0))
-                    .child(child.absolute(indent, -line))
-            } else {
-                col()
-                    .key(key)
-                    .w_full()
-                    .pl(indent)
-                    .pt(4.0)
-                    .pb(8.0)
-                    .child(child)
-            }
+            side = side.child(child);
+            height = height.max(h);
         }
+        stack = stack.child(side);
+        total += height;
+        k += count;
+    }
+    let key = format!("embed-{n}");
+    if line[0].cover {
+        // Drawn over its (hidden, empty) markup line, so the image follows the text above
+        // without a gap: one line less is reserved below it, and it's pulled up by a line.
+        let above = t.body.line_height;
+        col()
+            .key(key)
+            .w_full()
+            .h((total + 8.0 - above).max(1.0))
+            .child(stack.absolute(indent, -above))
+    } else {
+        col()
+            .key(key)
+            .w_full()
+            .pl(indent)
+            .pt(4.0)
+            .pb(8.0)
+            .child(stack)
     }
 }
 
 /// An image or video with its controls, shown while the pointer is on it: top left, a button
 /// that shows the markdown line above it and (for an image) one that maximizes it; bottom
-/// right, for an image, a corner that resizes it. `image` is the image's file.
+/// right, for an image, a corner that resizes it. `image` is the image's file, and `shown` whether
+/// the markdown line is.
 #[allow(clippy::too_many_arguments)]
 fn media_frame(
     e: &Editor,
@@ -1392,8 +1515,8 @@ fn media_frame(
     h: f32,
     column: f32,
     image: Option<PathBuf>,
+    shown: bool,
 ) -> El {
-    let shown = e.peek == Some(at);
     let resizing = e.resize.is_some_and(|r| r.0 == at);
     let controls = e.media_hover == Some(at) || shown || resizing;
     let mut frame = col()
@@ -1435,7 +1558,7 @@ fn media_frame(
         )
         .on_press(move |s: &mut App, _: &mut Tx| {
             if let Some(e) = &mut s.editor {
-                e.peek = if e.peek == Some(at) { None } else { Some(at) };
+                e.peek = if shown { None } else { Some(at) };
             }
         }),
     );
@@ -1509,8 +1632,36 @@ fn media_menu(path: &std::path::Path, video: bool, press: rune::PointerPress, tx
     );
 }
 
-/// An embed's image or video (or a placeholder), and its size. An image is `asked` points wide
-/// (else its own width), and never wider than the column.
+/// How large an embed is on its own. An image is `asked` points wide (else its own width), and
+/// never wider than the column. The note about a missing file is shorter when it's not `alone`.
+fn media_size(
+    path: Option<&PathBuf>,
+    media: Option<&Media>,
+    width: f32,
+    asked: Option<f32>,
+    alone: bool,
+) -> MediaSize {
+    let (w, h, fixed) = match media {
+        Some(Media::Image(img)) => {
+            let (iw, ih) = img
+                .intrinsic_size()
+                .map_or((width, width * 0.5), |[w, h]| (w.max(1.0), h.max(1.0)));
+            let w = asked.unwrap_or(iw).min(width).max(1.0);
+            (w, w * ih / iw, asked.is_some())
+        }
+        Some(Media::Video(_)) => {
+            let w = width.min(640.0);
+            (w, w * 9.0 / 16.0, false)
+        }
+        Some(Media::Missing) | None if path.is_none_or(|p| !p.exists()) => {
+            (if alone { width } else { width.min(240.0) }, 36.0, true)
+        }
+        _ => (width.min(320.0), 120.0, false),
+    };
+    MediaSize { w, h, fixed }
+}
+
+/// An embed's image or video (or a placeholder), `w` by `h` large.
 #[allow(clippy::too_many_arguments)]
 fn media_el(
     t: &Theme,
@@ -1519,35 +1670,23 @@ fn media_el(
     alt: &str,
     path: Option<&PathBuf>,
     media: Option<&Media>,
-    width: f32,
-    asked: Option<f32>,
-) -> (El, f32, f32) {
+    w: f32,
+    h: f32,
+) -> El {
     let alt = alt.to_owned();
     match media {
-        Some(Media::Image(img)) => {
-            let (iw, ih) = img
-                .intrinsic_size()
-                .map_or((width, width * 0.5), |[w, h]| (w.max(1.0), h.max(1.0)));
-            let w = asked.unwrap_or(iw).min(width).max(1.0);
-            let h = w * ih / iw;
-            (
-                el().key(format!("{key}-img"))
-                    .size(w, h)
-                    .radius(6.0)
-                    .pixels(img.pixels())
-                    .label(alt)
-                    .role("img"),
-                w,
-                h,
-            )
-        }
+        Some(Media::Image(img)) => el()
+            .key(format!("{key}-img"))
+            .size(w, h)
+            .radius(6.0)
+            .pixels(img.pixels())
+            .label(alt)
+            .role("img"),
         Some(Media::Video(player)) => {
-            let w = width.min(640.0);
             let playing = player.is_playing();
             let p = path.cloned();
-            let video = el()
-                .key(format!("{key}-video"))
-                .size(w, w * 9.0 / 16.0)
+            el().key(format!("{key}-video"))
+                .size(w, h)
                 .radius(8.0)
                 .fill(rune::Color::BLACK)
                 .clip_rounded(8.0)
@@ -1574,38 +1713,28 @@ fn media_el(
                                 if pl.is_playing() { pl.pause() } else { pl.play() }
                             }
                         }),
-                );
-            (video, w, w * 9.0 / 16.0)
+                )
         }
-        Some(Media::Missing) | None if path.is_none_or(|p| !p.exists()) => (
-            row()
-                .key(format!("{key}-missing"))
-                .w_full()
-                .h(36.0)
-                .px(12.0)
-                .gap(8.0)
-                .items_center()
-                .radius(8.0)
-                .border(1.0, t.border)
-                .child(icon(&icons::IMAGE, 15.0).color(t.faint))
-                .child(
-                    text(format!("Missing file: {url}"))
-                        .font(t.small())
-                        .color(t.faint)
-                        .truncate(),
-                ),
-            width,
-            36.0,
-        ),
-        _ => (
-            el().key(format!("{key}-loading"))
-                .w(width.min(320.0))
-                .h(120.0)
-                .radius(6.0)
-                .fill(t.code_bg),
-            width.min(320.0),
-            120.0,
-        ),
+        Some(Media::Missing) | None if path.is_none_or(|p| !p.exists()) => row()
+            .key(format!("{key}-missing"))
+            .size(w, h)
+            .px(12.0)
+            .gap(8.0)
+            .items_center()
+            .radius(8.0)
+            .border(1.0, t.border)
+            .child(icon(&icons::IMAGE, 15.0).color(t.faint))
+            .child(
+                text(format!("Missing file: {url}"))
+                    .font(t.small())
+                    .color(t.faint)
+                    .truncate(),
+            ),
+        _ => el()
+            .key(format!("{key}-loading"))
+            .size(w, h)
+            .radius(6.0)
+            .fill(t.code_bg),
     }
 }
 
@@ -1928,4 +2057,41 @@ fn link_spans(line: &str, t: &Theme) -> Vec<Span> {
         .into_iter()
         .map(|l| Span::new(l.range.start, l.range.end).color(t.accent))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn size(w: f32, h: f32) -> MediaSize {
+        MediaSize { w, h, fixed: false }
+    }
+
+    #[test]
+    fn images_share_a_row_at_one_height() {
+        // A square and one twice as wide: a third of the room, and two.
+        let (rows, w) = media_rows(&[size(1000.0, 1000.0), size(2000.0, 1000.0)], 608.0);
+        assert_eq!((rows, w), (vec![2], vec![200.0, 400.0]));
+        // A small one keeps its size, and the other gets the rest.
+        let (rows, w) = media_rows(&[size(100.0, 100.0), size(1000.0, 1000.0)], 608.0);
+        assert_eq!((rows, w), (vec![2], vec![100.0, 500.0]));
+        // Nothing is made larger to fill the row.
+        let (_, w) = media_rows(&[size(100.0, 100.0), size(150.0, 100.0)], 608.0);
+        assert_eq!(w, [100.0, 150.0]);
+    }
+
+    #[test]
+    fn images_wrap_when_a_row_is_full() {
+        let asked = |w: f32| MediaSize {
+            w,
+            h: w,
+            fixed: true,
+        };
+        // Widths that were asked for are kept, so these don't fit beside each other.
+        let (rows, w) = media_rows(&[asked(400.0), asked(300.0), size(900.0, 900.0)], 608.0);
+        assert_eq!((rows, w), (vec![1, 2], vec![400.0, 300.0, 300.0]));
+        // Eight squares would be 69 high; two rows of them are filled evenly.
+        let (rows, _) = media_rows(&[size(900.0, 900.0); 8], 608.0);
+        assert_eq!(rows, [4, 4]);
+    }
 }

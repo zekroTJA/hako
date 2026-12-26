@@ -95,8 +95,31 @@ pub const SCENES: &[Scene] = &[
             e.body = rune::TextEdit::new(TABLE);
         }
     }),
+    ("images", |s| {
+        demo(s, false);
+        for (name, w, h, color) in [
+            ("tall", 900, 1200, "#8f7ff5"),
+            ("wide", 1600, 900, "#4fb3a9"),
+            ("small", 120, 80, "#e0705a"),
+        ] {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="{w}" height="{h}" fill="{color}"/><circle cx="50%" cy="50%" r="30" fill="white"/></svg>"#
+            );
+            let _ = fs::write(dir("Personal").join(format!("{name}.svg")), svg);
+        }
+        if let Some(e) = &mut s.editor {
+            e.body = rune::TextEdit::new(IMAGES);
+        }
+        s.refresh_embeds();
+    }),
     ("history", history),
 ];
+
+/// Images side by side: sharing a row, with a small one, with a set width, wrapping, in text.
+const IMAGES: &str = "Two images\n![](tall.svg) ![](wide.svg)\nWith a small one\n\
+![](small.svg) ![](wide.svg)\nOne with a set width\n![](wide.svg|400) ![](tall.svg)\nMany\n\
+![](tall.svg)![](tall.svg)![](tall.svg)![](wide.svg)![](wide.svg)![](wide.svg)\n\
+In ![](small.svg) text ![](small.svg) and ![](gone.png) more\n![](small.svg)\nThe end\n";
 
 /// Code blocks with and without a language, below text, a blank line, a list item and a quote.
 const CODE: &str = "this is some text\n```\nthis is a code block\n```\nthis is some more text\n\n\

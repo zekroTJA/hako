@@ -69,6 +69,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `code` | code blocks with and without a language, in the dark theme |
 | `tasks` | checkboxes among other list items |
 | `table` | tables: aligned, wrapping, and one in a quote (which stays markdown) |
+| `images` | images side by side: sharing a row, with a set width, wrapping, inside text |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
@@ -130,7 +131,7 @@ Useful element keys:
   (row 0 is the header). `tap` selects a cell and a second `tap` edits it (`table-input`); wait half a second between
   the two unless a double click is meant. `table-add-row` and `table-add-col` show while the pointer is on the table
   (`move` there first), at the nearest gap.
-- `embed-<n>` is the note's n-th embed (images and `---` rules count). An image's buttons show
+- `embed-<n>` is the note's n-th embed (images and `---` rules count; images on one line are side by side in the first one's `embed-<n>`). An image's buttons show
   while the pointer is on it (`move` there first): `embed-<n>-markup` toggles its markdown line,
   `embed-<n>-max` opens the `lightbox` (so does a `double-click` on the image), and `embed-<n>-resize` is the corner to `drag`.
   In the lightbox, `lightbox-img` is the image: `tap` it to zoom in or back out, `drag` it to pan. Zoom with

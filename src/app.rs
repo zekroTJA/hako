@@ -376,6 +376,8 @@ pub struct App {
     pub trash: Vec<crate::trash::TrashItem>,
     pub images: Option<ImageCache>,
     pub media: HashMap<PathBuf, Media>,
+    /// How many images of `media` are decoded: the view is laid out again when more are.
+    media_ready: usize,
     pub waker: Option<Waker>,
     pub toast: Option<Toast>,
     pub clock: f64,
@@ -451,6 +453,7 @@ impl App {
             trash: Vec::new(),
             images: None,
             media: HashMap::new(),
+            media_ready: 0,
             waker: None,
             toast: None,
             clock: 0.0,
@@ -997,6 +1000,13 @@ impl App {
             }
         }
         changed |= self.load_media();
+        let ready = self
+            .media
+            .values()
+            .filter(|m| matches!(m, Media::Image(i) if i.is_ready()))
+            .count();
+        changed |= ready != self.media_ready;
+        self.media_ready = ready;
         if let Some(l) = &mut self.lightbox
             && !l.sharp
             && l.full.as_ref().is_some_and(Image::is_resident)
