@@ -6,6 +6,7 @@
 mod actions;
 mod app;
 mod app_icon;
+mod blur;
 mod config;
 mod demo;
 mod find;

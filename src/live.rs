@@ -48,6 +48,10 @@ pub struct Embed {
     pub cover: bool,
     /// Where its line starts: the images on one line are drawn side by side.
     pub line: usize,
+    /// The spoiler it is in.
+    pub spoiler: Option<Spoiler>,
+    /// That spoiler is covered: it shows blurred until clicked.
+    pub covered: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +88,64 @@ pub struct Decor {
     /// Tables drawn as grids. `concealed` holds only what's around and hidden inside their cells,
     /// so the cells' text can be searched.
     pub tables: Vec<Table>,
+    /// The text of the spoilers that are covered. Nothing in there may be drawn, so this goes over
+    /// everything else.
+    pub covered: Vec<Spoiler>,
+}
+
+/// A `||spoiler||`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spoiler {
+    /// The byte its opening `||` starts at.
+    pub at: usize,
+    /// What is between its markers.
+    pub inner: Range<usize>,
+}
+
+/// The spoilers of a note that were clicked open. They stay open while the note is edited, and
+/// close when it is loaded again.
+#[derive(Debug, Default)]
+pub struct Opened {
+    /// The text `at` belongs to.
+    text: String,
+    /// Where the opening `||` of each one starts.
+    at: Vec<usize>,
+}
+
+impl Opened {
+    pub fn open(&mut self, at: usize, text: &str) {
+        self.follow(text);
+        self.text = text.to_owned();
+        self.at.push(at);
+    }
+
+    /// Covers the spoiler at `at` again.
+    pub fn close(&mut self, at: usize, text: &str) {
+        self.follow(text);
+        self.at.retain(|&o| o != at);
+    }
+
+    /// The opened spoilers in `text`, the note as it is now: moved along with what was typed
+    /// before them, and without those whose opening marker was changed.
+    pub fn follow(&mut self, text: &str) -> &[usize] {
+        if self.at.is_empty() || self.text == text {
+            return &self.at;
+        }
+        let (old, new) = (self.text.as_bytes(), text.as_bytes());
+        let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let room = old.len().min(new.len()) - same;
+        let ends = old.iter().rev().zip(new.iter().rev());
+        let tail = old.len() - ends.take(room).take_while(|(a, b)| a == b).count();
+        self.at.retain_mut(|at| {
+            if *at >= tail {
+                *at = *at + new.len() - old.len();
+                return true;
+            }
+            *at + 2 <= same
+        });
+        self.text = text.to_owned();
+        &self.at
+    }
 }
 
 /// A piece of the text as drawn, without what is hidden: a table's cell.
@@ -208,6 +270,12 @@ impl Decor {
         self.links
             .iter()
             .any(|l| l.kind == LinkKind::Task && l.rendered && l.range.contains(&at))
+    }
+
+    /// The covered spoiler whose text byte `at` is in.
+    pub fn covered_at(&self, at: usize) -> Option<usize> {
+        let hit = self.covered.iter().find(|c| c.inner.contains(&at));
+        hit.map(|c| c.at)
     }
 
     /// The link or task marker at byte `at`.
@@ -351,11 +419,14 @@ impl Ctx<'_> {
 
 /// Styling for `text` with the caret or selection at `sel` (`None` when the editor isn't
 /// focused, which hides every marker). `raw` keeps every character visible and only colours.
+/// `opened` has where the spoilers start that were clicked open.
 /// `resolves` says whether a wiki link target names an existing note.
+#[allow(clippy::too_many_arguments)]
 pub fn decorate(
     text: &str,
     sel: Option<(usize, usize)>,
     peek: Option<usize>,
+    opened: &[usize],
     raw: bool,
     st: &Style,
     syntax: &SyntaxTheme,
@@ -374,6 +445,8 @@ pub fn decorate(
     let mut code_ranges: Vec<Range<usize>> = Vec::new();
     let mut code_block: Option<(Range<usize>, Option<String>, String)> = None;
     let mut item_stack: Vec<Range<usize>> = Vec::new();
+    // Where blocks start, and where a `||` isn't a spoiler's.
+    let (mut blocks, mut not_spoilers) = (Vec::new(), Vec::new());
     // An empty pair of strikethrough markers around the caret, about to be typed into, would open
     // a `~~~~` code block at the start of a line and swallow the rest of the note.
     let typing_strike =
@@ -383,6 +456,16 @@ pub fn decorate(
         None => Cow::Borrowed(text),
     };
     for (ev, r) in Parser::new_ext(&parsed, opts).into_offset_iter() {
+        match &ev {
+            Event::Rule => blocks.push(r.start),
+            Event::Start(tag) if is_block(tag) => {
+                blocks.push(r.start);
+                if matches!(tag, Tag::Table(_)) {
+                    not_spoilers.push(r.clone());
+                }
+            }
+            _ => {}
+        }
         match ev {
             Event::Start(Tag::Heading { level, .. }) => heading(&mut cx, r, level),
             Event::Start(Tag::Emphasis) => inline_pair(&mut cx, r, 1, |s| s.italic()),
@@ -490,6 +573,8 @@ pub fn decorate(
                         widget: Widget::Rule,
                         cover: false,
                         line: cx.line_start(r.start),
+                        spoiler: None,
+                        covered: false,
                     });
                 }
             }
@@ -517,10 +602,15 @@ pub fn decorate(
         }
     }
     code_ranges.sort_by_key(|r| r.start);
-    cover_lines(&mut cx);
     wiki(&mut cx, &code_ranges, resolves);
+    not_spoilers.extend(code_ranges.iter().cloned());
+    not_spoilers.extend(cx.d.links.iter().map(|l| l.range.clone()));
+    not_spoilers.extend(cx.images.iter().cloned());
+    let markers = spoilers(&mut cx, &not_spoilers, &blocks, opened);
+    cover_lines(&mut cx, &markers);
     bare_urls(&mut cx, &code_ranges);
     tables(&mut cx);
+    cover_strikes(&mut cx.d);
     let mut d = cx.d;
     d.concealed.sort_by_key(|r| r.start);
     d.replaced.sort_by_key(|(r, _)| r.start);
@@ -898,27 +988,36 @@ fn image(cx: &mut Ctx, r: Range<usize>, url: String) {
             widget: Widget::Media { url, alt, width },
             cover: hidden,
             line: line.start,
+            spoiler: None,
+            covered: false,
         });
     }
 }
 
 /// Images with nothing else on their line take the line's place until the caret or their button
-/// asks for the markup; ones inside a paragraph sit below its line.
-fn cover_lines(cx: &mut Ctx) {
+/// asks for the markup; ones inside a paragraph sit below its line. `markers` are the `||` of
+/// spoilers, which don't count as something else.
+fn cover_lines(cx: &mut Ctx, markers: &[usize]) {
+    let is_blank = |r: Range<usize>| {
+        let marker = |i: usize| markers.iter().any(|&m| m <= i && i < m + 2);
+        let text = &cx.text[r.clone()];
+        text.char_indices()
+            .all(|(i, c)| c.is_whitespace() || marker(r.start + i))
+    };
     for e in cx.d.embeds.iter_mut().filter(|e| e.cover) {
         let mut at = e.line;
         let mut blank = true;
         for r in cx.images.iter().filter(|r| r.start >= e.line) {
             // The rest of the line, or what's before the next image on it.
-            let gap = &cx.text[at..r.start.max(at)];
-            if gap.contains('\n') {
+            let gap = at..r.start.max(at);
+            if cx.text[gap.clone()].contains('\n') {
                 break;
             }
-            blank &= gap.trim().is_empty();
+            blank &= is_blank(gap);
             at = at.max(r.end);
         }
-        let rest = cx.text[at..].lines().next().unwrap_or_default();
-        e.cover = blank && rest.trim().is_empty();
+        let rest = cx.text[at..].find('\n').map_or(cx.text.len(), |i| at + i);
+        e.cover = blank && is_blank(at..rest);
     }
 }
 
@@ -955,6 +1054,117 @@ fn wiki(cx: &mut Ctx, code: &[Range<usize>], resolves: &dyn Fn(&str) -> bool) {
     }
 }
 
+/// Whether `tag` starts a block, which a spoiler can't go on into.
+fn is_block(tag: &Tag) -> bool {
+    matches!(
+        tag,
+        Tag::Paragraph
+            | Tag::Heading { .. }
+            | Tag::BlockQuote(_)
+            | Tag::CodeBlock(_)
+            | Tag::HtmlBlock
+            | Tag::List(_)
+            | Tag::Item
+            | Tag::Table(_)
+    )
+}
+
+/// The `||spoilers||` in `text`, markers included. A marker in a `skip` range or after a `\` is
+/// just text, and so is one with a space on its inner side (`a || b`). `blocks` has where the
+/// text's blocks start; a spoiler may run over several lines, but not into another block.
+fn find_spoilers(text: &str, skip: &[Range<usize>], blocks: &[usize]) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut open: Option<usize> = None;
+    let mut i = 0;
+    while let Some(at) = text[i..].find("||").map(|n| i + n) {
+        if let Some(r) = skip.iter().find(|r| r.contains(&at)) {
+            i = r.end;
+            continue;
+        }
+        if text[..at].ends_with('\\') {
+            i = at + 1;
+            continue;
+        }
+        i = at + 2;
+        open = open.filter(|&o| !blocks.iter().any(|&b| o < b && b <= at));
+        match open {
+            Some(o) if o + 2 < at && !text[..at].ends_with(char::is_whitespace) => {
+                out.push(o..i);
+                open = None;
+            }
+            _ if text[i..].starts_with(|c: char| !c.is_whitespace()) => open = Some(at),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The text inside the spoilers of a single line of markdown.
+pub fn spoiler_text(line: &str) -> Vec<Range<usize>> {
+    let mut skip = links::code_ranges(line);
+    skip.extend(links::wiki_links(line).into_iter().map(|l| l.range));
+    let found = find_spoilers(line, &skip, &[]).into_iter();
+    found.map(|r| r.start + 2..r.end - 2).collect()
+}
+
+/// Covers the spoilers, except for `opened` ones and the one the caret is in. Returns where their
+/// markers are.
+fn spoilers(cx: &mut Ctx, skip: &[Range<usize>], blocks: &[usize], opened: &[usize]) -> Vec<usize> {
+    let mut markers = Vec::new();
+    for r in find_spoilers(cx.text, skip, blocks) {
+        let inner = r.start + 2..r.end - 2;
+        // The markdown of an image in it may show without the caret being right there.
+        let image_shown = cx
+            .images
+            .iter()
+            .any(|i| inner.start <= i.start && i.end <= inner.end && !cx.d.concealed.contains(i));
+        let hidden = !cx.reveal(&r) && !image_shown;
+        cx.marker(r.start..inner.start, hidden);
+        cx.marker(inner.end..r.end, hidden);
+        markers.extend([r.start, inner.end]);
+        // Only right inside: next to it, or with everything selected, it stays covered.
+        let editing = cx
+            .sel
+            .is_some_and(|(a, b)| inner.start <= a && b <= inner.end);
+        if cx.raw {
+            continue;
+        }
+        let covered = !editing && !opened.contains(&r.start);
+        let spoiler = Spoiler { at: r.start, inner };
+        let inner = &spoiler.inner;
+        for e in &mut cx.d.embeds {
+            if inner.contains(&e.at) {
+                e.spoiler = Some(spoiler.clone());
+                e.covered = covered;
+            }
+        }
+        if !covered {
+            // Tinted, to tell it was one. Below everything else.
+            let tint = Span::new(inner.start, inner.end).bg(cx.st.code_bg, 2.0);
+            cx.d.spans.insert(0, tint);
+            continue;
+        }
+        cx.d.covered.push(spoiler);
+    }
+    markers
+}
+
+/// Takes the lines through struck text out of the covered spoilers.
+fn cover_strikes(d: &mut Decor) {
+    for c in &d.covered {
+        d.strikes = std::mem::take(&mut d.strikes)
+            .into_iter()
+            .flat_map(|(a, b, color)| {
+                [
+                    (a, b.min(c.inner.start), color),
+                    (a.max(c.inner.end), b, color),
+                ]
+            })
+            .filter(|(a, b, _)| a < b)
+            .collect();
+    }
+}
+
 /// `https://…` written bare in text.
 fn bare_urls(cx: &mut Ctx, code: &[Range<usize>]) {
     let text = cx.text;
@@ -981,6 +1191,8 @@ fn bare_urls(cx: &mut Ctx, code: &[Range<usize>]) {
         let len = rest
             .find(|c: char| c.is_whitespace() || c == '>' || c == ')')
             .unwrap_or(rest.len());
+        // The end of a spoiler the URL is in.
+        let len = rest[..len].find("||").unwrap_or(len);
         let url = rest[..len].trim_end_matches(['.', ',', ';', ':', '!', '?', '"', '\'']);
         let end = start + url.len();
         cx.d.spans.push(
@@ -1028,7 +1240,9 @@ mod tests {
 
     fn deco(text: &str, sel: Option<(usize, usize)>) -> Decor {
         let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
-        decorate(text, sel, None, false, &st(), &syntax, &|t| t == "Known")
+        decorate(text, sel, None, &[], false, &st(), &syntax, &|t| {
+            t == "Known"
+        })
     }
 
     #[test]
@@ -1048,6 +1262,84 @@ mod tests {
         let all = deco(text, Some((0, text.len())));
         assert_eq!(all.tables.len(), 1);
         assert_eq!(all.concealed, d.concealed);
+    }
+
+    #[test]
+    fn spoilers_are_covered_until_opened() {
+        let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
+        let covered = |text: &str, sel, opened: &[usize]| {
+            let d = decorate(text, sel, None, opened, false, &st(), &syntax, &|_| true);
+            let inner = d.covered.iter().map(|c| text[c.inner.clone()].to_owned());
+            (inner.collect::<Vec<_>>(), concealed_text(text, &d))
+        };
+        let text = "a ||b **c**|| d ||e||";
+        assert_eq!(
+            covered(text, None, &[]),
+            (vec!["b **c**".into(), "e".into()], "a b c d e".into())
+        );
+        assert_eq!(covered(text, None, &[2]).0, ["e"]);
+        // The caret in one shows it. Beside one, or all selected, it's only the markers.
+        assert_eq!(covered(text, Some((5, 5)), &[]).0, ["e"]);
+        let end = text.len();
+        let (inner, shown) = covered(text, Some((end, end)), &[]);
+        assert_eq!((inner.len(), shown.as_str()), (2, "a b c d ||e||"));
+        assert_eq!(covered(text, Some((0, end)), &[]).0.len(), 2);
+        for inner in [
+            "`b c`", "*b c*", "*b c**", "**b**", "~~b~~", "[[b]]", "[b](c)",
+        ] {
+            assert_eq!(covered(&format!("||{inner}||"), None, &[]).0, [inner]);
+        }
+        // Over a line break, but not into another block.
+        assert_eq!(covered("||a\nb||", None, &[]).0, ["a\nb"]);
+        for text in [
+            "||a\n\nb||",
+            "- ||a\n- b||",
+            "if a || b, or c || d",
+            "`||a||`",
+            "\\||a||",
+            "||||",
+            "| a || b || c |\n|---|---|---|---|---|\n| 1 || 2 || 3 |",
+        ] {
+            assert!(covered(text, None, &[]).0.is_empty(), "{text:?}");
+        }
+        // The lines through struck text and the ends of URLs stop at the cover.
+        let d = deco("~~x ||y|| z~~ ||https://a.b||", None);
+        assert_eq!(d.strikes, [(2, 6, None), (7, 11, None)]);
+        assert_eq!(d.links[0].kind, LinkKind::Url("https://a.b".into()));
+    }
+
+    #[test]
+    fn images_in_spoilers_keep_their_place() {
+        let text = "||![](a.png)||\n||text ![](b.png)||\n![](c.png)";
+        let d = deco(text, None);
+        let spoiler = |e: &Embed| e.spoiler.as_ref().map(|s| (s.at, e.covered));
+        let embeds: Vec<_> = d.embeds.iter().map(|e| (e.cover, spoiler(e))).collect();
+        let covered = |at| Some((at, true));
+        assert_eq!(
+            embeds,
+            [(true, covered(0)), (false, covered(15)), (true, None)]
+        );
+        // With the caret on its line the markup shows, spoiler markers too, still covered.
+        let d = deco(text, Some((0, 0)));
+        assert!(concealed_text(text, &d).starts_with("||![](a.png)||"));
+        assert_eq!(spoiler(&d.embeds[0]), covered(0));
+        // Right in its markup, it's uncovered.
+        let d = deco(text, Some((4, 4)));
+        assert_eq!(spoiler(&d.embeds[0]), Some((0, false)));
+    }
+
+    #[test]
+    fn opened_spoilers_move_with_the_text() {
+        let mut o = Opened::default();
+        o.open(2, "a ||b|| ||c||");
+        o.open(8, "a ||b|| ||c||");
+        assert_eq!(o.follow("a ||bbb|| ||c||"), [2, 10]);
+        assert_eq!(o.follow("xa ||bbb|| ||c||"), [3, 11]);
+        o.close(11, "xa ||bbb|| ||c||");
+        assert_eq!(o.follow("xa ||bbb|| ||c||"), [3]);
+        o.open(11, "xa ||bbb|| ||c||");
+        assert_eq!(o.follow("xa |bbb|| ||c||"), [10]);
+        assert_eq!(o.follow(""), [0; 0]);
     }
 
     #[test]
@@ -1118,7 +1410,7 @@ mod tests {
         let text = "Intro\n![cat](cat.png)\nSee ![dog](dog.png) here\n";
         let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
         let cover = |sel, peek| {
-            let d = decorate(text, sel, peek, false, &st(), &syntax, &|_| true);
+            let d = decorate(text, sel, peek, &[], false, &st(), &syntax, &|_| true);
             d.embeds.iter().map(|e| e.cover).collect::<Vec<_>>()
         };
         // Alone on its line: covers it. Inside a paragraph: sits below.
@@ -1127,7 +1419,7 @@ mod tests {
         let cat = text.find("![cat").unwrap();
         assert_eq!(cover(Some((cat + 2, cat + 2)), None), [false, false]);
         assert_eq!(cover(None, Some(cat)), [false, false]);
-        let d = decorate(text, None, Some(cat), false, &st(), &syntax, &|_| true);
+        let d = decorate(text, None, Some(cat), &[], false, &st(), &syntax, &|_| true);
         assert_eq!(
             concealed_text(text, &d),
             "Intro\n![cat](cat.png)\nSee  here\n"
@@ -1303,7 +1595,7 @@ mod tests {
     fn raw_mode_hides_nothing() {
         let text = "# T **b** [[Known]]";
         let syntax = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(false));
-        let d = decorate(text, None, None, true, &st(), &syntax, &|_| true);
+        let d = decorate(text, None, None, &[], true, &st(), &syntax, &|_| true);
         assert!(d.concealed.is_empty() && d.replaced.is_empty() && d.embeds.is_empty());
     }
 

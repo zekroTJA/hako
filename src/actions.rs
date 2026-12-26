@@ -110,6 +110,27 @@ impl App {
         self.activate_at(at, tx)
     }
 
+    /// A click on the covered spoiler starting at `at` uncovers it, in the note or in the old
+    /// version shown in its place.
+    pub fn open_spoiler(&mut self, at: usize) {
+        if let Some(e) = self.preview().or(self.editor.as_ref()) {
+            e.opened.borrow_mut().open(at, &e.body.text);
+        }
+    }
+
+    /// Covers an uncovered spoiler of the note again.
+    pub fn close_spoiler(&mut self, spoiler: &crate::live::Spoiler, tx: &mut Tx) {
+        let Some(e) = &mut self.editor else { return };
+        e.opened.get_mut().close(spoiler.at, &e.body.text);
+        e.peek = None;
+        e.media_hover = None;
+        // It stays uncovered for as long as the caret is in it.
+        let (a, b) = e.body.range();
+        if e.body.focused && spoiler.inner.start <= a && b <= spoiler.inner.end {
+            tx.blur();
+        }
+    }
+
     /// A plain click on a rendered checkbox (`at` is the byte of the glyph clicked) toggles it.
     /// Links only follow on Ctrl+click, so a plain click anywhere else places the caret.
     pub fn click_task(&mut self, at: usize, tx: &mut Tx) -> bool {

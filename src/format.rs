@@ -174,7 +174,7 @@ pub fn paste_line(text: &str, at: usize, line: &str) -> Change {
 
 /// Typing one of these with text selected puts the pair around the selection instead of
 /// replacing it. The selection stays on the inner text, so a second `*` makes `**bold**` and a
-/// second `~` makes `~~struck~~`. Closing brackets wrap too.
+/// second `~` makes `~~struck~~`, and a second `|` a `||spoiler||`. Closing brackets wrap too.
 pub fn surround(text: &str, sel: (usize, usize), typed: &str) -> Option<Change> {
     let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
     if a == b {
@@ -185,15 +185,66 @@ pub fn surround(text: &str, sel: (usize, usize), typed: &str) -> Option<Change> 
         "[" | "]" => ("[", "]"),
         "{" | "}" => ("{", "}"),
         "<" | ">" => ("<", ">"),
-        "`" | "*" | "~" | "_" | "\"" | "'" => (typed, typed),
+        "`" | "*" | "~" | "_" | "|" | "\"" | "'" => (typed, typed),
         _ => return None,
     };
     let n = open.len();
+    let r = if typed == "|" { around_markers(text, a..b) } else { a..b };
     Some(Change {
-        insert: format!("{open}{}{close}", &text[a..b]),
-        range: a..b,
+        insert: format!("{open}{}{close}", &text[r.clone()]),
+        range: r,
         sel: (sel.0 + n, sel.1 + n),
     })
+}
+
+/// `sel`, extended over the markers of what it holds. They are hidden in the live preview, so
+/// selecting a word in `` `code` `` leaves them out, but a spoiler has to go around them: inside of
+/// code or a link its `||` would just be text.
+fn around_markers(text: &str, sel: Range<usize>) -> Range<usize> {
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    // Each span, what shows of it, and whether a spoiler can start or end inside.
+    let mut spans: Vec<(Range<usize>, Range<usize>, bool)> = Vec::new();
+    let pair = |r: &Range<usize>, n: usize| r.start + n..(r.end - n).max(r.start + n);
+    for (ev, r) in Parser::new_ext(text, opts).into_offset_iter() {
+        let run = |c: u8| text[r.clone()].bytes().take_while(|&b| b == c).count();
+        match ev {
+            Event::Start(Tag::Strong) => spans.push((r.clone(), pair(&r, 2), true)),
+            Event::Start(Tag::Emphasis) => spans.push((r.clone(), pair(&r, 1), true)),
+            Event::Start(Tag::Strikethrough) => {
+                spans.push((r.clone(), pair(&r, run(b'~').clamp(1, 2)), true));
+            }
+            Event::Code(_) => spans.push((r.clone(), pair(&r, run(b'`')), false)),
+            Event::Start(Tag::Link { .. }) => {
+                let label = text[r.clone()]
+                    .rfind("](")
+                    .map_or(r.end - 1, |i| r.start + i);
+                spans.push((r.clone(), r.start + 1..label, false));
+            }
+            _ => {}
+        }
+    }
+    for l in crate::links::wiki_links(text) {
+        let mut shown = pair(&l.range, 2);
+        if let Some(pipe) = text[shown.clone()].find('|') {
+            shown.start += pipe + 1;
+        }
+        spans.push((l.range, shown, false));
+    }
+    let mut sel = sel;
+    loop {
+        let before = sel.clone();
+        for (all, shown, splits) in &spans {
+            let holds = sel.start <= shown.start && shown.end <= sel.end;
+            let overlaps = sel.start < all.end && all.start < sel.end;
+            let inside = all.start <= sel.start && sel.end <= all.end;
+            if overlaps && (holds || !splits && !inside) {
+                sel = sel.start.min(all.start)..sel.end.max(all.end);
+            }
+        }
+        if sel == before {
+            return sel;
+        }
+    }
 }
 
 /// After an edit: if it replaced the selection in `before` with one pair character (an input
@@ -211,7 +262,8 @@ pub fn surround_commit(before: &(String, (usize, usize)), text: &str) -> Option<
         return None;
     }
     let mut c = surround(old, *sel, &typed)?;
-    c.range = a..end;
+    // The change may reach past the selection, over text that is still there.
+    c.range = c.range.start..end + (c.range.end - b);
     Some(c)
 }
 
@@ -253,9 +305,40 @@ mod tests {
         assert_eq!(sur(&t, s, "*"), ("a **big** dog".into(), (4, 7)));
         let (t, s) = sur("a big dog", (2, 5), "~");
         assert_eq!(sur(&t, s, "~"), ("a ~~big~~ dog".into(), (4, 7)));
+        let (t, s) = sur("a big dog", (2, 5), "|");
+        assert_eq!(sur(&t, s, "|"), ("a ||big|| dog".into(), (4, 7)));
         // Only with a selection, and only for pair characters.
         assert!(surround("a big dog", (2, 2), "(").is_none());
         assert!(surround("a big dog", (2, 5), "x").is_none());
+    }
+
+    #[test]
+    fn spoilers_go_around_other_markers() {
+        // Types `||` over the text between `<` and `>`.
+        let spoiler = |src: &str| {
+            let (a, b) = (src.find('<').unwrap(), src.find('>').unwrap() - 1);
+            let text = src.replace(['<', '>'], "");
+            let (t, s) = sur(&text, (a, b), "|");
+            let (t, s) = sur(&t, s, "|");
+            assert_eq!(t[s.0..s.1], text[a..b]);
+            t
+        };
+        assert_eq!(spoiler("a `<b c>` d"), "a ||`b c`|| d");
+        assert_eq!(spoiler("a *<b c>* d"), "a ||*b c*|| d");
+        assert_eq!(spoiler("a***<b>***d"), "a||***b***||d");
+        assert_eq!(spoiler("~~<b>~~"), "||~~b~~||");
+        assert_eq!(spoiler("[[<Note>]]"), "||[[Note]]||");
+        assert_eq!(spoiler("[[Note|<it>]]"), "||[[Note|it]]||");
+        assert_eq!(spoiler("[<it>](x.md)"), "||[it](x.md)||");
+        // With one of the markers in the selection, or part of the code.
+        assert_eq!(spoiler("`<b c`>"), "||`b c`||");
+        assert_eq!(spoiler("<a `b> c`"), "||a `b c`||");
+        assert_eq!(spoiler("<a *b*>"), "||a *b*||");
+        // Part of a span stays in it.
+        assert_eq!(spoiler("**a <b>**"), "**a ||b||**");
+        assert_eq!(spoiler("`a <b> c`"), "`a ||b|| c`");
+        // Other characters go right around the selection.
+        assert_eq!(sur("`b`", (1, 2), "(").0, "`(b)`");
     }
 
     #[test]
@@ -275,6 +358,8 @@ mod tests {
         };
         assert_eq!(apply("a ~ dog"), ("a ~big~ dog".into(), (3, 6)));
         assert_eq!(apply("a ` dog"), ("a `big` dog".into(), (3, 6)));
+        let c = surround_commit(&("a `b` c".to_owned(), (3, 4)), "a `|` c").unwrap();
+        assert_eq!((c.range, c.insert.as_str()), (2..5, "|`b`|"));
         // Anything else is left alone: other text, or not the selection replaced.
         assert!(surround_commit(&before, "a x dog").is_none());
         assert!(surround_commit(&before, "a ~big dog").is_none());

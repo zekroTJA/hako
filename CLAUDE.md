@@ -70,6 +70,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `tasks` | checkboxes among other list items |
 | `table` | tables: aligned, wrapping, and one in a quote (which stays markdown) |
 | `images` | images side by side: sharing a row, with a set width, wrapping, inside text |
+| `spoilers` | spoilers (text in double pipes): plain, styled, wrapping, in other blocks, and around images |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
@@ -136,6 +137,9 @@ Useful element keys:
   `embed-<n>-max` opens the `lightbox` (so does a `double-click` on the image), and `embed-<n>-resize` is the corner to `drag`.
   In the lightbox, `lightbox-img` is the image: `tap` it to zoom in or back out, `drag` it to pan. Zoom with
   `{"type": "magnify", "x": …, "y": …, "delta": 0.5}` or a `wheel` event with `"precise": false`.
+- `embed-<n>-spoiler` is an image in a covered spoiler (blurred by `src/blur.rs`); `tap` it to uncover it, and
+  `embed-<n>-hide` (`move` onto the image first) to cover it again. Covered text has no
+  key: tap it by coordinates.
 - `hotkey-<id>` (ids in `src/hotkeys.rs`, e.g. `hotkey-graph`) records a hotkey in the settings: `tap` it,
   then send a `key` event. `hotkey-reset-<id>` and `hotkeys-reset` show only once something is changed.
   Start from the `hotkeys` scene.
@@ -158,6 +162,8 @@ and divide by 2.
   (`park`), or its markdown shows.
 - The live-preview styling is cached on `Editor::decor`. Anything that changes it must be part
   of the hash in `ui/editor.rs::decor`, or be applied afterwards, as `follow_cue` does.
+- Covered spoilers (`Decor::covered`) are drawn by `ui/editor.rs::cover`, which has to stay the last styling added to the
+  text, or what's added after it shows through. Which ones are open is on `Editor::opened`, so loading a note covers them again.
 - Some things can't be verified headlessly: native dialogs, the real window, and the OS's
   drag and drop of files. Say so when reporting.
 - Test workspaces made outside the demo scenes (e.g. a folder in `%TEMP%`) should be deleted

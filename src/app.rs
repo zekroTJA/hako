@@ -103,6 +103,8 @@ pub struct Editor {
     /// The embed (its byte offset) whose markup line its "show markdown" button revealed. Any
     /// other click in the note, or an edit, hides it again.
     pub peek: Option<usize>,
+    /// The spoilers clicked open.
+    pub opened: RefCell<live::Opened>,
     /// The embed whose image the pointer is on (it shows its buttons).
     pub media_hover: Option<usize>,
     /// The code block (its start byte) the pointer is over: it shows its copy button.
@@ -146,6 +148,7 @@ impl Editor {
             pointer: None,
             probe: (0, Vec::new()),
             peek: None,
+            opened: RefCell::default(),
             media_hover: None,
             code_hover: None,
             code_probe: 0,
@@ -376,6 +379,8 @@ pub struct App {
     pub trash: Vec<crate::trash::TrashItem>,
     pub images: Option<ImageCache>,
     pub media: HashMap<PathBuf, Media>,
+    /// Blurred copies of images in covered spoilers, made when first shown.
+    pub blurred: RefCell<HashMap<PathBuf, rune::Pixels>>,
     /// How many images of `media` are decoded: the view is laid out again when more are.
     media_ready: usize,
     pub waker: Option<Waker>,
@@ -453,6 +458,7 @@ impl App {
             trash: Vec::new(),
             images: None,
             media: HashMap::new(),
+            blurred: RefCell::default(),
             media_ready: 0,
             waker: None,
             toast: None,
@@ -1314,6 +1320,7 @@ impl App {
                 .cloned()
                 .collect();
             self.media.retain(|p, _| keep.contains(p));
+            self.blurred.get_mut().retain(|p, _| keep.contains(p));
         }
         true
     }

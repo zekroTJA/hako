@@ -25,6 +25,8 @@ pub struct Theme {
     pub hover: Color,
     pub selected: Color,
     pub code_bg: Color,
+    /// What covers a spoiler: dark in both themes.
+    pub spoiler: Color,
     pub danger: Color,
     pub body: TextStyle,
     pub mono: TextStyle,
@@ -68,6 +70,7 @@ impl Theme {
             hover: fg.alpha(if dark { 0.06 } else { 0.05 }),
             selected: accent.alpha(if dark { 0.22 } else { 0.14 }),
             code_bg: fg.alpha(if dark { 0.07 } else { 0.05 }),
+            spoiler: hex(if dark { "#45454c" } else { "#2b2a28" }).expect("valid"),
             danger: hex("#d9534f").expect("valid"),
             kit,
             body,

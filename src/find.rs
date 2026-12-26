@@ -38,7 +38,9 @@ impl Find {
         let hidden = decor
             .concealed
             .iter()
-            .chain(decor.replaced.iter().map(|(r, _)| r));
+            .chain(decor.replaced.iter().map(|(r, _)| r))
+            // A match would tell what a spoiler says.
+            .chain(decor.covered.iter().map(|c| &c.inner));
         let m: Rc<[Range<usize>]> = find(text, query, hidden.cloned().collect()).into();
         *self.cache.borrow_mut() = Some((decor.clone(), query.clone(), m.clone()));
         m

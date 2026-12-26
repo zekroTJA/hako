@@ -88,6 +88,11 @@ icon!(
     r#"<path d="M1.9 8C3.3 5.4 5.5 4 8 4C10.5 4 12.7 5.4 14.1 8C12.7 10.6 10.5 12 8 12C5.5 12 3.3 10.6 1.9 8Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="8" cy="8" r="1.9" stroke="currentColor" stroke-width="1.2" fill="none"/>"#
 );
 icon!(
+    EYE_OFF,
+    "hako-eye-off",
+    r#"<path d="M1.9 8C3.3 5.4 5.5 4 8 4C10.5 4 12.7 5.4 14.1 8C12.7 10.6 10.5 12 8 12C5.5 12 3.3 10.6 1.9 8Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="8" cy="8" r="1.9" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>"#
+);
+icon!(
     TAG,
     "hako-tag",
     r#"<path d="M2.75 3.75V7.5L8.6 13.35L13.35 8.6L7.5 2.75H3.75C3.2 2.75 2.75 3.2 2.75 3.75Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="5.5" cy="5.5" r="1" fill="currentColor"/>"#

@@ -112,6 +112,13 @@ pub const SCENES: &[Scene] = &[
         }
         s.refresh_embeds();
     }),
+    ("spoilers", |s| {
+        demo(s, false);
+        if let Some(e) = &mut s.editor {
+            e.body = rune::TextEdit::new(SPOILERS);
+        }
+        s.refresh_embeds();
+    }),
     ("history", history),
 ];
 
@@ -120,6 +127,14 @@ const IMAGES: &str = "Two images\n![](tall.svg) ![](wide.svg)\nWith a small one\
 ![](small.svg) ![](wide.svg)\nOne with a set width\n![](wide.svg|400) ![](tall.svg)\nMany\n\
 ![](tall.svg)![](tall.svg)![](tall.svg)![](wide.svg)![](wide.svg)![](wide.svg)\n\
 In ![](small.svg) text ![](small.svg) and ![](gone.png) more\n![](small.svg)\nThe end\n";
+
+/// Spoilers: plain, styled, wrapping, over two lines, in other blocks, and images.
+const SPOILERS: &str = "The killer is ||the butler||, not a || b || c\nStyled ||some **bold**, *italic*, \
+~~struck~~ and `code` 🎉 with [[Garden Planning]] and https://example.com|| end\n\n\
+A longer one ||that has enough text in it to wrap onto a second line, since a spoiler can be \
+any length and is covered on each of its rows||.\n||first line\nsecond line||\n\n## A ||heading|| too\n\n\
+- item ||one||\n- [x] done ||two||\n\n> quoted ||three||\n\n\
+||![Garden map](.assets/garden-map.svg)||\nand ![](.assets/garden-map.svg|200) beside ||![](.assets/garden-map.svg|200)||\nThe end\n";
 
 /// Code blocks with and without a language, below text, a blank line, a list item and a quote.
 const CODE: &str = "this is some text\n```\nthis is a code block\n```\nthis is some more text\n\n\

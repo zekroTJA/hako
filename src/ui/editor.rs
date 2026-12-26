@@ -526,10 +526,13 @@ fn decor(s: &App, e: &Editor, t: &Theme) -> Rc<Decor> {
     let raw = s.cfg.raw_editor;
     let sel = if e.body.focused { Some(e.body.range()) } else { None };
     let peek = e.peek;
+    let mut opened = e.opened.borrow_mut();
+    let opened = opened.follow(&e.body.text);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     e.body.text.hash(&mut h);
     sel.hash(&mut h);
     peek.hash(&mut h);
+    opened.hash(&mut h);
     raw.hash(&mut h);
     t.dark.hash(&mut h);
     s.cfg.accent.hash(&mut h);
@@ -547,6 +550,7 @@ fn decor(s: &App, e: &Editor, t: &Theme) -> Rc<Decor> {
         &e.body.text,
         sel,
         peek,
+        opened,
         raw,
         &t.live_style(),
         &syntax,
@@ -617,6 +621,7 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
     if ro {
         let mut spans = d.spans.clone();
         crate::ui::find::highlight(s, t, &d, &mut spans);
+        cover(&d, t, &mut spans);
         let (mut concealed, mut replaced) = (d.concealed.clone(), d.replaced.clone());
         let grids = table_widgets(s, e, t, &d, &spans, width, cx, false);
         hide_tables(&d, &mut concealed, &mut replaced);
@@ -624,6 +629,9 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             .selectable(true)
             .decorations(spans)
             .replace_ranges(if raw { Vec::new() } else { replaced });
+        if !d.covered.is_empty() {
+            input = input.chain_on_background_press(press_old_spoiler);
+        }
         if !raw {
             input = input.conceal(concealed);
             for b in &d.tasks {
@@ -761,6 +769,9 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
             if let Some(e) = &mut s.editor {
                 e.peek = None;
             }
+            if press_spoiler(s, p) {
+                return true;
+            }
             let m = p.mods();
             if p.clicks() != 1 || m.shift || m.alt {
                 return false;
@@ -777,6 +788,7 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         input = input.cursor(rune::Cursor::Pointer);
     }
     crate::ui::find::highlight(s, t, &d, &mut spans);
+    cover(&d, t, &mut spans);
     let grids = table_widgets(s, e, t, &d, &spans, width, cx, true);
     hide_tables(&d, &mut concealed, &mut replaced);
     input = input.decorations(spans);
@@ -805,6 +817,52 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         }
     }
     input
+}
+
+/// Draws the covered spoilers as solid blocks. Goes after every other styling.
+fn cover(d: &Decor, t: &Theme, spans: &mut Vec<Span>) {
+    let inner = d.covered.iter().map(|c| c.inner.clone());
+    spans.extend(inner.map(|r| cover_span(r, t)));
+}
+
+fn cover_span(r: std::ops::Range<usize>, t: &Theme) -> Span {
+    Span::new(r.start, r.end)
+        // Not the block's colour: emoji only go away with their alpha.
+        .color(rune::Color::TRANSPARENT)
+        .bg(t.spoiler, 0.0)
+        .underline(rune::Color::TRANSPARENT)
+}
+
+/// A click on a covered spoiler uncovers it rather than placing the caret.
+fn press_spoiler(s: &mut App, p: &rune::InputPress) -> bool {
+    let Some(e) = &s.editor else { return false };
+    let decor = e.decor.borrow().as_ref().map(|(_, d)| d.clone());
+    let hit = p.glyph_offset().zip(decor);
+    let Some(at) = hit.and_then(|(at, d)| d.covered_at(at)) else {
+        return false;
+    };
+    s.open_spoiler(at);
+    true
+}
+
+/// `press_spoiler` for an old version: `on_input_press` is only called for text that can be edited.
+fn press_old_spoiler(_: &mut App, tx: &mut Tx) {
+    let Some((x, y)) = tx.press_point().map(|p| (p.window_x, p.window_y)) else {
+        return;
+    };
+    tx.text_offset_at("note-body", x, y, move |s: &mut App, at, tx| {
+        let decor = s.preview().and_then(|e| e.decor.borrow().clone());
+        let hit = at.zip(decor);
+        let Some((at, spoiler)) = hit.and_then(|(at, (_, d))| Some((at, d.covered_at(at)?))) else {
+            return;
+        };
+        // Offsets snap to the nearest line: the click has to be on it.
+        tx.text_line("note-body", at, move |s: &mut App, line, _| {
+            if line.is_some_and(|l| l.rect[1] <= y && y <= l.rect[1] + l.rect[3]) {
+                s.open_spoiler(spoiler);
+            }
+        });
+    });
 }
 
 /// The note's tables, each with the byte it hangs from.
@@ -1429,12 +1487,12 @@ fn media_line(
                 .filter(|r| r.0 == emb.at)
                 .map(|r| r.1)
                 .or(asked.map(|w| w as f32));
-            Some((emb.at, url, alt, path, media, asked))
+            Some((emb.at, url, alt, path, media, asked, emb))
         })
         .collect();
     let sizes: Vec<_> = media
         .iter()
-        .map(|(.., path, media, asked)| {
+        .map(|(.., path, media, asked, _)| {
             media_size(path.as_ref(), *media, width, *asked, line.len() == 1)
         })
         .collect();
@@ -1453,15 +1511,23 @@ fn media_line(
         let mut side = row().gap(MEDIA_GAP).items_start();
         let mut height = 0.0f32;
         for i in k..k + count {
-            let (at, url, alt, path, media, _) = &media[i];
+            let (_, url, alt, path, media, _, emb) = &media[i];
             let key = format!("embed-{}", n + i);
             let (w, h) = (widths[i], sizes[i].h * widths[i] / sizes[i].w);
+            if let Some((spoiler, m)) = emb.spoiler.as_ref().filter(|_| emb.covered).zip(*media)
+                && !matches!(m, Media::Missing)
+            {
+                let at = spoiler.at;
+                side = side.child(covered_media(s, t, &key, at, path.as_ref(), m, w, h));
+                height = height.max(h);
+                continue;
+            }
             let mut child = media_el(t, &key, url, alt, path.as_ref(), *media, w, h);
             let image = matches!(media, Some(Media::Image(_)));
             let video = matches!(media, Some(Media::Video(_)));
             if interactive && (image || video) {
                 let file = path.clone().filter(|_| image);
-                child = media_frame(e, &key, *at, child, w, h, width, file, peeked);
+                child = media_frame(e, &key, emb, child, w, h, width, file, peeked);
             }
             if let Some(p) = path.clone().filter(|p| p.exists()) {
                 if image {
@@ -1501,15 +1567,51 @@ fn media_line(
     }
 }
 
+/// An image in a covered spoiler, blurred, or a video, not shown at all. A click uncovers it.
+#[allow(clippy::too_many_arguments)]
+fn covered_media(
+    s: &App,
+    t: &Theme,
+    key: &str,
+    at: usize,
+    path: Option<&PathBuf>,
+    media: &Media,
+    w: f32,
+    h: f32,
+) -> El {
+    let cover = el()
+        .key(format!("{key}-spoiler"))
+        .size(w, h)
+        .radius(6.0)
+        .role("button")
+        .label("Show spoiler")
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut App, _: &mut Tx| s.open_spoiler(at));
+    let (Some(path), Media::Image(img)) = (path, media) else {
+        return cover.fill(t.spoiler);
+    };
+    let mut made = s.blurred.borrow_mut();
+    if !made.contains_key(path)
+        && let Some(px) = crate::blur::blurred(img)
+    {
+        made.insert(path.clone(), px);
+    }
+    match made.get(path) {
+        Some(px) => cover.pixels(px),
+        // Still loading.
+        None => cover.fill(t.spoiler),
+    }
+}
+
 /// An image or video with its controls, shown while the pointer is on it: top left, a button
-/// that shows the markdown line above it and (for an image) one that maximizes it; bottom
-/// right, for an image, a corner that resizes it. `image` is the image's file, and `shown` whether
+/// that shows the markdown line above it, (for an image) one that maximizes it, and (in an
+/// uncovered spoiler) one that covers it again; bottom right, for an image, a corner that resizes it. `image` is the image's file, and `shown` whether
 /// the markdown line is.
 #[allow(clippy::too_many_arguments)]
 fn media_frame(
     e: &Editor,
     key: &str,
-    at: usize,
+    emb: &live::Embed,
     media: El,
     w: f32,
     h: f32,
@@ -1517,6 +1619,7 @@ fn media_frame(
     image: Option<PathBuf>,
     shown: bool,
 ) -> El {
+    let at = emb.at;
     let resizing = e.resize.is_some_and(|r| r.0 == at);
     let controls = e.media_hover == Some(at) || shown || resizing;
     let mut frame = col()
@@ -1566,6 +1669,12 @@ fn media_frame(
         bar = bar.child(
             btn("max", &icons::MAXIMIZE, "Maximize", false)
                 .on_press(move |s: &mut App, _: &mut Tx| s.open_lightbox(p.clone())),
+        );
+    }
+    if let Some(spoiler) = emb.spoiler.clone() {
+        bar = bar.child(
+            btn("hide", &icons::EYE_OFF, "Hide spoiler", false)
+                .on_press(move |s: &mut App, tx: &mut Tx| s.close_spoiler(&spoiler, tx)),
         );
     }
     frame = frame.child(bar.absolute(8.0, 8.0));
@@ -2051,11 +2160,16 @@ fn backlinks(s: &App, e: &Editor, t: &Theme) -> El {
     section
 }
 
-/// Accent spans over `[[links]]` in a plain context line.
+/// Accent spans over `[[links]]` in a plain context line, and blocks over its spoilers.
 fn link_spans(line: &str, t: &Theme) -> Vec<Span> {
     crate::links::wiki_links(line)
         .into_iter()
         .map(|l| Span::new(l.range.start, l.range.end).color(t.accent))
+        .chain(
+            live::spoiler_text(line)
+                .into_iter()
+                .map(|r| cover_span(r, t)),
+        )
         .collect()
 }
 
