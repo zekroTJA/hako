@@ -57,3 +57,9 @@ task bundle
 ```
 
 The bundle will be put into the `target/bundle/` directory.
+
+To build the bundle and install it on your system right away, run `install` instead.
+
+```
+task install
+```

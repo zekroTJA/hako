@@ -125,6 +125,48 @@ tasks:
     cmds:
       - packaging/flatpak/build.sh {{.VERSION}}
 
+  # --- Install (builds the bundle, then installs it on this system) ----------------------------
+
+  install:
+    desc: Build the host platform's bundle and install it on this system
+    cmds:
+      - task: "install:{{OS}}"
+
+  install:darwin:
+    desc: Install Hako.app to /Applications (or INSTALL_DIR=<dir>), replacing an installed version
+    aliases: [install:macos]
+    platforms: [darwin]
+    vars:
+      INSTALL_DIR: '{{.INSTALL_DIR | default "/Applications"}}'
+    cmds:
+      - task: bundle:darwin
+      # Copied next to the old app first, so a failed copy leaves the installed one intact.
+      - |
+        set -e
+        mkdir -p "{{.INSTALL_DIR}}"
+        rm -rf "{{.INSTALL_DIR}}/.Hako.app.new"
+        ditto target/bundle/Hako.app "{{.INSTALL_DIR}}/.Hako.app.new"
+        rm -rf "{{.INSTALL_DIR}}/Hako.app"
+        mv "{{.INSTALL_DIR}}/.Hako.app.new" "{{.INSTALL_DIR}}/Hako.app"
+      - echo "installed {{.INSTALL_DIR}}/Hako.app (restart Hako if it is running)"
+
+  install:windows:
+    desc: Install for the current user with the setup.exe of the host architecture (or ARCH=x86_64|aarch64)
+    platforms: [windows]
+    vars:
+      ARCH: '{{.ARCH | default (eq ARCH "arm64" | ternary "aarch64" "x86_64")}}'
+    cmds:
+      - task: bundle:windows
+        vars: { ARCH: "{{.ARCH}}" }
+      - ./target/bundle/hako-windows-{{.ARCH}}-setup.exe --no-launch
+
+  install:linux:
+    desc: Install the Flatpak for the current user, replacing an installed version
+    platforms: [linux]
+    cmds:
+      - task: bundle:linux
+      - flatpak install --user --reinstall --noninteractive "target/bundle/hako-linux-$(uname -m).flatpak"
+
   clean:bundle:
     desc: Remove built bundles
     cmds:
