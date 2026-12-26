@@ -1348,6 +1348,11 @@ fn embed_widget(
                 );
             }
             if let Some(p) = path.clone().filter(|p| p.exists()) {
+                if image {
+                    let p = p.clone();
+                    child = child
+                        .on_double_press(move |s: &mut App, _: &mut Tx| s.open_lightbox(p.clone()));
+                }
                 child = child.on_secondary_press(move |_: &mut App, press, tx: &mut Tx| {
                     media_menu(&p, video, press, tx)
                 });
