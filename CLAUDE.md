@@ -133,6 +133,8 @@ Useful element keys:
 - `embed-<n>` is the note's n-th embed (images and `---` rules count). An image's buttons show
   while the pointer is on it (`move` there first): `embed-<n>-markup` toggles its markdown line,
   `embed-<n>-max` opens the `lightbox`, and `embed-<n>-resize` is the corner to `drag`.
+  In the lightbox, `lightbox-img` is the image: `tap` it to zoom in or back out, `drag` it to pan. Zoom with
+  `{"type": "magnify", "x": …, "y": …, "delta": 0.5}` or a `wheel` event with `"precise": false`.
 - `hotkey-<id>` (ids in `src/hotkeys.rs`, e.g. `hotkey-graph`) records a hotkey in the settings: `tap` it,
   then send a `key` event. `hotkey-reset-<id>` and `hotkeys-reset` show only once something is changed.
   Start from the `hotkeys` scene.

@@ -16,6 +16,7 @@ use crate::hotkeys::Action;
 use crate::live::{self, Decor};
 use crate::search::{FolderHit, Hit, Searcher};
 use crate::ui::graph::Graph;
+use crate::ui::lightbox::Lightbox;
 use crate::ui::table::{TableHover, TableSel};
 use crate::workspace::Workspace;
 
@@ -160,15 +161,6 @@ impl Editor {
 
 /// The widest an embedded image is decoded for the note, in pixels: the column at 2x.
 const MEDIA_MAX_WIDTH: f32 = crate::ui::editor::COLUMN * 2.0;
-
-/// An image shown maximized over the window.
-pub struct Lightbox {
-    pub path: PathBuf,
-    /// The image at its full size; the note's own copy may be reduced (`load_image`).
-    pub full: Option<Image>,
-    /// `full` is on the GPU. Until then the note's copy shows, so nothing blinks.
-    pub sharp: bool,
-}
 
 /// Decodes an image for the note, no larger than it can be shown there: the renderer drops large
 /// textures once they scroll out of view, and paints nothing while it uploads them again.
@@ -1269,11 +1261,7 @@ impl App {
         if let Some(img) = &full {
             img.warm();
         }
-        self.lightbox = Some(Lightbox {
-            path,
-            full,
-            sharp: false,
-        });
+        self.lightbox = Some(Lightbox::new(path, full));
     }
 
     /// Decodes media the open note (or the old version previewed) embeds that isn't loaded yet.
