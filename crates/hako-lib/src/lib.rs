@@ -13,6 +13,7 @@ pub mod links;
 pub mod live;
 pub mod media;
 pub mod note;
+pub mod passages;
 pub mod search;
 pub mod settings;
 #[cfg(feature = "markdown")]

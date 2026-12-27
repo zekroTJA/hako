@@ -1,6 +1,7 @@
 //! The window: workspace rail, sidebar (file tree, tags, git status), the main pane (editor or
 //! graph), and overlays (search, settings, dialogs).
 
+pub mod chat;
 pub mod dialogs;
 pub mod editor;
 pub mod find;
@@ -62,6 +63,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         let main = match s.main {
             Main::Editor => editor::pane(s, &t, cx),
             Main::Graph => graph::pane(s, &t, cx),
+            Main::Chat => chat::pane(s, &t),
         };
         root = root.child(main);
         if s.cfg.history_open && s.main == Main::Editor && s.editor.is_some() && !zen {
@@ -386,6 +388,16 @@ fn rail(s: &App, t: &Theme) -> El {
         .items_center()
         .child(badges.child(add))
         .child(spacer())
+        .children(s.space().map(|_| {
+            icon_btn(
+                t,
+                "chat",
+                &icons::CHAT,
+                &s.cfg.hotkeys.hint("Chat", Action::Chat),
+                s.main == Main::Chat,
+                |s: &mut App, tx| s.toggle_chat(tx),
+            )
+        }))
         .child(if s.space().is_some() {
             icon_btn(
                 t,
@@ -871,6 +883,7 @@ fn overlay(s: &App, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
         Overlay::Settings => dialogs::settings(s, t),
         Overlay::SpaceSettings(root) => dialogs::space_settings(s, t, root)?,
         Overlay::Trash => dialogs::trash(s, t)?,
+        Overlay::Models => chat::models(s, t),
         Overlay::Add { mode } => dialogs::add_workspace(s, t, *mode),
         Overlay::Confirm(c) => dialogs::confirm(s, t, c),
         Overlay::Prompt { kind, edit } => dialogs::prompt(t, kind, edit),

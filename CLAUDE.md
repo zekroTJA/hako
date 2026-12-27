@@ -14,6 +14,17 @@ APIs: the `rune-el` crate holds the element builders and handlers.
 - `crates/hako-wasm` is the library's search and graph for the website. `hako-static`'s `build.rs` compiles it, which needs the
   `wasm32-unknown-unknown` target (in `rust-toolchain.toml`).
 
+The chat is in `crates/hako-app/src/chat` and `ui/chat.rs`:
+
+- `models.rs` is the list of models (pinned Hugging Face files), `download.rs` gets them.
+- `engine.rs` runs a model with llama.cpp in a child process, which is this same binary started with `--chat-engine`. Building
+  it needs CMake and libclang. It's left out on ARM64 Windows; the `vulkan` feature turns on GPUs on Windows and Linux.
+- `prompt.rs` writes conversations in each model family's own format. Text from notes must stay a `Piece::Text`, so it can't
+  become a control token.
+- `agent.rs` finds note sections for a question (`hako-lib/src/passages.rs`) and lets the model look further with plain
+  `SEARCH:`, `READ:` and `LIST:` lines. Its tests use a scripted model. After changing the
+  prompt, also ask a real one: `HAKO_ENGINE=$PWD/target/debug/hako HAKO_MODELS=<dir> cargo test -p hako-app real_model -- --ignored --nocapture`.
+
 A markdown feature goes into `hako-lib` first, then into both `hako-app/src/live.rs` or `ui/editor.rs` and
 `hako-static/src/render.rs` with `style.css`. Paths like `src/demo.rs` below are in `crates/hako-app`, unless said otherwise.
 
@@ -85,6 +96,10 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `images` | images side by side: sharing a row, with a set width, wrapping, inside text |
 | `spoilers` | spoilers (text in double pipes): plain, styled, wrapping, in other blocks, and around images |
 | `update` | the "new version" notification (scenes never check for updates themselves) |
+| `chat` | the chat before a model was picked |
+| `chat-answers` | a chat with two answers, using two of three workspaces |
+| `chat-dark` | the same in the dark theme |
+| `chat-models` | the dialog to pick a model |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
@@ -160,6 +175,10 @@ Useful element keys:
 - `update-notification` is the "new version" card, with `update-download`, `update-hide` and `update-disable` (start from
   the `update` scene). On the General settings page, `update-check` asks GitHub (needs `--realtime`), `update-auto` is the
   "Check on startup" switch, and `settings-download` shows once a newer version was found.
+- `chat` opens the chat. `chat-input` is its field, `chat-send` sends or stops, `chat-space-<n>` turns the n-th workspace on or
+  off, `chat-new` starts over, `chat-model` opens the model dialog with its `model-<id>` rows (`model-delete-<id>`), and
+  `chat-source-<turn>-<n>` is a cited note. To test real answers, start from the `chat` scene with `--realtime` and
+  `HAKO_MODELS=<dir>`, which is where models are looked for and downloaded to.
 - `settings-general`, `settings-hotkeys` and `settings-workspace-<n>` (the n-th open workspace, from 0) are the
   pages in the settings dialog's sidebar.
   Scroll a page with e.g. `{"t": 0.3, "type": "wheel", "x": 680, "y": 500, "dy": -400}`.

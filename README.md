@@ -12,6 +12,7 @@ Hako is a personal knowledge base and note-taking application which is purely ba
 - Find in the open note with Ctrl/⌘+F
 - Organize notes with folders and tags
 - Per-document version history
+- Chat about your notes with an AI model that runs on your computer
 - Seamless and automatic remote sync via Git remote repositories
 - Backlinks with graph overview
 - Simple and clutter-free UI
@@ -47,6 +48,19 @@ Browse and restore earlier versions of a note.
 
 ![Version history panel beside a note](docs/screenshot-history.png)
 
+### Chat
+
+Ask questions about the notes of one or more workspaces (Ctrl/⌘+Shift+A, or the button above the trash). You choose a model, which is downloaded from Hugging Face once, and then runs on your computer: your notes are not sent anywhere. Answers name the notes they're from.
+
+| Model | Download | Memory |
+|---|---|---|
+| Qwen 3.5 4B | 2.7 GB | 8 GB |
+| Qwen 3.5 9B | 5.7 GB | 16 GB |
+| Gemma 4 12B | 7.1 GB | 16 GB |
+| gpt-oss 20B | 11.6 GB | 24 GB |
+
+Models use the GPU on macOS. On Windows and Linux they run on the processor, unless Hako is built with `--features vulkan` (which needs the [Vulkan SDK](https://vulkan.lunarg.com)). The chat isn't available on ARM64 Windows.
+
 ## Installation
 
 You can download installation bundles on the [Releases Page](https://github.com/zekroTJA/hako/releases).
@@ -56,6 +70,8 @@ Alternatively, you can clone this repository and run the [Task](https://taskfile
 ```
 task bundle
 ```
+
+Building Hako needs [CMake](https://cmake.org), a C++ compiler and libclang (part of Xcode's command line tools on macOS, of LLVM elsewhere), as it includes [llama.cpp](https://github.com/ggml-org/llama.cpp).
 
 The bundle will be put into the `target/bundle/` directory.
 

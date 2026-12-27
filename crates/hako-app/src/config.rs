@@ -72,6 +72,10 @@ pub struct Config {
     pub history_diff: bool,
     /// Look for a newer version when the app starts.
     pub check_updates: bool,
+    /// The chat's model (`chat::models`), once one was picked.
+    pub chat_model: Option<String>,
+    /// The workspaces the chat uses; the active one until some are picked.
+    pub chat_workspaces: Option<Vec<PathBuf>>,
     /// Every workspace known to the switcher, in order.
     pub workspaces: Vec<WorkspaceConfig>,
     /// Paths of workspaces open in the switcher at last quit; reopened on launch.
@@ -96,6 +100,8 @@ impl Default for Config {
             history_open: false,
             history_diff: false,
             check_updates: true,
+            chat_model: None,
+            chat_workspaces: None,
             workspaces: Vec::new(),
             open: Vec::new(),
             active: None,

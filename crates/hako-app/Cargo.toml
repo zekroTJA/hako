@@ -10,6 +10,10 @@ description = "A calm, local-first markdown notes app with backlinks, a graph, w
 name = "hako"
 path = "src/main.rs"
 
+[features]
+# Runs the chat's models on the GPU on Windows and Linux; building it needs the Vulkan SDK. macOS uses Metal anyway.
+vulkan = ["llama-cpp-2/vulkan"]
+
 [dependencies]
 hako-lib = { workspace = true, features = ["markdown"] }
 # `native-file-dialog` is opt-in: without it every Open/folder dialog request fails.
@@ -23,6 +27,11 @@ pulldown-cmark = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 dirs = "6"
+
+# Runs the chat's models (`engine.rs`). It builds llama.cpp, which needs CMake, a C++ compiler and libclang.
+# ggml can't be built for ARM64 Windows with MSVC, so the chat isn't available there.
+[target.'cfg(not(all(windows, target_arch = "aarch64")))'.dependencies]
+llama-cpp-2 = { version = "=0.1.161", default-features = false }
 
 # macOS: AppKit bindings, to set the Dock icon (`app_icon.rs`).
 [target.'cfg(target_os = "macos")'.dependencies]

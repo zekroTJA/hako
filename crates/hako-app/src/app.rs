@@ -192,6 +192,8 @@ pub enum Confirm {
     DeleteFolder(String),
     CloseWorkspace(PathBuf),
     EmptyTrash,
+    /// The downloaded file of the chat model with this id.
+    DeleteModel(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -217,6 +219,8 @@ pub enum Overlay {
     SpaceSettings(PathBuf),
     /// The active workspace's deleted notes.
     Trash,
+    /// The chat's models.
+    Models,
     Add {
         mode: AddMode,
     },
@@ -231,6 +235,7 @@ pub enum Overlay {
 pub enum Main {
     Editor,
     Graph,
+    Chat,
 }
 
 pub struct SearchUi {
@@ -386,6 +391,7 @@ pub struct App {
     pub waker: Option<Waker>,
     pub toast: Option<Toast>,
     pub updates: crate::update::Updates,
+    pub chat: crate::chat::Chat,
     pub clock: f64,
     pub drop_hover: bool,
     /// The folder a note dragged in the sidebar would land in ("" is the top
@@ -464,6 +470,7 @@ impl App {
             waker: None,
             toast: None,
             updates: crate::update::Updates::default(),
+            chat: crate::chat::Chat::default(),
             clock: 0.0,
             drop_hover: false,
             tree_drop: None,
@@ -614,6 +621,7 @@ impl App {
 
     pub fn update_title(&self, tx: &mut Tx) {
         let title = match (&self.editor, self.space()) {
+            (_, Some(_)) if self.main == Main::Chat => "Chat — Hako".to_owned(),
             (Some(e), Some(sp)) => format!("{} — {}", e.title.text.trim(), sp.name()),
             (None, Some(sp)) => format!("{} — Hako", sp.name()),
             _ => "Hako".to_owned(),
@@ -646,6 +654,13 @@ impl App {
     }
 
     fn nav_step(&mut self, back: bool, tx: &mut Tx) {
+        // From the chat, back is the note it was opened from.
+        if self.main == Main::Chat {
+            if back {
+                self.toggle_chat(tx);
+            }
+            return;
+        }
         self.flush();
         let current = self.editor.as_ref().map(|e| e.rel.clone());
         let Some(sp) = self.space_mut() else { return };
@@ -918,6 +933,7 @@ impl App {
         changed |= self.drain_git(tx);
         changed |= self.poll_history();
         changed |= self.poll_updates();
+        changed |= self.poll_chat();
         changed |= self.load_space_icons();
         changed |= self.purge_trash(clock, tx);
         // Debounced saves.

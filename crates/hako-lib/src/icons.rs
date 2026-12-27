@@ -176,6 +176,21 @@ icon!(
     r#"<path d="M4.5 9.75L8 6.25L11.5 9.75" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    CHAT,
+    "hako-chat",
+    r#"<path d="M4.25 3H11.75C12.6 3 13.25 3.65 13.25 4.5V9.25C13.25 10.1 12.6 10.75 11.75 10.75H7.75L4.9 13.1V10.75H4.25C3.4 10.75 2.75 10.1 2.75 9.25V4.5C2.75 3.65 3.4 3 4.25 3Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M5.5 5.75H10.5M5.5 8H8.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#
+);
+icon!(
+    SEND,
+    "hako-send",
+    r#"<path d="M8 12.75V3.5M4.25 7.25L8 3.5L11.75 7.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    STOP,
+    "hako-stop",
+    r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.4" fill="currentColor"/>"#
+);
+icon!(
     SUN,
     "hako-sun",
     r#"<circle cx="8" cy="8" r="2.6" stroke="currentColor" stroke-width="1.25" fill="none"/><path d="M8 1.9V3.3M8 12.7V14.1M1.9 8H3.3M12.7 8H14.1M3.7 3.7L4.7 4.7M11.3 11.3L12.3 12.3M12.3 3.7L11.3 4.7M4.7 11.3L3.7 12.3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>"#

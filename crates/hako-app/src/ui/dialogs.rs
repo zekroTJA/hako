@@ -63,7 +63,7 @@ pub fn setting(t: &Theme, title: &str, detail: &str, control: El) -> El {
         .child(control)
 }
 
-fn header(t: &Theme, title: &str) -> El {
+pub fn header(t: &Theme, title: &str) -> El {
     row()
         .w_full()
         .items_center()
@@ -1088,6 +1088,14 @@ pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
             "Empty the trash?".to_owned(),
             "Every note in it is deleted for good. They stay in the git history.".to_owned(),
             "Empty trash",
+        ),
+        Confirm::DeleteModel(id) => (
+            "Delete this model?".to_owned(),
+            format!(
+                "The chat can't use {} then until it's downloaded again.",
+                crate::chat::models::Model::find(id).map_or("it", |m| m.name)
+            ),
+            "Delete",
         ),
         Confirm::CloseWorkspace(p) => (
             "Close this workspace?".to_owned(),

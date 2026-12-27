@@ -16,6 +16,7 @@ pub enum Action {
     NewNote,
     Raw,
     Graph,
+    Chat,
     History,
     Sidebar,
     Zen,
@@ -35,12 +36,13 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the settings list them.
-    pub const ALL: [Action; 20] = [
+    pub const ALL: [Action; 21] = [
         Action::Search,
         Action::Find,
         Action::NewNote,
         Action::Raw,
         Action::Graph,
+        Action::Chat,
         Action::History,
         Action::Sidebar,
         Action::Zen,
@@ -66,6 +68,7 @@ impl Action {
             Action::NewNote => "new-note",
             Action::Raw => "raw-markdown",
             Action::Graph => "graph",
+            Action::Chat => "chat",
             Action::History => "history",
             Action::Sidebar => "sidebar",
             Action::Zen => "zen",
@@ -91,6 +94,7 @@ impl Action {
             Action::NewNote => "New note",
             Action::Raw => "Raw markdown",
             Action::Graph => "Graph",
+            Action::Chat => "Chat",
             Action::History => "Version history",
             Action::Sidebar => "Toggle sidebar",
             Action::Zen => "Zen mode",
@@ -117,6 +121,7 @@ impl Action {
             Action::NewNote => "mod+n",
             Action::Raw => "mod+e",
             Action::Graph => "mod+g",
+            Action::Chat => "mod+shift+a",
             // ⌘H hides the app on macOS.
             Action::History if mac => "mod+shift+h",
             Action::History => "mod+h",

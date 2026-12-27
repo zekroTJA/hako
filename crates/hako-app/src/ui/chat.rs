@@ -1,0 +1,551 @@
+//! The chat, in the note's place: the conversation, the field for the next question with the
+//! workspaces it's about, and the dialog to pick a model.
+
+use rune::{El, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text, text_input};
+use rune_kit::{Markdown, ScrollBar};
+
+use crate::app::{App, Confirm, Overlay};
+use crate::chat::agent::{Step, Turn, link_citations};
+use crate::chat::download::Progress;
+use crate::chat::engine;
+use crate::chat::models::{MODELS, Model, size_label};
+use crate::chat::{Run, Stage};
+use crate::hotkeys::Action;
+use crate::theme::Theme;
+use crate::ui::editor::COLUMN;
+use crate::ui::{button, card, dialogs, icon_btn, icons, space_badge};
+
+pub fn pane(s: &App, t: &Theme) -> El {
+    let pane = col()
+        .key("main")
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .child(top_bar(s, t));
+    if !engine::AVAILABLE {
+        return pane
+            .child(empty(t).child(hint(t, "The chat isn't available on ARM64 Windows yet.")));
+    }
+    let c = &s.chat;
+    let body = if c.turns.is_empty() && c.run.is_none() {
+        start(s, t)
+    } else {
+        conversation(s, t)
+    };
+    pane.child(body).child(composer(s, t))
+}
+
+fn hint(t: &Theme, s: &str) -> El {
+    text(s.to_owned()).font(t.ui()).color(t.muted).wrap()
+}
+
+fn empty(t: &Theme) -> El {
+    col()
+        .key("chat-start")
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .center()
+        .px(24.0)
+        .gap(10.0)
+        .child(
+            text("Ask your notes")
+                .font(TextStyle::new(24.0, 680.0).lh(32.0).tracking(-0.3))
+                .color(t.text),
+        )
+}
+
+/// Before the first question: a short word on what this is, and the models until there's one.
+fn start(s: &App, t: &Theme) -> El {
+    let page = empty(t).child(hint(
+        t,
+        "The model runs on this computer. Your notes never leave it.",
+    ));
+    if s.chat_ready() {
+        return page;
+    }
+    if let Some(d) = download(s, t) {
+        return page.child(d);
+    }
+    page.child(
+        col()
+            .key("chat-models")
+            .mt(14.0)
+            .w_full()
+            .max_w(480.0)
+            .padding(6.0)
+            .gap(2.0)
+            .radius(12.0)
+            .border(1.0, t.border)
+            .children(MODELS.iter().map(|m| model_row(s, t, m))),
+    )
+}
+
+fn top_bar(s: &App, t: &Theme) -> El {
+    let keys = &s.cfg.hotkeys;
+    let mut bar = row()
+        .key("topbar")
+        .h(44.0)
+        .px(10.0)
+        .gap(2.0)
+        .items_center()
+        .child(icon_btn(
+            t,
+            "toggle-sidebar",
+            &icons::SIDEBAR,
+            &keys.hint("Toggle sidebar", Action::Sidebar),
+            false,
+            |s: &mut App, _| {
+                s.cfg.sidebar_open = !s.cfg.sidebar_open;
+                s.save_config();
+            },
+        ))
+        .child(text("Chat").font(t.ui_medium()).color(t.text).ml(6.0))
+        .child(spacer());
+    if !engine::AVAILABLE {
+        return bar;
+    }
+    if !s.chat.turns.is_empty() || s.chat.run.is_some() {
+        bar = bar.child(icon_btn(
+            t,
+            "chat-new",
+            &icons::PLUS,
+            "New chat",
+            false,
+            |s: &mut App, tx| s.new_chat(tx),
+        ));
+    }
+    let name = s.chat_model().map_or("Choose a model", |m| m.name);
+    bar.child(
+        row()
+            .key("chat-model")
+            .role("button")
+            .label("Choose a model")
+            .h(28.0)
+            .px(10.0)
+            .gap(5.0)
+            .items_center()
+            .radius(7.0)
+            .hover_fill(t.hover)
+            .focusable(true)
+            .child(text(name).font(t.ui()).color(t.muted))
+            .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.faint))
+            .on_press(|s: &mut App, _: &mut Tx| s.overlay = Overlay::Models),
+    )
+}
+
+fn conversation(s: &App, t: &Theme) -> El {
+    let mut list = col()
+        .key("chat-turns")
+        .w_full()
+        .max_w(COLUMN)
+        .px(48.0)
+        .pt(20.0)
+        .pb(32.0)
+        .gap(22.0);
+    for (i, turn) in s.chat.turns.iter().enumerate() {
+        list = list.child(question(t, i, &turn.question));
+        list = list.child(answer(s, t, i, turn));
+    }
+    if let Some(run) = &s.chat.run {
+        let i = s.chat.turns.len();
+        list = list.child(question(t, i, &run.question));
+        list = list.child(progress(s, t, i, run));
+    }
+    col()
+        .key("chat-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .child(list)
+        .scroll(ScrollSpec::stick_bottom())
+        .scroll_bar_styled(rune_kit::ScrollBarStyle::from_kit(&t.kit).always_visible())
+}
+
+fn question(t: &Theme, i: usize, q: &str) -> El {
+    row()
+        .key(format!("chat-q-{i}"))
+        .w_full()
+        .child(spacer())
+        .child(
+            col()
+                .max_w(460.0)
+                .px(14.0)
+                .py(9.0)
+                .radius(14.0)
+                .fill(t.hover)
+                .child(
+                    text(q.to_owned())
+                        .font(t.body)
+                        .color(t.text)
+                        .wrap()
+                        .selectable(true),
+                ),
+        )
+}
+
+fn markdown(t: &Theme, key: String, source: String, streaming: bool) -> El {
+    Markdown::new(source)
+        .key(key)
+        .streaming(streaming)
+        .streaming_motion(false)
+        .selectable(true)
+        .on_link_tx(
+            |s: &mut App, url: &str, tx: &mut Tx| match url.strip_prefix("hako:") {
+                Some(n) => s.open_source(n.parse().unwrap_or(0), tx),
+                None => {
+                    if let Err(e) = tx.open_url(url) {
+                        s.toast(format!("Couldn't open the link: {e}"), true);
+                    }
+                }
+            },
+        )
+        .style(rune_kit::MarkdownStyle::from_kit(&t.kit).body_font(t.body))
+        .build(&t.kit)
+}
+
+fn answer(s: &App, t: &Theme, i: usize, turn: &Turn) -> El {
+    let (linked, cited) = link_citations(&turn.answer, s.chat.sources.len());
+    let mut out = col()
+        .key(format!("chat-a-{i}"))
+        .w_full()
+        .gap(10.0)
+        .child(markdown(t, format!("chat-md-{i}"), linked, false));
+    if !cited.is_empty() {
+        let mut list = row().key(format!("chat-src-{i}")).flex_wrap().gap(6.0);
+        for n in cited {
+            let source = &s.chat.sources[n - 1];
+            list = list.child(
+                row()
+                    .key(format!("chat-source-{i}-{n}"))
+                    .role("button")
+                    .label(format!("Open {}", source.title))
+                    .help(format!("{} · {}", source.space, source.rel))
+                    .h(26.0)
+                    .px(9.0)
+                    .gap(5.0)
+                    .items_center()
+                    .radius(8.0)
+                    .border(1.0, t.border)
+                    .hover_fill(t.hover)
+                    .focusable(true)
+                    .child(text(n.to_string()).font(t.small()).color(t.accent))
+                    .child(
+                        text(source.title.clone())
+                            .font(t.small())
+                            .color(t.muted)
+                            .truncate(),
+                    )
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.open_source(n, tx)),
+            );
+        }
+        out = out.child(list);
+    }
+    out
+}
+
+/// The answer as it's written, or what the model is doing until then.
+fn progress(s: &App, t: &Theme, i: usize, run: &Run) -> El {
+    let out = col().key(format!("chat-a-{i}")).w_full();
+    let percent = |f: f32| (f * 100.0).round();
+    let doing = match &run.stage {
+        // Its notes aren't numbered here yet, so citations get their links at the end.
+        Stage::Step(Step::Answer(a)) => {
+            return out.child(markdown(t, format!("chat-md-{i}"), a.clone(), true));
+        }
+        _ if run.stopping => "Stopping…".to_owned(),
+        Stage::Loading(f) => {
+            let name = s.chat_model().map_or("the model", |m| m.name);
+            format!("Loading {name}… {}%", percent(*f))
+        }
+        Stage::Step(Step::Reading(f)) => format!("Reading… {}%", percent(*f)),
+        Stage::Step(Step::Lookup(what)) => format!("{what}…"),
+        Stage::Step(Step::Thinking) => "Thinking…".to_owned(),
+    };
+    out.child(text(doing).key("chat-doing").font(t.ui()).color(t.faint))
+}
+
+fn composer(s: &App, t: &Theme) -> El {
+    let ready = s.chat_ready();
+    let placeholder = if ready {
+        "Ask about your notes…"
+    } else if s.chat.download.is_some() {
+        "You can ask as soon as the model is here"
+    } else {
+        "Choose a model to start"
+    };
+    let Some(input) = &s.chat.input else {
+        return el();
+    };
+    let mut column = col()
+        .key("composer")
+        .w_full()
+        .max_w(COLUMN)
+        .px(48.0)
+        .pb(20.0)
+        .gap(8.0);
+    if let Some(e) = &s.chat.error {
+        column = column.child(
+            text(e.clone())
+                .key("chat-error")
+                .font(t.ui())
+                .color(t.danger)
+                .wrap(),
+        );
+    }
+    // Before the first question the start page shows the download.
+    if !s.chat.turns.is_empty() || s.chat.run.is_some() {
+        column = column.children(download(s, t));
+    }
+    let field = text_input(input, t.body)
+        .key("chat-input")
+        .label("Ask about your notes")
+        .w_full()
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .placeholder(placeholder, t.faint)
+        .on_edit(|s: &mut App| s.chat.input_mut())
+        .on_submit(|s: &mut App, tx: &mut Tx| s.ask_chat(tx));
+    let mut below = row().w_full().gap(6.0).items_end();
+    let mut spaces = row()
+        .key("chat-spaces")
+        .grow(1.0)
+        .min_w(0.0)
+        .flex_wrap()
+        .gap(6.0);
+    for i in 0..s.spaces.len() {
+        spaces = spaces.child(space_chip(s, t, i));
+    }
+    below = below.child(spaces);
+    let running = s.chat.run.is_some();
+    let can = running || (ready && !s.chat.text().is_empty());
+    let label = if running { "Stop" } else { "Send (Enter)" };
+    below = below.child(
+        row()
+            .key("chat-send")
+            .role("button")
+            .label(label)
+            .help(label)
+            .size(28.0, 28.0)
+            .center()
+            .radius(14.0)
+            .fill(if can { t.accent } else { t.hover })
+            .focusable(true)
+            .child(
+                icon(if running { &icons::STOP } else { &icons::SEND }, 15.0).color(if can {
+                    rune::Color::WHITE
+                } else {
+                    t.faint
+                }),
+            )
+            .on_press(|s: &mut App, tx: &mut Tx| {
+                if s.chat.run.is_some() {
+                    s.stop_chat();
+                } else {
+                    s.ask_chat(tx);
+                }
+            }),
+    );
+    column = column.child(
+        col()
+            .w_full()
+            .padding(12.0)
+            .gap(10.0)
+            .radius(14.0)
+            .border(1.0, t.border)
+            .fill(if t.dark { t.panel } else { t.bg })
+            .child(
+                col()
+                    .key("chat-field")
+                    .w_full()
+                    .max_h(180.0)
+                    .child(field)
+                    .scroll(ScrollSpec::default()),
+            )
+            .child(below),
+    );
+    col().w_full().items_center().child(column)
+}
+
+/// A workspace that can be used for the answers, or left out.
+fn space_chip(s: &App, t: &Theme, i: usize) -> El {
+    let sp = &s.spaces[i];
+    let on = s.chat_uses(i);
+    let name = sp.name().to_owned();
+    row()
+        .key(format!("chat-space-{i}"))
+        .role("checkbox")
+        .label(name.clone())
+        .help(if on { "Leave these notes out" } else { "Use these notes" })
+        .a11y_selected(on)
+        .h(28.0)
+        .pl(5.0)
+        .pr(9.0)
+        .gap(6.0)
+        .items_center()
+        .radius(8.0)
+        .fill(if on { t.selected } else { t.bg.alpha(0.0) })
+        .hover_fill(if on { t.selected } else { t.hover })
+        .border(1.0, if on { t.accent.alpha(0.45) } else { t.border })
+        .focusable(true)
+        .child(space_badge(sp, t, 18.0, 5.0, on))
+        .child(
+            text(name)
+                .font(t.small())
+                .color(if on { t.text } else { t.faint })
+                .truncate(),
+        )
+        .on_press(move |s: &mut App, _: &mut Tx| s.toggle_chat_space(i))
+}
+
+/// The model being downloaded, or why that didn't work.
+fn download(s: &App, t: &Theme) -> Option<El> {
+    let d = s.chat.download.as_ref()?;
+    let m = d.model;
+    let line = match &d.state {
+        Progress::Loaded(n) => format!(
+            "Downloading {} · {} of {}",
+            m.name,
+            size_label(*n),
+            size_label(m.size)
+        ),
+        Progress::Verifying | Progress::Done => format!("Checking {}…", m.name),
+        Progress::Failed(e) => e.clone(),
+    };
+    let failed = matches!(d.state, Progress::Failed(_));
+    let mut head = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(
+            text(line)
+                .font(t.ui())
+                .color(if failed { t.danger } else { t.text })
+                .wrap()
+                .min_w(0.0),
+        )
+        .child(spacer());
+    if failed {
+        head = head.child(button(
+            t,
+            "chat-retry",
+            "Try again",
+            false,
+            |s: &mut App, _| {
+                if let Some(m) = s.chat.download.as_ref().map(|d| d.model) {
+                    s.pick_model(m);
+                }
+            },
+        ));
+    }
+    head = head.child(button(
+        t,
+        "chat-cancel",
+        "Cancel",
+        false,
+        |s: &mut App, _| {
+            s.chat.download = None;
+        },
+    ));
+    let mut out = col()
+        .key("chat-download")
+        .w_full()
+        .max_w(480.0)
+        .mt(14.0)
+        .gap(10.0)
+        .child(head);
+    if !failed {
+        const WIDTH: f32 = 480.0;
+        out = out.child(
+            row()
+                .w_full()
+                .h(4.0)
+                .radius(2.0)
+                .clip_rounded(2.0)
+                .fill(t.hover)
+                .child(el().h(4.0).w(WIDTH * d.fraction()).fill(t.accent)),
+        );
+    }
+    Some(out)
+}
+
+fn model_row(s: &App, t: &Theme, m: &'static Model) -> El {
+    let here = s.chat.ready.contains(&m.id);
+    let picked = s.chat_model() == Some(m) && here;
+    let mut detail = m.detail.to_owned();
+    if let Some(memory) = s.chat.memory {
+        if memory < m.memory {
+            detail = format!(
+                "Needs {} GB of memory, this computer has {memory}",
+                m.memory
+            );
+        } else if m == Model::suggested(memory) {
+            detail += " · Suggested for this computer";
+        }
+    }
+    let mut r = row()
+        .key(format!("model-{}", m.id))
+        .role("button")
+        .label(m.name)
+        .a11y_selected(picked)
+        .w_full()
+        .min_h(50.0)
+        .px(12.0)
+        .gap(10.0)
+        .items_center()
+        .radius(8.0)
+        .fill(if picked { t.selected } else { t.bg.alpha(0.0) })
+        .hover_fill(if picked { t.selected } else { t.hover })
+        .focusable(true)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text(m.name).font(t.ui_medium()).color(t.text))
+                .child(text(detail).font(t.small()).color(t.faint).truncate()),
+        )
+        .child(
+            text(if here {
+                "Downloaded".to_owned()
+            } else {
+                format!("Download {}", size_label(m.size))
+            })
+            .font(t.small())
+            .color(if here { t.faint } else { t.accent }),
+        )
+        .on_press(move |s: &mut App, _: &mut Tx| s.pick_model(m));
+    if here {
+        r = r.child(icon_btn(
+            t,
+            &format!("model-delete-{}", m.id),
+            &icons::TRASH,
+            "Delete the downloaded model",
+            false,
+            move |s: &mut App, _| s.overlay = Overlay::Confirm(Confirm::DeleteModel(m.id)),
+        ));
+    }
+    r
+}
+
+/// The dialog to pick a model.
+pub fn models(s: &App, t: &Theme) -> El {
+    card(t, "models-dialog", 500.0).child(
+        col()
+            .w_full()
+            .px(22.0)
+            .pt(18.0)
+            .pb(18.0)
+            .gap(2.0)
+            .child(dialogs::header(t, "Choose a model"))
+            .child(
+                text("Models run on this computer. Larger ones answer better, but slower.")
+                    .font(t.small())
+                    .color(t.faint)
+                    .wrap()
+                    .mb(10.0),
+            )
+            .children(MODELS.iter().map(|m| model_row(s, t, m))),
+    )
+}
