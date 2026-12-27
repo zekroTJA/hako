@@ -181,10 +181,11 @@ Useful element keys:
   the `update` scene). On the General settings page, `update-check` asks GitHub (needs `--realtime`), `update-auto` is the
   "Check on startup" switch, and `settings-download` shows once a newer version was found.
 - `chat` opens the chat. `chat-input` is its field, `chat-send` sends or stops, `chat-space-<n>` turns the n-th workspace on or
-  off, `chat-new` starts over, `chat-write` switches between read-only and write mode,
+  off, `chat-new` starts over, `chat-unload` (shown while a model is in memory) unloads it, `chat-write` switches between read-only and write mode,
   `chat-change-<turn>-<n>` is a note it wrote and `chat-undo-<turn>-<n>` takes it back, `chat-model` opens the model dialog with its `model-<id>` rows (`model-delete-<id>`), and
   `chat-source-<turn>-<n>` is a cited note. To test real answers, start from the `chat` scene with `--realtime` and
   `HAKO_MODELS=<dir>`, which is where models are looked for and downloaded to.
+- `chat-unload-after` is the General page's field for the minutes until an unused model is unloaded.
 - `settings-general`, `settings-hotkeys` and `settings-workspace-<n>` (the n-th open workspace, from 0) are the
   pages in the settings dialog's sidebar.
   Scroll a page with e.g. `{"t": 0.3, "type": "wheel", "x": 680, "y": 500, "dy": -400}`.

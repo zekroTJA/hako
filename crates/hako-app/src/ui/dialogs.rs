@@ -301,9 +301,45 @@ fn general(s: &App, t: &Theme) -> Vec<El> {
             workspace_dir(s, t),
         ),
     ];
+    if crate::chat::engine::AVAILABLE {
+        out.push(section(t, "Chat"));
+        out.push(setting(
+            t,
+            "Unload the model after",
+            "Frees its memory when the chat wasn't used for this long. 0 keeps it loaded until Hako quits.",
+            chat_unload(s, t),
+        ));
+    }
     out.extend(crate::ui::update::settings(s, t));
     out.extend(config_location(t));
     out
+}
+
+/// The minutes until an unused model is unloaded.
+fn chat_unload(s: &App, t: &Theme) -> El {
+    let field = text_input(&s.settings.chat_unload, t.ui())
+        .key("chat-unload-after")
+        .label("Minutes until the chat's model is unloaded")
+        .w(56.0)
+        .single_line()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(t.bg)
+        .border(1.0, t.border)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .on_edit(|s: &mut App| &mut s.settings.chat_unload)
+        .on_input_change(|s: &mut App, _| {
+            if let Ok(v) = s.settings.chat_unload.text.trim().parse::<u32>() {
+                s.set_chat_unload(v);
+            }
+        });
+    row()
+        .gap(8.0)
+        .items_center()
+        .child(field)
+        .child(text("minutes").font(t.small()).color(t.muted))
 }
 
 /// The hotkeys: a row for each, whose button records new keys.

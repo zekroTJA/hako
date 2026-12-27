@@ -191,6 +191,11 @@ icon!(
     r#"<path d="M8 12.75V3.5M4.25 7.25L8 3.5L11.75 7.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    EJECT,
+    "hako-eject",
+    r#"<path d="M8 3.75L12.5 9.25H3.5ZM3.75 12.25H12.25" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     STOP,
     "hako-stop",
     r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.4" fill="currentColor"/>"#

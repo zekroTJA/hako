@@ -1296,6 +1296,7 @@ impl App {
 
     pub fn open_settings(&mut self) {
         self.settings.accent = TextEdit::new(self.cfg.accent.clone());
+        self.settings.chat_unload = TextEdit::new(self.cfg.chat_unload.to_string());
         self.show_settings_page(SettingsPage::General);
         self.overlay = Overlay::Settings;
     }

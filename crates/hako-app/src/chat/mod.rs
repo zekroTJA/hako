@@ -13,20 +13,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hako_lib::passages::Doc;
 use rune::{TextEdit, Tx, Waker};
 
 use crate::app::{App, Main, Overlay};
+use crate::config::Config;
 use agent::{Library, Source, Step, Turn};
 use download::{Download, Progress};
 use engine::Engine;
 use models::Model;
 use write::{Change, State};
-
-/// A model that hasn't been used for this long gives its memory back.
-const IDLE: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
 pub struct Chat {
@@ -44,6 +42,10 @@ pub struct Chat {
     pub ready: Vec<&'static str>,
     /// This computer's memory in GB, once looked up.
     pub memory: Option<u64>,
+    /// A model is in memory.
+    pub loaded: bool,
+    /// Seconds without a question until it's unloaded, shared with the worker; 0 is never.
+    idle: Arc<AtomicU64>,
     worker: Option<Worker>,
     runs: u64,
 }
@@ -76,9 +78,14 @@ enum Job {
     Ask(Box<Question>),
     /// Stops the model and removes its file.
     Remove(&'static Model),
+    /// Stops the model, which gives its memory back.
+    Unload,
+    /// The time until that happens by itself was changed.
+    IdleChanged,
 }
 
 enum Event {
+    Loaded(bool),
     Stage(u64, Stage),
     Answered(u64, Result<(Turn, Vec<Source>), String>),
     Removed(Result<(), String>),
@@ -93,7 +100,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(waker: Option<Waker>) -> std::io::Result<Worker> {
+    fn new(waker: Option<Waker>, idle: Arc<AtomicU64>) -> std::io::Result<Worker> {
         let (jobs, rx) = mpsc::channel();
         let (tx, events) = mpsc::channel();
         let stopped = Arc::new(AtomicU64::new(0));
@@ -108,20 +115,38 @@ impl Worker {
                     }
                 };
                 let mut engine: Option<Engine> = None;
+                let mut used = Instant::now();
                 loop {
-                    match rx.recv_timeout(IDLE) {
+                    let idle = idle.load(Ordering::Relaxed);
+                    let job = match time_left(idle, used.elapsed()).filter(|_| engine.is_some()) {
+                        Some(left) => rx.recv_timeout(left),
+                        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    };
+                    match job {
                         Ok(Job::Ask(q)) => {
                             let id = q.id;
                             let answer = answer(&mut engine, *q, &stop, &tell);
+                            used = Instant::now();
+                            // It may have ended by itself, such as without enough memory.
+                            if engine.as_mut().is_some_and(|e| !e.alive()) {
+                                engine = None;
+                            }
+                            tell(Event::Loaded(engine.is_some()));
                             tell(Event::Answered(id, answer));
                         }
                         Ok(Job::Remove(m)) => {
                             engine = None;
+                            tell(Event::Loaded(false));
                             tell(Event::Removed(
                                 download::remove(m).map_err(|e| e.to_string()),
                             ));
                         }
-                        Err(RecvTimeoutError::Timeout) => engine = None,
+                        Ok(Job::Unload) | Err(RecvTimeoutError::Timeout) => {
+                            engine = None;
+                            tell(Event::Loaded(false));
+                        }
+                        // From now on, or typing "15" would unload it at the "1".
+                        Ok(Job::IdleChanged) => used = Instant::now(),
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }
@@ -132,6 +157,11 @@ impl Worker {
             stopped,
         })
     }
+}
+
+/// How long an unused model may stay loaded, `None` for good.
+fn time_left(idle: u64, unused: Duration) -> Option<Duration> {
+    (idle > 0).then(|| Duration::from_secs(idle).saturating_sub(unused))
 }
 
 fn answer(
@@ -154,6 +184,7 @@ fn answer(
         *engine = Some(Engine::start(&path, q.model.context, &mut |f| {
             tell(Event::Stage(q.id, Stage::Loading(f)));
         })?);
+        tell(Event::Loaded(true));
     }
     let Some(running) = engine.as_mut() else {
         return Err("Couldn't start the model".to_owned());
@@ -205,13 +236,14 @@ impl Chat {
 
     fn send(&mut self, job: Job, waker: Option<Waker>) -> Result<(), String> {
         if self.worker.is_none() {
-            self.worker = Some(Worker::new(waker).map_err(|e| e.to_string())?);
+            self.worker = Some(Worker::new(waker, self.idle.clone()).map_err(|e| e.to_string())?);
         }
         let sent = self.worker.as_ref().map(|w| w.jobs.send(job));
         match sent {
             Some(Ok(())) => Ok(()),
             _ => {
                 self.worker = None;
+                self.loaded = false;
                 Err("The chat stopped unexpectedly. Try again.".to_owned())
             }
         }
@@ -228,6 +260,7 @@ impl Chat {
 
     fn take(&mut self, event: Event) {
         match event {
+            Event::Loaded(on) => self.loaded = on,
             Event::Stage(id, stage) => {
                 if let Some(r) = self.run.as_mut().filter(|r| r.id == id) {
                     r.stage = stage;
@@ -325,6 +358,31 @@ impl App {
         }
     }
 
+    /// Frees the model's memory now. An answer being written stops where it is.
+    pub fn unload_model(&mut self) {
+        self.chat.stop();
+        if self.chat.worker.is_some()
+            && let Err(e) = self.chat.send(Job::Unload, self.waker.clone())
+        {
+            self.chat.error = Some(e);
+        }
+    }
+
+    /// Sets after how many minutes without a question the model is unloaded; 0 is never.
+    pub fn set_chat_unload(&mut self, minutes: u32) {
+        self.cfg.chat_unload = minutes.min(Config::MAX_CHAT_UNLOAD);
+        self.save_config();
+        self.share_idle();
+        if self.chat.worker.is_some() {
+            let _ = self.chat.send(Job::IdleChanged, self.waker.clone());
+        }
+    }
+
+    fn share_idle(&self) {
+        let seconds = u64::from(self.cfg.chat_unload) * 60;
+        self.chat.idle.store(seconds, Ordering::Relaxed);
+    }
+
     /// Whether the notes of workspace `i` are used. Until some are picked, it's the active one.
     pub fn chat_uses(&self, i: usize) -> bool {
         match &self.cfg.chat_workspaces {
@@ -375,6 +433,7 @@ impl App {
         // The open note as it is now.
         self.flush();
         let library = self.library();
+        self.share_idle();
         let c = &mut self.chat;
         c.runs += 1;
         let question = Question {
@@ -600,6 +659,62 @@ mod tests {
         assert!(c.turns.is_empty() && c.run.is_some());
         c.take(Event::Answered(3, Ok((turn, vec![]))));
         assert!(c.turns.len() == 1 && c.run.is_none());
+    }
+
+    #[test]
+    fn an_unused_model_has_its_time() {
+        let s = Duration::from_secs;
+        assert_eq!(time_left(600, s(100)), Some(s(500)));
+        assert_eq!(time_left(60, s(100)), Some(s(0)));
+        assert_eq!(time_left(0, s(100)), None);
+    }
+
+    /// Run it like `real_model`.
+    #[test]
+    #[ignore = "needs a downloaded model"]
+    fn real_model_unloads() {
+        let idle = Arc::new(AtomicU64::new(0));
+        let worker = Worker::new(None, idle.clone()).unwrap();
+        let next = || loop {
+            match worker.events.recv_timeout(Duration::from_secs(40)) {
+                Ok(Event::Answered(_, r)) => assert!(!r.unwrap().0.answer.is_empty()),
+                Ok(Event::Loaded(on)) => return Some(on),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        };
+        let ask = |id| {
+            let question = Question {
+                id,
+                model: Model::find("qwen3.5-4b").unwrap(),
+                library: Library::default(),
+                history: vec![],
+                sources: vec![],
+                text: "Say hello.".into(),
+                writing: false,
+            };
+            worker.jobs.send(Job::Ask(Box::new(question))).unwrap();
+            // Once loaded, and again after the answer.
+            assert_eq!((next(), next()), (Some(true), Some(true)));
+        };
+        ask(1);
+        worker.jobs.send(Job::Unload).unwrap();
+        assert_eq!(next(), Some(false));
+        ask(2);
+        // Never, until that's changed, and then counted from there.
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(
+            !worker
+                .events
+                .try_iter()
+                .any(|e| matches!(e, Event::Loaded(false)))
+        );
+        idle.store(3, Ordering::Relaxed);
+        worker.jobs.send(Job::IdleChanged).unwrap();
+        let start = Instant::now();
+        assert_eq!(next(), Some(false));
+        let took = start.elapsed().as_secs_f32();
+        assert!((2.5..5.0).contains(&took), "{took}");
     }
 
     #[test]

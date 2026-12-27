@@ -106,6 +106,17 @@ fn top_bar(s: &App, t: &Theme) -> El {
     if !engine::AVAILABLE {
         return bar;
     }
+    // First, so that no other button moves under the pointer when it goes.
+    if s.chat.loaded {
+        bar = bar.child(icon_btn(
+            t,
+            "chat-unload",
+            &icons::EJECT,
+            "Unload the model to free its memory",
+            false,
+            |s: &mut App, _| s.unload_model(),
+        ));
+    }
     if !s.chat.turns.is_empty() || s.chat.run.is_some() {
         bar = bar.child(icon_btn(
             t,

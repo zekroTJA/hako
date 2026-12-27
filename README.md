@@ -63,6 +63,8 @@ Links in your question are opened, so you can ask for things like "Summarize thi
 | Gemma 4 12B | 7.1 GB | 16 GB |
 | gpt-oss 20B | 11.6 GB | 24 GB |
 
+A model stays in memory until the chat hasn't been used for 10 minutes, which can be changed in the settings. The ⏏ button in the chat unloads it right away. The next question loads it again.
+
 Models use the GPU on macOS. On Windows and Linux they run on the processor, unless Hako is built with `--features vulkan` (which needs the [Vulkan SDK](https://vulkan.lunarg.com)). The chat isn't available on ARM64 Windows.
 
 ## Installation

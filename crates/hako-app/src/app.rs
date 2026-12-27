@@ -284,6 +284,7 @@ pub struct SettingsUi {
     pub tile_color: TextEdit,
     /// Days deleted notes are kept.
     pub trash_days: TextEdit,
+    pub chat_unload: TextEdit,
     /// The hotkey waiting for its new keys.
     pub recording: Option<Action>,
     /// Why the last keys pressed for a hotkey (or its reset) were refused.
@@ -455,6 +456,7 @@ impl App {
                 emoji: TextEdit::new(""),
                 tile_color: TextEdit::new(""),
                 trash_days: TextEdit::new(""),
+                chat_unload: TextEdit::new(""),
                 recording: None,
                 hotkey_error: None,
             },
