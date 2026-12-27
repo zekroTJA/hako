@@ -74,6 +74,9 @@ pub struct Config {
     pub check_updates: bool,
     /// The chat's model (`chat::models`), once one was picked.
     pub chat_model: Option<String>,
+    /// The providers of online models (`Provider::id`) that the user agreed to send notes to.
+    /// Their API keys are in the system's keychain, never in here.
+    pub chat_online: Vec<String>,
     /// Minutes without a question until the chat's model gives its memory back; 0 is never.
     pub chat_unload: u32,
     /// The workspaces the chat uses; the active one until some are picked.
@@ -103,6 +106,7 @@ impl Default for Config {
             history_diff: false,
             check_updates: true,
             chat_model: None,
+            chat_online: Vec::new(),
             chat_unload: 10,
             chat_workspaces: None,
             workspaces: Vec::new(),
@@ -213,6 +217,7 @@ mod tests {
         assert!(c.auto_commit);
         assert!(c.check_updates);
         assert_eq!(c.chat_unload, 10);
+        assert!(c.chat_online.is_empty());
         assert!(c.workspaces[0].auto_sync);
         assert!(!c.history_diff);
         let on = Config {

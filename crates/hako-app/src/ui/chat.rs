@@ -9,8 +9,9 @@ use crate::chat::agent::{Step, Turn, link_citations};
 use crate::chat::download::Progress;
 use crate::chat::engine;
 use crate::chat::models::{MODELS, Model, size_label};
+use crate::chat::online::{ONLINE, Online, Provider};
 use crate::chat::write::{Change, State};
-use crate::chat::{Run, Stage};
+use crate::chat::{Pick, Run, Stage};
 use crate::hotkeys::Action;
 use crate::theme::Theme;
 use crate::ui::editor::COLUMN;
@@ -23,10 +24,6 @@ pub fn pane(s: &App, t: &Theme) -> El {
         .h_full()
         .min_w(0.0)
         .child(top_bar(s, t));
-    if !engine::AVAILABLE {
-        return pane
-            .child(empty(t).child(hint(t, "The chat isn't available on ARM64 Windows yet.")));
-    }
     let c = &s.chat;
     let body = if c.turns.is_empty() && c.run.is_none() {
         start(s, t)
@@ -58,6 +55,13 @@ fn empty(t: &Theme) -> El {
 
 /// Before the first question: a short word on what this is, and the models until there's one.
 fn start(s: &App, t: &Theme) -> El {
+    if let Some(Pick::Online(_)) = s.chat_model().filter(|_| s.chat_ready()) {
+        // The field for the question has the warning above it.
+        return empty(t);
+    }
+    if !engine::AVAILABLE {
+        return empty(t).child(hint(t, NO_LOCAL)).child(online_button(t));
+    }
     let page = empty(t).child(hint(
         t,
         "The model runs on this computer. Your notes never leave it.",
@@ -80,6 +84,29 @@ fn start(s: &App, t: &Theme) -> El {
             .border(1.0, t.border)
             .children(MODELS.iter().map(|m| model_row(s, t, m))),
     )
+    .child(online_button(t))
+}
+
+const NO_LOCAL: &str =
+    "Models can't run on ARM64 Windows yet, so only online ones can be used here.";
+
+fn online_button(t: &Theme) -> El {
+    row()
+        .key("chat-online")
+        .role("button")
+        .label("Use an online model")
+        .h(28.0)
+        .px(10.0)
+        .items_center()
+        .radius(7.0)
+        .hover_fill(t.hover)
+        .focusable(true)
+        .child(
+            text("Use an online model instead (not private)")
+                .font(t.small())
+                .color(t.muted),
+        )
+        .on_press(|s: &mut App, _: &mut Tx| s.overlay = Overlay::Models)
 }
 
 fn top_bar(s: &App, t: &Theme) -> El {
@@ -103,9 +130,6 @@ fn top_bar(s: &App, t: &Theme) -> El {
         ))
         .child(text("Chat").font(t.ui_medium()).color(t.text).ml(6.0))
         .child(spacer());
-    if !engine::AVAILABLE {
-        return bar;
-    }
     // First, so that no other button moves under the pointer when it goes.
     if s.chat.loaded {
         bar = bar.child(icon_btn(
@@ -127,7 +151,9 @@ fn top_bar(s: &App, t: &Theme) -> El {
             |s: &mut App, tx| s.new_chat(tx),
         ));
     }
-    let name = s.chat_model().map_or("Choose a model", |m| m.name);
+    let model = s.chat_model();
+    let name = model.map_or("Choose a model", Pick::name);
+    let online = model.and_then(Pick::provider).is_some();
     let bar = bar.child(
         row()
             .key("chat-model")
@@ -140,6 +166,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
             .radius(7.0)
             .hover_fill(t.hover)
             .focusable(true)
+            .children(online.then(|| icon(&icons::WARNING, 14.0).color(t.danger)))
             .child(text(name).font(t.ui()).color(t.muted))
             .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.faint))
             .on_press(|s: &mut App, _: &mut Tx| s.overlay = Overlay::Models),
@@ -373,7 +400,7 @@ fn progress(s: &App, t: &Theme, i: usize, run: &Run) -> El {
         }
         _ if run.stopping => "Stopping…".to_owned(),
         Stage::Loading(f) => {
-            let name = s.chat_model().map_or("the model", |m| m.name);
+            let name = s.chat_model().map_or("the model", Pick::name);
             format!("Loading {name}… {}%", percent(*f))
         }
         Stage::Step(Step::Reading(f)) => format!("Reading… {}%", percent(*f)),
@@ -418,6 +445,26 @@ fn composer(s: &App, t: &Theme) -> El {
     // Before the first question the start page shows the download.
     if !s.chat.turns.is_empty() || s.chat.run.is_some() {
         column = column.children(download(s, t));
+    }
+    if let Some(p) = s.chat_model().and_then(Pick::provider) {
+        column = column.child(
+            row()
+                .key("chat-not-private")
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(icon(&icons::WARNING, 14.0).color(t.danger))
+                .child(
+                    text(format!(
+                        "Not private: your questions and parts of your notes are sent to {}.",
+                        p.company()
+                    ))
+                    .font(t.small())
+                    .color(t.muted)
+                    .wrap()
+                    .min_w(0.0),
+                ),
+        );
     }
     let field = text_input(input, t.body)
         .key("chat-input")
@@ -593,7 +640,7 @@ fn download(s: &App, t: &Theme) -> Option<El> {
 
 fn model_row(s: &App, t: &Theme, m: &'static Model) -> El {
     let here = s.chat.ready.contains(&m.id);
-    let picked = s.chat_model() == Some(m) && here;
+    let picked = s.chat_model() == Some(Pick::Local(m)) && here;
     let mut detail = m.detail.to_owned();
     if let Some(memory) = s.chat.memory {
         if memory < m.memory {
@@ -650,23 +697,289 @@ fn model_row(s: &App, t: &Theme, m: &'static Model) -> El {
     r
 }
 
+/// An online model in the dialog.
+fn online_row(s: &App, t: &Theme, m: &'static Online) -> El {
+    let allowed = s.chat_allows(m.provider);
+    let picked = s.chat_model() == Some(Pick::Online(m)) && allowed;
+    let mut r = row()
+        .key(format!("model-{}", m.id))
+        .role("button")
+        .label(m.name)
+        .a11y_selected(picked)
+        .w_full()
+        .min_h(34.0)
+        .px(12.0)
+        .gap(10.0)
+        .items_center()
+        .radius(8.0)
+        .fill(if picked { t.selected } else { t.bg.alpha(0.0) })
+        .hover_fill(if picked { t.selected } else { t.hover })
+        .focusable(true)
+        .child(text(m.name).font(t.ui_medium()).color(t.text))
+        .child(
+            text(m.detail)
+                .font(t.small())
+                .color(t.faint)
+                .truncate()
+                .min_w(0.0),
+        )
+        .child(spacer())
+        .on_press(move |s: &mut App, tx: &mut Tx| s.pick_online(m, tx));
+    if !allowed {
+        r = r.child(text("Needs an API key").font(t.small()).color(t.accent));
+    }
+    r
+}
+
+/// A provider's models, with a button for its key once there is one.
+fn provider(s: &App, t: &Theme, p: Provider) -> El {
+    let mut models = ONLINE.iter().filter(|m| m.provider == p).peekable();
+    let first = models.peek().copied();
+    let mut head = row()
+        .w_full()
+        .h(28.0)
+        .mt(4.0)
+        .pl(12.0)
+        .items_center()
+        .child(
+            text(format!("{} from {}", p.product(), p.company()))
+                .font(t.small())
+                .color(t.muted),
+        )
+        .child(spacer());
+    if let Some(m) = first.filter(|_| s.chat_allows(p)) {
+        head = head.child(icon_btn(
+            t,
+            &format!("provider-key-{}", p.id()),
+            &icons::KEY,
+            "Change or remove the API key",
+            false,
+            move |s: &mut App, tx| s.ask_for_key(m, tx),
+        ));
+    }
+    col()
+        .w_full()
+        .child(head)
+        .children(models.map(|m| online_row(s, t, m)))
+}
+
 /// The dialog to pick a model.
 pub fn models(s: &App, t: &Theme) -> El {
+    let note = |s: &'static str| text(s).font(t.small()).color(t.muted).wrap().min_w(0.0);
+    let mut list = col()
+        .key("models-list")
+        .w_full()
+        .min_h(0.0)
+        .max_h(560.0)
+        .px(22.0)
+        .pb(18.0)
+        .gap(2.0)
+        .child(dialogs::section(t, "On this computer"));
+    if engine::AVAILABLE {
+        list = list
+            .child(
+                note(
+                    "Private: your notes never leave it. Larger models answer better, but slower.",
+                )
+                .mb(6.0),
+            )
+            .children(MODELS.iter().map(|m| model_row(s, t, m)));
+    } else {
+        list = list.child(note(NO_LOCAL));
+    }
+    list = list
+        .child(dialogs::section(t, "Online"))
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(icon(&icons::WARNING, 14.0).color(t.danger))
+                .child(note(
+                    "Not private: your questions and parts of your notes are sent to the provider. \
+                     Only models on this computer keep them private.",
+                )
+                .grow(1.0)),
+        )
+        .children(Provider::ALL.map(|p| provider(s, t, p)));
     card(t, "models-dialog", 500.0).child(
         col()
             .w_full()
-            .px(22.0)
-            .pt(18.0)
-            .pb(18.0)
-            .gap(2.0)
-            .child(dialogs::header(t, "Choose a model"))
             .child(
-                text("Models run on this computer. Larger ones answer better, but slower.")
+                col()
+                    .w_full()
+                    .px(22.0)
+                    .pt(18.0)
+                    .child(dialogs::header(t, "Choose a model")),
+            )
+            .child(
+                list.scroll(ScrollSpec::default())
+                    .scroll_bar_styled(rune_kit::ScrollBarStyle::from_kit(&t.kit)),
+            ),
+    )
+}
+
+/// A link to one of a provider's pages.
+fn link(t: &Theme, key: &str, label: String, url: &'static str) -> El {
+    row()
+        .key(key)
+        .role("link")
+        .label(label.clone())
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .child(text(label).font(t.small()).color(t.accent))
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            if let Err(e) = tx.open_url(url) {
+                s.toast(format!("Couldn't open the link: {e}"), true);
+            }
+        })
+}
+
+/// What's sent when a model of `p` is used, before anything is.
+fn warning(t: &Theme, p: Provider) -> El {
+    let line = |s: String| text(s).font(t.ui()).color(t.text).wrap().min_w(0.0);
+    let company = p.company();
+    let mut out = col()
+        .key("online-warning")
+        .w_full()
+        .padding(14.0)
+        .gap(8.0)
+        .radius(10.0)
+        .border(1.0, t.danger.alpha(0.5))
+        .fill(t.danger.alpha(0.08))
+        .child(
+            row()
+                .gap(7.0)
+                .items_center()
+                .child(icon(&icons::WARNING, 16.0).color(t.danger))
+                .child(
+                    text("This is not private")
+                        .font(t.ui_medium())
+                        .color(t.text),
+                ),
+        )
+        .child(line(format!(
+            "Only models on this computer keep your notes private. With this one, these are sent \
+             over the internet to {company}:"
+        )));
+    for what in [
+        "your questions, and its earlier answers in this chat",
+        "titles and contents of notes in the workspaces selected for the chat",
+        "the text of web pages you link",
+    ] {
+        out = out.child(
+            row()
+                .w_full()
+                .gap(7.0)
+                .child(text("•").font(t.ui()).color(t.text))
+                .child(line(what.to_owned()).grow(1.0)),
+        );
+    }
+    if p == Provider::Google {
+        out = out.child(line(
+            "On Google's free tier, people may read it and Google may use it to improve its \
+             products. Google itself advises against sending anything personal there."
+                .to_owned(),
+        ));
+    }
+    out.child(line(format!(
+        "{company} decides how long it's kept and who may see it. Hako can't take it back."
+    )))
+    .child(link(
+        t,
+        "online-privacy",
+        format!("How {company} handles data"),
+        p.privacy_page(),
+    ))
+}
+
+/// The dialog before a provider's models are used for the first time, and to change its key.
+pub fn online(s: &App, t: &Theme, m: &'static Online) -> El {
+    let p = m.provider;
+    let known = s.chat_allows(p);
+    let title = if known {
+        format!("API key for {}", p.product())
+    } else {
+        format!("Use {}?", m.name)
+    };
+    let saving = s.chat.key_saving.is_some();
+    let field = dialogs::field(
+        t,
+        "online-key",
+        "API key",
+        &s.chat.key,
+        if known { "New API key" } else { "API key" },
+        |s: &mut App| &mut s.chat.key,
+    )
+    .on_submit(|s: &mut App, _: &mut Tx| s.save_key());
+    let mut body = col()
+        .w_full()
+        .padding(22.0)
+        .gap(12.0)
+        .child(dialogs::header(t, &title))
+        .child(warning(t, p))
+        .child(field);
+    if let Some(e) = &s.chat.key_error {
+        body = body.child(
+            text(e.clone())
+                .key("online-error")
+                .font(t.ui())
+                .color(t.danger)
+                .wrap(),
+        );
+    }
+    let mut buttons = row().w_full().mt(4.0).gap(8.0);
+    if known {
+        buttons = buttons.child(button(
+            t,
+            "online-remove",
+            "Remove key…",
+            false,
+            move |s: &mut App, _| s.overlay = Overlay::Confirm(Confirm::ForgetProvider(p)),
+        ));
+    }
+    let action = match (saving, known) {
+        (true, _) => "Saving…",
+        (_, true) => "Save key",
+        _ => "Agree and use it",
+    };
+    card(t, "online-dialog", 460.0).child(
+        body.child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .child(
+                    text(format!(
+                        "Kept in this computer's keychain. {} may bill its use, separately from any \
+                         {} subscription.",
+                        p.company(),
+                        p.product()
+                    ))
                     .font(t.small())
                     .color(t.faint)
                     .wrap()
-                    .mb(10.0),
-            )
-            .children(MODELS.iter().map(|m| model_row(s, t, m))),
+                    .grow(1.0)
+                    .min_w(0.0),
+                )
+                .child(link(
+                    t,
+                    "online-get-key",
+                    "Get a key".to_owned(),
+                    p.keys_page(),
+                )),
+        )
+        .child(
+            buttons
+                .child(spacer())
+                .child(button(
+                    t,
+                    "online-cancel",
+                    "Cancel",
+                    false,
+                    |s: &mut App, _| s.cancel_overlay(),
+                ))
+                .child(button(t, "online-agree", action, true, |s: &mut App, _| {
+                    s.save_key()
+                })),
+        ),
     )
 }

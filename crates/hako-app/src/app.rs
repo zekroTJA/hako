@@ -194,6 +194,8 @@ pub enum Confirm {
     EmptyTrash,
     /// The downloaded file of the chat model with this id.
     DeleteModel(&'static str),
+    /// No longer use a provider of online models.
+    ForgetProvider(crate::chat::online::Provider),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -221,6 +223,8 @@ pub enum Overlay {
     Trash,
     /// The chat's models.
     Models,
+    /// What using an online model means for privacy, and the field for its provider's key.
+    Online(&'static crate::chat::online::Online),
     Add {
         mode: AddMode,
     },

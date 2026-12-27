@@ -1,10 +1,15 @@
-//! The chat: questions about the notes of one or more workspaces, answered by a model that runs
-//! on this computer. Notes never leave it; only the model and web pages the user links are fetched.
+//! The chat: questions about the notes of one or more workspaces, answered by a model.
+//!
+//! With a model that runs on this computer, notes never leave it; only the model and web pages the
+//! user links are fetched. With an online model (`online.rs`) they do, so the user has to agree to
+//! that first, and is told as long as one is picked. What was said to one provider, or to a model
+//! on this computer, is never sent to another one.
 
 pub mod agent;
 pub mod download;
 pub mod engine;
 pub mod models;
+pub mod online;
 pub mod page;
 pub mod prompt;
 pub mod write;
@@ -22,9 +27,44 @@ use crate::app::{App, Main, Overlay};
 use crate::config::Config;
 use agent::{Library, Source, Step, Turn};
 use download::{Download, Progress};
-use engine::Engine;
+use engine::{Engine, Generate};
 use models::Model;
+use online::{Online, Provider, Remote};
+use rune::credentials::Credential;
 use write::{Change, State};
+
+/// The model that answers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pick {
+    /// Runs on this computer.
+    Local(&'static Model),
+    /// Gets the questions and parts of the notes sent.
+    Online(&'static Online),
+}
+
+impl Pick {
+    fn find(id: &str) -> Option<Pick> {
+        let local = Model::find(id).filter(|_| engine::AVAILABLE);
+        local
+            .map(Pick::Local)
+            .or_else(|| Online::find(id).map(Pick::Online))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Pick::Local(m) => m.name,
+            Pick::Online(m) => m.name,
+        }
+    }
+
+    /// Who gets what's asked, `None` if it stays here.
+    pub fn provider(self) -> Option<Provider> {
+        match self {
+            Pick::Local(_) => None,
+            Pick::Online(m) => Some(m.provider),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Chat {
@@ -44,6 +84,11 @@ pub struct Chat {
     pub memory: Option<u64>,
     /// A model is in memory.
     pub loaded: bool,
+    /// The API key being entered.
+    pub key: TextEdit,
+    pub key_error: Option<String>,
+    /// The key is on its way to the keychain, for this model.
+    pub key_saving: Option<&'static Online>,
     /// Seconds without a question until it's unloaded, shared with the worker; 0 is never.
     idle: Arc<AtomicU64>,
     worker: Option<Worker>,
@@ -66,9 +111,11 @@ pub enum Stage {
 
 struct Question {
     id: u64,
-    model: &'static Model,
+    model: Pick,
     library: Library,
     history: Vec<Turn>,
+    /// There are earlier turns that the model isn't to see.
+    withheld: bool,
     sources: Vec<Source>,
     text: String,
     writing: bool,
@@ -82,6 +129,8 @@ enum Job {
     Unload,
     /// The time until that happens by itself was changed.
     IdleChanged,
+    /// Keeps a provider's API key in the keychain, or removes it.
+    Key(Provider, Option<String>),
 }
 
 enum Event {
@@ -89,6 +138,8 @@ enum Event {
     Stage(u64, Stage),
     Answered(u64, Result<(Turn, Vec<Source>), String>),
     Removed(Result<(), String>),
+    /// A provider's API key was saved (true) or removed.
+    Key(Provider, bool, Result<(), String>),
 }
 
 /// The thread that keeps the model's process.
@@ -115,6 +166,8 @@ impl Worker {
                     }
                 };
                 let mut engine: Option<Engine> = None;
+                // The keys used so far, since the keychain may ask the user each time.
+                let mut keys: Vec<(Provider, Credential)> = Vec::new();
                 let mut used = Instant::now();
                 loop {
                     let idle = idle.load(Ordering::Relaxed);
@@ -125,8 +178,11 @@ impl Worker {
                     match job {
                         Ok(Job::Ask(q)) => {
                             let id = q.id;
-                            let answer = answer(&mut engine, *q, &stop, &tell);
-                            used = Instant::now();
+                            let local = q.model.provider().is_none();
+                            let answer = answer(&mut engine, &mut keys, *q, &stop, &tell);
+                            if local {
+                                used = Instant::now();
+                            }
                             // It may have ended by itself, such as without enough memory.
                             if engine.as_mut().is_some_and(|e| !e.alive()) {
                                 engine = None;
@@ -147,6 +203,11 @@ impl Worker {
                         }
                         // From now on, or typing "15" would unload it at the "1".
                         Ok(Job::IdleChanged) => used = Instant::now(),
+                        Ok(Job::Key(provider, key)) => {
+                            keys.retain(|k| k.0 != provider);
+                            let done = online::keep_key(provider, key.as_deref());
+                            tell(Event::Key(provider, key.is_some(), done));
+                        }
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }
@@ -164,43 +225,68 @@ fn time_left(idle: u64, unused: Duration) -> Option<Duration> {
     (idle > 0).then(|| Duration::from_secs(idle).saturating_sub(unused))
 }
 
-fn answer(
-    engine: &mut Option<Engine>,
-    q: Question,
-    stopped: &AtomicU64,
+/// The engine with `model` in it, which is loaded unless it's there already.
+fn local<'a>(
+    engine: &'a mut Option<Engine>,
+    model: &Model,
+    id: u64,
     tell: &dyn Fn(Event),
-) -> Result<(Turn, Vec<Source>), String> {
-    let path = q
-        .model
-        .path()
-        .ok_or("There's no folder to keep models in")?;
+) -> Result<&'a mut Engine, String> {
+    let path = model.path().ok_or("There's no folder to keep models in")?;
     let usable = engine
         .as_mut()
         .is_some_and(|e| e.model == path && e.alive());
     if !usable {
         // The old model's memory has to be free before the next one is loaded.
         *engine = None;
-        tell(Event::Stage(q.id, Stage::Loading(0.0)));
-        *engine = Some(Engine::start(&path, q.model.context, &mut |f| {
-            tell(Event::Stage(q.id, Stage::Loading(f)));
-        })?);
+        tell(Event::Stage(id, Stage::Loading(0.0)));
+        *engine = Some(Engine::start(
+            &path,
+            model.family,
+            model.context,
+            &mut |f| tell(Event::Stage(id, Stage::Loading(f))),
+        )?);
         tell(Event::Loaded(true));
     }
-    let Some(running) = engine.as_mut() else {
-        return Err("Couldn't start the model".to_owned());
+    Ok(engine.as_mut().ok_or("Couldn't start the model")?)
+}
+
+fn answer(
+    engine: &mut Option<Engine>,
+    keys: &mut Vec<(Provider, Credential)>,
+    q: Question,
+    stopped: &AtomicU64,
+    tell: &dyn Fn(Event),
+) -> Result<(Turn, Vec<Source>), String> {
+    let mut remote;
+    let (model, family, context): (&mut dyn Generate, _, _) = match q.model {
+        Pick::Local(m) => (local(engine, m, q.id, tell)?, Some(m.family), m.context),
+        Pick::Online(m) => {
+            let known = keys.iter().find(|k| k.0 == m.provider);
+            let key = match known {
+                Some((_, key)) => key.clone(),
+                None => {
+                    let key = online::load_key(m.provider)?;
+                    keys.push((m.provider, key.clone()));
+                    key
+                }
+            };
+            remote = Remote::new(m, key);
+            (&mut remote, None, online::CONTEXT)
+        }
     };
     let mut sources = q.sources;
     let date = crate::note::now_iso();
-    let turn = agent::ask(
-        running,
+    let mut turn = agent::ask(
+        model,
         &agent::Ask {
-            family: q.model.family,
+            family,
             library: &q.library,
             history: &q.history,
             question: &q.text,
             date: date.split('T').next().unwrap_or(&date),
             writing: q.writing,
-            context: q.model.context,
+            context,
             open: &page::open,
         },
         &mut sources,
@@ -209,7 +295,22 @@ fn answer(
             stopped.load(Ordering::Relaxed) < q.id
         },
     )?;
+    turn.sent = q.model.provider();
+    if let Some(p) = turn.sent.filter(|_| q.withheld) {
+        turn.remarks.push(format!(
+            "The earlier part of this chat wasn't sent to {}, so this answer doesn't build on it.",
+            p.company()
+        ));
+    }
     Ok((turn, sources))
+}
+
+/// The turns `model` may be told about. One on this computer may know all of them, but a provider
+/// only those it was sent before: the others can hold notes that were never meant to go there.
+fn seen_by(turns: &[Turn], model: Pick) -> Vec<Turn> {
+    let provider = model.provider();
+    let seen = |t: &&Turn| provider.is_none() || t.sent == provider;
+    turns.iter().filter(seen).cloned().collect()
 }
 
 impl Chat {
@@ -293,6 +394,8 @@ impl Chat {
                 }
                 self.look_for_models();
             }
+            // `App::key_changed` sees to it.
+            Event::Key(..) => {}
         }
     }
 }
@@ -320,14 +423,119 @@ impl App {
     }
 
     /// The model picked, whether it's downloaded or not.
-    pub fn chat_model(&self) -> Option<&'static Model> {
-        Model::find(self.cfg.chat_model.as_deref()?)
+    pub fn chat_model(&self) -> Option<Pick> {
+        Pick::find(self.cfg.chat_model.as_deref()?)
+    }
+
+    /// Whether the user agreed to send things to `provider`, and gave a key for it.
+    pub fn chat_allows(&self, provider: Provider) -> bool {
+        self.cfg.chat_online.iter().any(|p| p == provider.id())
     }
 
     /// Everything's there to answer a question.
     pub fn chat_ready(&self) -> bool {
-        self.chat_model()
-            .is_some_and(|m| self.chat.ready.contains(&m.id))
+        match self.chat_model() {
+            Some(Pick::Local(m)) => self.chat.ready.contains(&m.id),
+            Some(Pick::Online(m)) => self.chat_allows(m.provider),
+            None => false,
+        }
+    }
+
+    /// Picks an online model, or first asks whether its provider may get the notes.
+    pub fn pick_online(&mut self, model: &'static Online, tx: &mut Tx) {
+        if !self.chat_allows(model.provider) {
+            self.ask_for_key(model, tx);
+            return;
+        }
+        self.cfg.chat_model = Some(model.id.to_owned());
+        self.save_config();
+        self.chat.error = None;
+        // Nothing waits for it any more.
+        self.chat.download = None;
+        self.overlay = Overlay::None;
+        tx.focus("chat-input", false);
+    }
+
+    /// Opens the dialog that says what's sent to a model's provider and takes the key for it.
+    pub fn ask_for_key(&mut self, model: &'static Online, tx: &mut Tx) {
+        self.chat.key = TextEdit::new("").secure();
+        self.chat.key.focused = true;
+        self.chat.key_error = None;
+        self.chat.key_saving = None;
+        self.overlay = Overlay::Online(model);
+        tx.focus("online-key", false);
+    }
+
+    /// Agrees to use the model in the dialog with the key entered there.
+    pub fn save_key(&mut self) {
+        let Overlay::Online(model) = self.overlay else {
+            return;
+        };
+        let key = self.chat.key.text.trim().to_owned();
+        if self.chat.key_saving.is_some() {
+            return;
+        }
+        if !online::plausible(&key) {
+            self.chat.key_error = Some(if key.is_empty() {
+                "Enter an API key first.".to_owned()
+            } else {
+                "This isn't an API key: it has spaces or special characters in it.".to_owned()
+            });
+            return;
+        }
+        self.chat.key_error = None;
+        self.chat.stop();
+        let job = Job::Key(model.provider, Some(key));
+        match self.chat.send(job, self.waker.clone()) {
+            Ok(()) => self.chat.key_saving = Some(model),
+            Err(e) => self.chat.key_error = Some(e),
+        }
+    }
+
+    /// Stops using a provider, and removes its key.
+    pub fn forget_provider(&mut self, provider: Provider) {
+        self.chat.stop();
+        self.cfg.chat_online.retain(|p| p != provider.id());
+        if self.chat_model().and_then(Pick::provider) == Some(provider) {
+            self.cfg.chat_model = None;
+        }
+        self.save_config();
+        if let Err(e) = self.chat.send(Job::Key(provider, None), self.waker.clone()) {
+            self.chat.error = Some(e);
+        }
+    }
+
+    fn key_changed(
+        &mut self,
+        provider: Provider,
+        saved: bool,
+        result: Result<(), String>,
+        tx: &mut Tx,
+    ) {
+        let model = self.chat.key_saving.take_if(|m| m.provider == provider);
+        match result {
+            Err(e) if saved => self.chat.key_error = Some(e),
+            Err(e) => {
+                self.chat.error = Some(format!(
+                    "The API key for {} couldn't be removed: {e}",
+                    provider.product()
+                ));
+            }
+            Ok(()) if saved && matches!(self.overlay, Overlay::Online(m) if Some(m) == model) => {
+                self.chat.key = TextEdit::new("");
+                if !self.chat_allows(provider) {
+                    self.cfg.chat_online.push(provider.id().to_owned());
+                }
+                if let Some(m) = model {
+                    self.pick_online(m, tx);
+                }
+            }
+            // The dialog was closed meanwhile, so the user didn't agree after all.
+            Ok(()) if saved && !self.chat_allows(provider) => {
+                let _ = self.chat.send(Job::Key(provider, None), self.waker.clone());
+            }
+            Ok(()) => {}
+        }
     }
 
     /// Picks a model, and gets it if it isn't here yet.
@@ -435,12 +643,15 @@ impl App {
         let library = self.library();
         self.share_idle();
         let c = &mut self.chat;
+        let history = seen_by(&c.turns, model);
         c.runs += 1;
         let question = Question {
             id: c.runs,
             model,
             library,
-            history: c.turns.clone(),
+            // Told once, with the first answer it's true for.
+            withheld: history.is_empty() && !c.turns.is_empty(),
+            history,
             sources: c.sources.clone(),
             text: text.clone(),
             writing: c.writing,
@@ -612,8 +823,12 @@ impl App {
         let c = &mut self.chat;
         let events: Vec<Event> = c.worker.iter().flat_map(|w| w.events.try_iter()).collect();
         let mut changed = !events.is_empty();
+        let mut keys = Vec::new();
         for e in events {
-            c.take(e);
+            match e {
+                Event::Key(provider, saved, result) => keys.push((provider, saved, result)),
+                e => c.take(e),
+            }
         }
         if c.download.as_mut().is_some_and(Download::poll) {
             changed = true;
@@ -624,6 +839,9 @@ impl App {
                 c.download = None;
                 c.look_for_models();
             }
+        }
+        for (provider, saved, result) in keys {
+            self.key_changed(provider, saved, result, tx);
         }
         if changed {
             self.save_changes(tx);
@@ -686,9 +904,10 @@ mod tests {
         let ask = |id| {
             let question = Question {
                 id,
-                model: Model::find("qwen3.5-4b").unwrap(),
+                model: Pick::find("qwen3.5-4b").unwrap(),
                 library: Library::default(),
                 history: vec![],
+                withheld: false,
                 sources: vec![],
                 text: "Say hello.".into(),
                 writing: false,
@@ -779,6 +998,49 @@ mod tests {
         }
     }
 
+    /// A model to test with. An online one needs `HAKO_KEY`, and costs money.
+    fn real(id: &str) -> (Box<dyn Generate>, Option<models::Family>, u32) {
+        match Pick::find(id).expect("a known model") {
+            Pick::Local(m) => {
+                let path = m.path().unwrap();
+                let engine = Engine::start(&path, m.family, m.context, &mut |_| {}).unwrap();
+                (Box::new(engine), Some(m.family), m.context)
+            }
+            Pick::Online(m) => {
+                let store = rune::credentials::Credentials::memory();
+                let key = std::env::var("HAKO_KEY").expect("HAKO_KEY");
+                store.write_account("test", "test", key.as_bytes()).unwrap();
+                let key = store.read_account("test", "test").unwrap().unwrap();
+                (Box::new(Remote::new(m, key)), None, online::CONTEXT)
+            }
+        }
+    }
+
+    #[test]
+    fn a_provider_only_learns_what_it_was_told() {
+        let turn = |q: &str, sent| Turn {
+            question: q.into(),
+            sent,
+            ..Turn::default()
+        };
+        let turns = [
+            turn("private", None),
+            turn("a", Some(Provider::Anthropic)),
+            turn("o", Some(Provider::OpenAi)),
+        ];
+        let seen = |id| -> Vec<String> {
+            let seen = seen_by(&turns, Pick::find(id).unwrap());
+            seen.into_iter().map(|t| t.question).collect()
+        };
+        assert_eq!(seen("claude-opus-5-6"), ["a"]);
+        assert_eq!(seen("claude-haiku-5-5"), ["a"]);
+        assert_eq!(seen("gpt-6-luna"), ["o"]);
+        assert!(seen("gemini-helium").is_empty());
+        if engine::AVAILABLE {
+            assert_eq!(seen("qwen3.5-4b"), ["private", "a", "o"]);
+        }
+    }
+
     /// Asks a real model about a few notes, and prints what it says:
     /// `HAKO_ENGINE=target/debug/hako HAKO_MODELS=<dir> HAKO_MODEL=qwen3.5-4b cargo test -p
     /// hako-app real_model -- --ignored --nocapture`, after a build.
@@ -786,9 +1048,8 @@ mod tests {
     #[ignore = "needs a downloaded model"]
     fn real_model() {
         let id = std::env::var("HAKO_MODEL").unwrap_or_else(|_| "qwen3.5-4b".into());
-        let model = Model::find(&id).expect("a known model");
         let library = real_library();
-        let mut engine = Engine::start(&model.path().unwrap(), model.context, &mut |_| {}).unwrap();
+        let (mut model, family, context) = real(&id);
         let (mut history, mut sources) = (Vec::new(), Vec::new());
         for (question, expected) in [
             ("What do soil and seeds cost together?", "84"),
@@ -801,15 +1062,15 @@ mod tests {
             let mut steps = Vec::new();
             let start = std::time::Instant::now();
             let turn = agent::ask(
-                &mut engine,
+                &mut *model,
                 &agent::Ask {
-                    family: model.family,
+                    family,
                     library: &library,
                     history: &history,
                     question,
                     date: "2026-12-27",
                     writing: false,
-                    context: model.context,
+                    context,
                     open: &page::open,
                 },
                 &mut sources,
@@ -838,9 +1099,8 @@ mod tests {
     #[ignore = "needs a downloaded model"]
     fn real_model_writes() {
         let id = std::env::var("HAKO_MODEL").unwrap_or_else(|_| "qwen3.5-4b".into());
-        let model = Model::find(&id).expect("a known model");
         let library = real_library();
-        let mut engine = Engine::start(&model.path().unwrap(), model.context, &mut |_| {}).unwrap();
+        let (mut model, family, context) = real(&id);
         // `HAKO_ASK=2` asks only the third.
         let only = std::env::var("HAKO_ASK")
             .ok()
@@ -874,15 +1134,15 @@ mod tests {
             }
             let start = std::time::Instant::now();
             let turn = agent::ask(
-                &mut engine,
+                &mut *model,
                 &agent::Ask {
-                    family: model.family,
+                    family,
                     library: &library,
                     history: &[],
                     question,
                     date: "2026-12-27",
                     writing,
-                    context: model.context,
+                    context,
                     open: &page::open,
                 },
                 &mut Vec::new(),

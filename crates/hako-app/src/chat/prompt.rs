@@ -22,6 +22,16 @@ pub struct Prompt {
     pub max: usize,
 }
 
+/// A conversation, before it's written down for a model.
+#[derive(Clone, Debug, Default)]
+pub struct Talk {
+    pub system: String,
+    /// The questions so far, each with the lookups made to answer it.
+    pub turns: Vec<Vec<Exchange>>,
+    /// The longest answer, in tokens.
+    pub max: usize,
+}
+
 /// What the user said, and what the model answered unless it's to answer now.
 pub type Exchange = (String, Option<String>);
 

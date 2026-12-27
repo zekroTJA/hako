@@ -363,7 +363,8 @@ impl App {
     pub fn cancel_overlay(&mut self) {
         self.overlay = match self.overlay {
             Overlay::Confirm(Confirm::EmptyTrash) => Overlay::Trash,
-            Overlay::Confirm(Confirm::DeleteModel(_)) => Overlay::Models,
+            Overlay::Confirm(Confirm::DeleteModel(_) | Confirm::ForgetProvider(_))
+            | Overlay::Online(_) => Overlay::Models,
             _ => Overlay::None,
         };
     }
@@ -982,6 +983,10 @@ impl App {
                 if let Some(m) = crate::chat::models::Model::find(id) {
                     self.remove_model(m);
                 }
+            }
+            Confirm::ForgetProvider(provider) => {
+                self.forget_provider(provider);
+                self.overlay = Overlay::Models;
             }
             Confirm::EmptyTrash => {
                 self.empty_trash();

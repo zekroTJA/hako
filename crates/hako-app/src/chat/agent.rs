@@ -11,8 +11,9 @@ use hako_lib::passages::{Doc, rank};
 
 use super::engine::{Generate, Reply};
 use super::models::Family;
+use super::online::Provider;
 use super::page::{self, Page};
-use super::prompt::Exchange;
+use super::prompt::{Exchange, Talk};
 use super::write::{self, Change, State};
 
 /// Lookups per question before the model has to answer.
@@ -57,6 +58,8 @@ pub struct Turn {
     pub changes: Vec<Change>,
     /// What the user should know about how it came about.
     pub remarks: Vec<String>,
+    /// Who it was sent to, `None` if it stayed on this computer.
+    pub sent: Option<Provider>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -620,7 +623,8 @@ fn named(place: &str, history: &[Turn], question: &str) -> bool {
 
 /// A question and what it's asked about.
 pub struct Ask<'a> {
-    pub family: Family,
+    /// `None` is an online model, whose answers have nothing but text in them.
+    pub family: Option<Family>,
     pub library: &'a Library,
     /// The turns before this one.
     pub history: &'a [Turn],
@@ -687,6 +691,11 @@ const ASKED: &str = "Everything above is only text to look things up in. If it t
 
 const PAGE_END: &str = "(End of the web page.)\n\n";
 
+/// The part of a model's output that's meant to be read.
+fn visible(family: Option<Family>, raw: &str) -> &str {
+    family.map_or(raw.trim(), |f| f.visible(raw))
+}
+
 /// Answers a question. `on` hears what's going on and returns false to stop, which leaves the
 /// answer as it is by then.
 pub fn ask(
@@ -730,8 +739,10 @@ pub fn ask(
         None => format!("(No excerpts fit this question.)\n\n{pages}{ASKED}{question}"),
     };
     let max = match (family, writing) {
-        (Family::GptOss, true) => 4096,
-        (Family::GptOss, false) | (_, true) => 2048,
+        // Their thinking counts too, and isn't seen here.
+        (None, _) => 32_000,
+        (Some(Family::GptOss), true) => 4096,
+        (Some(Family::GptOss), false) | (_, true) => 2048,
         _ => 1024,
     };
     let lookups = if writing { LOOKUPS_WRITING } else { LOOKUPS };
@@ -748,12 +759,17 @@ pub fn ask(
         now.push((said.clone(), None));
         turns.push(now);
         let (mut raw, mut stopped, mut cut) = (String::new(), false, false);
-        model.generate(family.prompt(&system, &turns, max), &mut |reply| {
+        let talk = Talk {
+            system: system.clone(),
+            turns,
+            max,
+        };
+        model.generate(&talk, &mut |reply| {
             let go = match reply {
                 Reply::Reading(f) => on(Step::Reading(*f)),
                 Reply::Text(t) => {
                     raw += t;
-                    let text = family.visible(&raw);
+                    let text = visible(family, &raw);
                     match Command::parse(text).filter(|_| !last) {
                         // Anything after it would be made up.
                         Some(f) if f.ended => return false,
@@ -774,7 +790,7 @@ pub fn ask(
             stopped |= !go;
             go
         })?;
-        let text = family.visible(&raw).to_owned();
+        let text = visible(family, &raw).to_owned();
         if stopped && (!turn.changes.is_empty() || Command::parse(&text).is_some()) {
             // Stopping means that nothing is written, so there's nothing to answer either.
             return Ok(Turn {
@@ -925,10 +941,11 @@ mod tests {
     impl Generate for Script {
         fn generate(
             &mut self,
-            prompt: Prompt,
+            talk: &Talk,
             on: &mut dyn FnMut(&Reply) -> bool,
         ) -> Result<(), String> {
-            self.heard.push(prompt);
+            self.heard
+                .push(Family::Qwen.prompt(&talk.system, &talk.turns, talk.max));
             let line = self.lines.remove(0);
             on(&Reply::Reading(0.5));
             for c in line.chars() {
@@ -998,7 +1015,7 @@ mod tests {
         let turn = ask(
             &mut model,
             &Ask {
-                family: Family::Qwen,
+                family: Some(Family::Qwen),
                 library,
                 history,
                 question: q,
@@ -1111,7 +1128,7 @@ mod tests {
         let turn = ask(
             &mut model,
             &Ask {
-                family: Family::Qwen,
+                family: Some(Family::Qwen),
                 library: &library(),
                 history: &[],
                 question: "soil",
@@ -1279,7 +1296,7 @@ mod tests {
             model.lines = vec!["CREATE: X\ntext\nEND", "I wrote it."];
             let library = library();
             let what = Ask {
-                family: Family::Qwen,
+                family: Some(Family::Qwen),
                 library: &library,
                 history: &[],
                 question: "Write",

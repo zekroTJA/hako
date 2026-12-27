@@ -9,7 +9,8 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
-use super::prompt::Prompt;
+use super::models::Family;
+use super::prompt::{Prompt, Talk};
 
 /// Makes the program run a model instead of the app: `hako --chat-engine <file> <context>`.
 pub const FLAG: &str = "--chat-engine";
@@ -42,16 +43,13 @@ pub enum Reply {
 /// Something that continues a conversation.
 pub trait Generate {
     /// Passes on what happens until the answer ends. `on` returns false to stop early.
-    fn generate(
-        &mut self,
-        prompt: Prompt,
-        on: &mut dyn FnMut(&Reply) -> bool,
-    ) -> Result<(), String>;
+    fn generate(&mut self, talk: &Talk, on: &mut dyn FnMut(&Reply) -> bool) -> Result<(), String>;
 }
 
 /// The app's end of a running engine.
 pub struct Engine {
     pub model: PathBuf,
+    family: Family,
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -59,7 +57,12 @@ pub struct Engine {
 
 impl Engine {
     /// Starts the process and waits until the model is loaded.
-    pub fn start(model: &Path, context: u32, on: &mut dyn FnMut(f32)) -> Result<Engine, String> {
+    pub fn start(
+        model: &Path,
+        family: Family,
+        context: u32,
+        on: &mut dyn FnMut(f32),
+    ) -> Result<Engine, String> {
         let exe = match std::env::var_os("HAKO_ENGINE") {
             // Tests aren't the app themselves.
             Some(p) if cfg!(test) => PathBuf::from(p),
@@ -87,6 +90,7 @@ impl Engine {
         };
         let mut engine = Engine {
             model: model.to_path_buf(),
+            family,
             child,
             input,
             output: BufReader::new(output),
@@ -124,11 +128,8 @@ const STOPPED: &str = "The model stopped unexpectedly. This computer may not hav
                        memory for it; try a smaller one.";
 
 impl Generate for Engine {
-    fn generate(
-        &mut self,
-        prompt: Prompt,
-        on: &mut dyn FnMut(&Reply) -> bool,
-    ) -> Result<(), String> {
+    fn generate(&mut self, talk: &Talk, on: &mut dyn FnMut(&Reply) -> bool) -> Result<(), String> {
+        let prompt = self.family.prompt(&talk.system, &talk.turns, talk.max);
         self.send(&Request::Generate(prompt))?;
         let mut stopping = false;
         loop {

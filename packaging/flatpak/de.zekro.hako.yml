@@ -18,6 +18,8 @@ finish-args:
   # Git sync with remote repositories (HTTPS, or SSH through the user's agent).
   - --share=network
   - --socket=ssh-auth
+  # API keys for the chat's online models are kept in the desktop's keyring.
+  - --talk-name=org.freedesktop.secrets
   # Workspaces are plain folders anywhere in the home directory.
   - --filesystem=home
 

@@ -29,11 +29,20 @@ serde_json = { workspace = true }
 dirs = "6"
 # Turns web pages linked in the chat into markdown (`chat/page.rs`).
 htmd = "0.8.1"
+# Posts to the online models (`chat/online.rs`); rune-update can only fetch.
+ureq = { version = "3.6.1", default-features = false }
 
 # Runs the chat's models (`engine.rs`). It builds llama.cpp, which needs CMake, a C++ compiler and libclang.
 # ggml can't be built for ARM64 Windows with MSVC, so the chat isn't available there.
 [target.'cfg(not(all(windows, target_arch = "aarch64")))'.dependencies]
 llama-cpp-2 = { version = "=0.1.161", default-features = false }
+
+# The system's TLS where there is one, so building needs nothing more; rustls with the system's certificates elsewhere.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+ureq = { version = "3.6.1", default-features = false, features = ["native-tls-no-default"] }
+
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+ureq = { version = "3.6.1", default-features = false, features = ["rustls", "platform-verifier"] }
 
 # macOS: AppKit bindings, to set the Dock icon (`app_icon.rs`).
 [target.'cfg(target_os = "macos")'.dependencies]

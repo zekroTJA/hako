@@ -884,6 +884,7 @@ fn overlay(s: &App, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
         Overlay::SpaceSettings(root) => dialogs::space_settings(s, t, root)?,
         Overlay::Trash => dialogs::trash(s, t)?,
         Overlay::Models => chat::models(s, t),
+        Overlay::Online(m) => chat::online(s, t, m),
         Overlay::Add { mode } => dialogs::add_workspace(s, t, *mode),
         Overlay::Confirm(c) => dialogs::confirm(s, t, c),
         Overlay::Prompt { kind, edit } => dialogs::prompt(t, kind, edit),

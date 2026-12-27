@@ -142,6 +142,15 @@ pub const SCENES: &[Scene] = &[
         s.cfg.theme = ThemeMode::Dark;
     }),
     ("chat-write", chat_write),
+    ("chat-online", |s| {
+        chat_answers(s);
+        s.cfg.chat_online = vec!["anthropic".to_owned()];
+        s.cfg.chat_model = Some("claude-opus-5-6".to_owned());
+    }),
+    ("chat-online-key", |s| {
+        chat_answers(s);
+        s.overlay = Overlay::Online(&crate::chat::online::ONLINE[0]);
+    }),
     ("chat-models", |s| {
         chat_answers(s);
         s.overlay = Overlay::Models;

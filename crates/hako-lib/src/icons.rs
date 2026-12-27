@@ -196,6 +196,16 @@ icon!(
     r#"<path d="M8 3.75L12.5 9.25H3.5ZM3.75 12.25H12.25" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    WARNING,
+    "hako-warning",
+    r#"<path d="M8 2.9L13.6 12.6H2.4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M8 6.4V9.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="10.9" r="0.75" fill="currentColor"/>"#
+);
+icon!(
+    KEY,
+    "hako-key",
+    r#"<circle cx="5.4" cy="10.6" r="2.4" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M7.1 8.9L12.6 3.4M10.4 5.6L12.3 7.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#
+);
+icon!(
     STOP,
     "hako-stop",
     r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.4" fill="currentColor"/>"#

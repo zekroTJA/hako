@@ -9,7 +9,7 @@ use crate::hotkeys::{Action, button_key};
 use crate::theme::Theme;
 use crate::ui::{button, card, path_label};
 
-fn field(
+pub fn field(
     t: &Theme,
     key: &str,
     label: &str,
@@ -1132,6 +1132,16 @@ pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
                 crate::chat::models::Model::find(id).map_or("it", |m| m.name)
             ),
             "Delete",
+        ),
+        Confirm::ForgetProvider(p) => (
+            format!("Stop using {}?", p.product()),
+            format!(
+                "Nothing more is sent to {}, and your API key is removed from this computer. The \
+                 key still works until you delete it at {0}, which may also still have what \
+                 it was sent.",
+                p.company()
+            ),
+            "Remove key",
         ),
         Confirm::CloseWorkspace(p) => (
             "Close this workspace?".to_owned(),

@@ -19,7 +19,12 @@ The chat is in `crates/hako-app/src/chat` and `ui/chat.rs`:
 - `models.rs` is the list of models (pinned Hugging Face files), `download.rs` gets them.
 - `engine.rs` runs a model with llama.cpp in a child process, which is this same binary started with `--chat-engine`. Building
   it needs CMake and libclang. It's left out on ARM64 Windows; the `vulkan` feature turns on GPUs on Windows and Linux.
-- `prompt.rs` writes conversations in each model family's own format. Text from notes must stay a `Piece::Text`, so it can't
+- `online.rs` asks Claude, OpenAI and Gemini instead (**not private**). Nothing may be sent to a provider before the user agreed to
+  that (`Config::chat_online`), the warnings in `ui/chat.rs` must stay, and `seen_by` in `mod.rs` keeps turns from other models out.
+  Keys are in the system's keychain, never in the config. Its tests use a local server; debug builds ask one instead of the
+  providers with `HAKO_ONLINE=http://127.0.0.1:<port>`. `HAKO_MODEL=claude-opus-5-6 HAKO_KEY=<key>` runs the `real_model` tests on
+  an online model, which costs money. Look model names and request formats up in the providers' docs when changing them.
+- `prompt.rs` writes conversations in each local model family's own format. Text from notes must stay a `Piece::Text`, so it can't
   become a control token.
 - `agent.rs` finds note sections for a question (`hako-lib/src/passages.rs`) and lets the model look further with plain
   `SEARCH:`, `READ:` and `LIST:` lines, and in write mode write notes with `CREATE:`, `ADD:` and `EDIT:` up to a line `END`. Its tests use a scripted model. After changing the
@@ -105,6 +110,8 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `chat-dark` | the same in the dark theme |
 | `chat-write` | the chat in write mode, with a created note, an undone change and a failed one |
 | `chat-models` | the dialog to pick a model |
+| `chat-online` | the chat with an online model picked, which shows the privacy warning |
+| `chat-online-key` | the dialog that asks before an online provider is first used |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
@@ -185,6 +192,9 @@ Useful element keys:
   `chat-change-<turn>-<n>` is a note it wrote and `chat-undo-<turn>-<n>` takes it back, `chat-model` opens the model dialog with its `model-<id>` rows (`model-delete-<id>`), and
   `chat-source-<turn>-<n>` is a cited note. To test real answers, start from the `chat` scene with `--realtime` and
   `HAKO_MODELS=<dir>`, which is where models are looked for and downloaded to.
+- `model-<id>` of an online model opens the dialog for its provider's key, unless there is one: `online-key` is the field,
+  `online-agree` saves it and `online-remove` removes it. `provider-key-<anthropic|openai|google>` opens it again. Headless runs
+  keep keys in memory, never in the real keychain.
 - `chat-unload-after` is the General page's field for the minutes until an unused model is unloaded.
 - `settings-general`, `settings-hotkeys` and `settings-workspace-<n>` (the n-th open workspace, from 0) are the
   pages in the settings dialog's sidebar.
