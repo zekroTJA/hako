@@ -161,6 +161,11 @@ icon!(
     r#"<rect x="5.25" y="5.25" width="8" height="8" rx="1.6" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.75 5.25V4.1C10.75 3.35 10.15 2.75 9.4 2.75H4.1C3.35 2.75 2.75 3.35 2.75 4.1V9.4C2.75 10.15 3.35 10.75 4.1 10.75H5.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#
 );
 icon!(
+    PENCIL,
+    "hako-pencil",
+    r#"<path d="M3.25 12.75L3.9 10.1L10.6 3.4C11.1 2.9 11.9 2.9 12.4 3.4L12.6 3.6C13.1 4.1 13.1 4.9 12.6 5.4L5.9 12.1ZM9.5 4.5L11.5 6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     CHECK,
     "hako-check",
     r#"<path d="M3.25 8.5L6.5 11.5L12.75 4.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#

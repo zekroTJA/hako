@@ -40,7 +40,7 @@ pub const MODELS: &[Model] = &[
         size: 2_740_937_888,
         sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
         memory: 8,
-        context: 8192,
+        context: 16384,
         family: Family::Qwen,
     },
     Model {
@@ -53,7 +53,7 @@ pub const MODELS: &[Model] = &[
         size: 5_680_522_464,
         sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
         memory: 16,
-        context: 12288,
+        context: 16384,
         family: Family::Qwen,
     },
     Model {

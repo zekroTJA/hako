@@ -9,6 +9,7 @@ use crate::chat::agent::{Step, Turn, link_citations};
 use crate::chat::download::Progress;
 use crate::chat::engine;
 use crate::chat::models::{MODELS, Model, size_label};
+use crate::chat::write::{Change, State};
 use crate::chat::{Run, Stage};
 use crate::hotkeys::Action;
 use crate::theme::Theme;
@@ -116,7 +117,7 @@ fn top_bar(s: &App, t: &Theme) -> El {
         ));
     }
     let name = s.chat_model().map_or("Choose a model", |m| m.name);
-    bar.child(
+    let bar = bar.child(
         row()
             .key("chat-model")
             .role("button")
@@ -131,7 +132,45 @@ fn top_bar(s: &App, t: &Theme) -> El {
             .child(text(name).font(t.ui()).color(t.muted))
             .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.faint))
             .on_press(|s: &mut App, _: &mut Tx| s.overlay = Overlay::Models),
-    )
+    );
+    bar.child(write_switch(s, t))
+}
+
+/// Whether the model may write notes.
+fn write_switch(s: &App, t: &Theme) -> El {
+    let on = s.chat.writing;
+    let side = |write: bool| {
+        let (glyph, name) =
+            if write { (&icons::PENCIL, "Write") } else { (&icons::EYE, "Read-only") };
+        let mut side = row().h(24.0).px(8.0).gap(5.0).items_center().radius(6.0);
+        let mut color = t.faint;
+        if write == on {
+            side = side.fill(if write { t.accent } else { t.bg });
+            color = if write { rune::Color::WHITE } else { t.text };
+        }
+        side.child(icon(glyph, 14.0).color(color))
+            .child(text(name).font(t.small()).color(color))
+    };
+    let help = if on {
+        "The chat can create and change notes. Click to only let it read them."
+    } else {
+        "The chat can't change your notes. Click to let it write."
+    };
+    row()
+        .key("chat-write")
+        .role("switch")
+        .label("Let the chat write notes")
+        .help(help)
+        .a11y_selected(on)
+        .ml(4.0)
+        .padding(2.0)
+        .items_center()
+        .radius(8.0)
+        .fill(t.hover)
+        .focusable(true)
+        .child(side(false))
+        .child(side(true))
+        .on_press(|s: &mut App, _: &mut Tx| s.chat.writing = !s.chat.writing)
 }
 
 fn conversation(s: &App, t: &Theme) -> El {
@@ -242,7 +281,74 @@ fn answer(s: &App, t: &Theme, i: usize, turn: &Turn) -> El {
         }
         out = out.child(list);
     }
+    for (n, c) in turn.changes.iter().enumerate() {
+        out = out.child(change(t, i, n, c));
+    }
+    for r in &turn.remarks {
+        out = out.child(text(r.clone()).font(t.small()).color(t.faint).wrap());
+    }
     out
+}
+
+/// A note written for answer `i`, with the button to take it back.
+fn change(t: &Theme, i: usize, n: usize, c: &Change) -> El {
+    let doing = match (&c.state, c.new) {
+        (State::Failed(e), _) => {
+            return text(format!("“{}” wasn't saved: {e}.", c.title))
+                .key(format!("chat-change-{i}-{n}"))
+                .font(t.ui())
+                .color(t.danger)
+                .wrap();
+        }
+        (State::Undone, _) => "Undone",
+        (_, true) => "Created",
+        (_, false) => "Changed",
+    };
+    let undone = c.state == State::Undone;
+    let mut card = row()
+        .key(format!("chat-change-{i}-{n}"))
+        .min_w(0.0)
+        .h(32.0)
+        .px(10.0)
+        .gap(7.0)
+        .items_center()
+        .radius(8.0)
+        .border(1.0, t.border)
+        .child(icon(&icons::NOTE, 15.0).color(if undone { t.faint } else { t.accent }))
+        .child(text(doing).font(t.ui()).color(t.muted))
+        .child(
+            text(c.title.clone())
+                .font(t.ui_medium())
+                .color(if undone { t.faint } else { t.text })
+                .truncate(),
+        );
+    // There's nothing to open once a new note is gone again.
+    if !(undone && c.new) {
+        card = card
+            .role("button")
+            .label(format!("Open {}", c.title))
+            .hover_fill(t.hover)
+            .focusable(true)
+            .on_press(move |s: &mut App, tx: &mut Tx| s.open_change(i, n, tx));
+    }
+    let mut line = row().w_full().gap(6.0).items_center().child(card);
+    if c.state == State::Saved {
+        line = line.child(
+            row()
+                .key(format!("chat-undo-{i}-{n}"))
+                .role("button")
+                .label(format!("Undo writing {}", c.title))
+                .h(32.0)
+                .px(10.0)
+                .items_center()
+                .radius(8.0)
+                .hover_fill(t.hover)
+                .focusable(true)
+                .child(text("Undo").font(t.ui()).color(t.muted))
+                .on_press(move |s: &mut App, tx: &mut Tx| s.undo_change(i, n, tx)),
+        );
+    }
+    line
 }
 
 /// The answer as it's written, or what the model is doing until then.
@@ -269,7 +375,11 @@ fn progress(s: &App, t: &Theme, i: usize, run: &Run) -> El {
 fn composer(s: &App, t: &Theme) -> El {
     let ready = s.chat_ready();
     let placeholder = if ready {
-        "Ask about your notes…"
+        if s.chat.writing {
+            "Ask about your notes, or have one written…"
+        } else {
+            "Ask about your notes…"
+        }
     } else if s.chat.download.is_some() {
         "You can ask as soon as the model is here"
     } else {

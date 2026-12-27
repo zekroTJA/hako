@@ -52,6 +52,10 @@ Browse and restore earlier versions of a note.
 
 Ask questions about the notes of one or more workspaces (Ctrl/⌘+Shift+A, or the button above the trash). You choose a model, which is downloaded from Hugging Face once, and then runs on your computer: your notes are not sent anywhere. Answers name the notes they're from.
 
+The chat only reads your notes until you switch it to "Write" at the top right. Then you can also have it create and change notes, and undo each change below the answer. It's read-only again whenever Hako starts.
+
+Links in your question are opened, so you can ask for things like "Summarize this documentation in a new note: https://example.com/docs". Only the links you type yourself are opened, up to three at once, and only the text that's on the page without running scripts is read. Of long pages, the model reads as much as it has room for, and the chat says how much that was.
+
 | Model | Download | Memory |
 |---|---|---|
 | Qwen 3.5 4B | 2.7 GB | 8 GB |

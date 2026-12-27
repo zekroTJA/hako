@@ -141,6 +141,7 @@ pub const SCENES: &[Scene] = &[
         chat_answers(s);
         s.cfg.theme = ThemeMode::Dark;
     }),
+    ("chat-write", chat_write),
     ("chat-models", |s| {
         chat_answers(s);
         s.overlay = Overlay::Models;
@@ -204,6 +205,7 @@ fn chat_answers(s: &mut App) {
         question: question.to_owned(),
         exchanges: Vec::new(),
         answer: answer.to_owned(),
+        ..Turn::default()
     };
     s.chat.turns = vec![
         turn(
@@ -217,6 +219,54 @@ fn chat_answers(s: &mut App) {
         ),
     ];
     s.chat.input_mut().text = "Which seeds do I still have to order?".to_owned();
+}
+
+/// Write mode, after an answer that created a note, changed one and couldn't save a third.
+fn chat_write(s: &mut App) {
+    use crate::chat::agent::Turn;
+    use crate::chat::write::{Change, State};
+    demo(s, false);
+    s.show_chat();
+    s.chat.memory = Some(16);
+    s.chat.ready = vec!["qwen3.5-4b"];
+    s.cfg.chat_model = Some("qwen3.5-4b".to_owned());
+    s.chat.writing = true;
+    let change = |rel: &str, title: &str, new: bool, state: State| Change {
+        root: dir("Personal"),
+        rel: Some(rel.to_owned()),
+        new,
+        folder: String::new(),
+        title: title.to_owned(),
+        before: String::new(),
+        after: String::new(),
+        state,
+    };
+    s.chat.turns = vec![Turn {
+        question: "Please summarize this documentation for me in a new note:\n\n\
+                   https://example.com/some/docs"
+            .to_owned(),
+        answer: "I summarized the documentation in a new note and linked it from your ideas."
+            .to_owned(),
+        changes: vec![
+            change(
+                "notes/companion-planting.md",
+                "Companion Planting",
+                true,
+                State::Saved,
+            ),
+            change("notes/ideas.md", "Ideas", false, State::Undone),
+            change(
+                "notes/reading-list.md",
+                "Reading List",
+                false,
+                State::Failed("it was changed in the meantime".to_owned()),
+            ),
+        ],
+        remarks: vec![
+            "The page on example.com is too long for this model. It read the first 40%.".to_owned(),
+        ],
+        ..Turn::default()
+    }];
 }
 
 /// "Garden Budget" with three committed versions and the history panel open.

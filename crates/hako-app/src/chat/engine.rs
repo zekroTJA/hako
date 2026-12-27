@@ -32,8 +32,10 @@ pub enum Reply {
     Reading(f32),
     /// The next bit of the answer.
     Text(String),
-    /// The answer is complete, or was cut short.
-    End,
+    /// The answer has ended; `cut` when that's only because it got too long.
+    End {
+        cut: bool,
+    },
     Failed(String),
 }
 
@@ -132,7 +134,10 @@ impl Generate for Engine {
         loop {
             let reply = self.reply()?;
             match reply {
-                Reply::End => return Ok(()),
+                Reply::End { .. } => {
+                    on(&reply);
+                    return Ok(());
+                }
                 Reply::Failed(e) => return Err(e),
                 // Replies come at least once per batch, so a stop is noticed soon.
                 _ if !stopping && !on(&reply) => {
@@ -294,7 +299,7 @@ mod serve {
         tell(&Reply::Ready);
         for prompt in requests {
             match session.generate(&prompt, &cancel) {
-                Ok(()) => tell(&Reply::End),
+                Ok(cut) => tell(&Reply::End { cut }),
                 Err(e) => tell(&Reply::Failed(e)),
             }
             // A cancel belongs to the answer it came in for.
@@ -374,7 +379,8 @@ mod serve {
             }
         }
 
-        fn generate(&mut self, prompt: &Prompt, cancel: &AtomicBool) -> Result<(), String> {
+        /// Whether the answer was cut off for being too long.
+        fn generate(&mut self, prompt: &Prompt, cancel: &AtomicBool) -> Result<bool, String> {
             let tokens = self.fit(prompt)?;
             let same = self.seen.iter().zip(&tokens).take_while(|(a, b)| a == b);
             // The last token is always read again: the answer starts from its result.
@@ -382,7 +388,7 @@ mod serve {
             let start = self.seen.len();
             for part in tokens[start..].chunks(BATCH) {
                 if cancel.load(Ordering::Relaxed) {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let done = self.seen.len() - start;
                 tell(&Reply::Reading(
@@ -400,12 +406,12 @@ mod serve {
             let mut pending = Vec::new();
             for _ in 0..prompt.max {
                 if cancel.load(Ordering::Relaxed) {
-                    return Ok(());
+                    return Ok(false);
                 }
                 // Accepts the token too.
                 let token = sampler.sample(&self.context, -1);
                 if self.vocab.is_eog(token) {
-                    break;
+                    return Ok(false);
                 }
                 pending.extend(self.vocab.token_to_piece(token, true, None));
                 let text = take_text(&mut pending);
@@ -414,7 +420,7 @@ mod serve {
                 }
                 self.decode(&[token])?;
             }
-            Ok(())
+            Ok(true)
         }
     }
 

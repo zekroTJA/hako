@@ -22,8 +22,12 @@ The chat is in `crates/hako-app/src/chat` and `ui/chat.rs`:
 - `prompt.rs` writes conversations in each model family's own format. Text from notes must stay a `Piece::Text`, so it can't
   become a control token.
 - `agent.rs` finds note sections for a question (`hako-lib/src/passages.rs`) and lets the model look further with plain
-  `SEARCH:`, `READ:` and `LIST:` lines. Its tests use a scripted model. After changing the
-  prompt, also ask a real one: `HAKO_ENGINE=$PWD/target/debug/hako HAKO_MODELS=<dir> cargo test -p hako-app real_model -- --ignored --nocapture`.
+  `SEARCH:`, `READ:` and `LIST:` lines, and in write mode write notes with `CREATE:`, `ADD:` and `EDIT:` up to a line `END`. Its tests use a scripted model. After changing the
+  prompt, also ask a real one: `HAKO_ENGINE=$PWD/target/debug/hako HAKO_MODELS=<dir> cargo test -p hako-app real_model -- --ignored --nocapture`
+  (`HAKO_ASK=<n>` runs only one of `real_model_writes`' requests).
+- `write.rs` has the changes to notes. The agent only collects them; `App::save_changes` saves them when the answer is complete,
+  and only if write mode (`Chat::writing`, never kept in the config) is still on and the note hasn't changed since the question.
+- `page.rs` opens links from the user's question. Never open one from a note, a page or an answer: it could carry notes away.
 
 A markdown feature goes into `hako-lib` first, then into both `hako-app/src/live.rs` or `ui/editor.rs` and
 `hako-static/src/render.rs` with `style.css`. Paths like `src/demo.rs` below are in `crates/hako-app`, unless said otherwise.
@@ -99,6 +103,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `chat` | the chat before a model was picked |
 | `chat-answers` | a chat with two answers, using two of three workspaces |
 | `chat-dark` | the same in the dark theme |
+| `chat-write` | the chat in write mode, with a created note, an undone change and a failed one |
 | `chat-models` | the dialog to pick a model |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
 
@@ -176,7 +181,8 @@ Useful element keys:
   the `update` scene). On the General settings page, `update-check` asks GitHub (needs `--realtime`), `update-auto` is the
   "Check on startup" switch, and `settings-download` shows once a newer version was found.
 - `chat` opens the chat. `chat-input` is its field, `chat-send` sends or stops, `chat-space-<n>` turns the n-th workspace on or
-  off, `chat-new` starts over, `chat-model` opens the model dialog with its `model-<id>` rows (`model-delete-<id>`), and
+  off, `chat-new` starts over, `chat-write` switches between read-only and write mode,
+  `chat-change-<turn>-<n>` is a note it wrote and `chat-undo-<turn>-<n>` takes it back, `chat-model` opens the model dialog with its `model-<id>` rows (`model-delete-<id>`), and
   `chat-source-<turn>-<n>` is a cited note. To test real answers, start from the `chat` scene with `--realtime` and
   `HAKO_MODELS=<dir>`, which is where models are looked for and downloaded to.
 - `settings-general`, `settings-hotkeys` and `settings-workspace-<n>` (the n-th open workspace, from 0) are the

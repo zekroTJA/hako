@@ -1,13 +1,15 @@
 //! The chat: questions about the notes of one or more workspaces, answered by a model that runs
-//! on this computer. Nothing leaves it; only the model itself is downloaded.
+//! on this computer. Notes never leave it; only the model and web pages the user links are fetched.
 
 pub mod agent;
 pub mod download;
 pub mod engine;
 pub mod models;
+pub mod page;
 pub mod prompt;
+pub mod write;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -21,6 +23,7 @@ use agent::{Library, Source, Step, Turn};
 use download::{Download, Progress};
 use engine::Engine;
 use models::Model;
+use write::{Change, State};
 
 /// A model that hasn't been used for this long gives its memory back.
 const IDLE: Duration = Duration::from_secs(600);
@@ -34,6 +37,8 @@ pub struct Chat {
     /// The question being answered.
     pub run: Option<Run>,
     pub error: Option<String>,
+    /// The model may create and change notes. Off whenever Hako starts.
+    pub writing: bool,
     pub download: Option<Download>,
     /// The models whose files are here.
     pub ready: Vec<&'static str>,
@@ -64,6 +69,7 @@ struct Question {
     history: Vec<Turn>,
     sources: Vec<Source>,
     text: String,
+    writing: bool,
 }
 
 enum Job {
@@ -162,6 +168,9 @@ fn answer(
             history: &q.history,
             question: &q.text,
             date: date.split('T').next().unwrap_or(&date),
+            writing: q.writing,
+            context: q.model.context,
+            open: &page::open,
         },
         &mut sources,
         &mut |step| {
@@ -229,7 +238,7 @@ impl Chat {
                     return;
                 };
                 match result {
-                    Ok((turn, sources)) if !turn.answer.is_empty() => {
+                    Ok((turn, sources)) if !turn.answer.is_empty() || !turn.changes.is_empty() => {
                         self.turns.push(turn);
                         self.sources = sources;
                     }
@@ -337,8 +346,12 @@ impl App {
     fn library(&self) -> Library {
         let used = (0..self.spaces.len()).filter(|i| self.chat_uses(*i));
         let mut out = Library::default();
-        for sp in used.map(|i| &self.spaces[i]) {
+        for i in used {
+            let sp = &self.spaces[i];
             let space = out.spaces.len();
+            if self.active == Some(i) {
+                out.home = space;
+            }
             out.spaces.push((sp.ws.root.clone(), sp.name().to_owned()));
             out.docs.extend(sp.ws.notes.iter().map(|n| Doc {
                 space,
@@ -371,6 +384,7 @@ impl App {
             history: c.turns.clone(),
             sources: c.sources.clone(),
             text: text.clone(),
+            writing: c.writing,
         };
         c.error = None;
         if let Err(e) = c.send(Job::Ask(Box::new(question)), self.waker.clone()) {
@@ -407,14 +421,28 @@ impl App {
         let Some(source) = n.checked_sub(1).and_then(|i| self.chat.sources.get(i)) else {
             return;
         };
-        let (root, rel, title) = (
-            source.root.clone(),
-            source.rel.clone(),
-            source.title.clone(),
-        );
+        let source = source.clone();
+        self.open_from_chat(&source.root, &source.rel, &source.title, tx);
+    }
+
+    /// Opens a note the chat wrote.
+    pub fn open_change(&mut self, turn: usize, n: usize, tx: &mut Tx) {
+        let change = self.chat.turns.get(turn).and_then(|t| t.changes.get(n));
+        if let Some(Change {
+            root,
+            rel: Some(rel),
+            title,
+            ..
+        }) = change.cloned()
+        {
+            self.open_from_chat(&root, &rel, &title, tx);
+        }
+    }
+
+    fn open_from_chat(&mut self, root: &Path, rel: &str, title: &str, tx: &mut Tx) {
         let found = self
-            .space_index(&root)
-            .filter(|i| self.spaces[*i].ws.index_of(&rel).is_some());
+            .space_index(root)
+            .filter(|i| self.spaces[*i].ws.index_of(rel).is_some());
         let Some(i) = found else {
             self.toast(format!("“{title}” isn't there any more"), true);
             return;
@@ -422,11 +450,106 @@ impl App {
         if self.active != Some(i) {
             self.switch_space(i, tx);
         }
-        self.open_note(&rel, tx);
+        self.open_note(rel, tx);
+    }
+
+    /// Saves the notes written for the last answer.
+    fn save_changes(&mut self, tx: &mut Tx) {
+        let pending = |t: &Turn| t.changes.iter().any(|c| c.state == State::Pending);
+        if !self.chat.turns.last().is_some_and(pending) {
+            return;
+        }
+        // What was typed since the question counts as a change to the note.
+        self.flush();
+        let last = self.chat.turns.len() - 1;
+        for n in 0..self.chat.turns[last].changes.len() {
+            let mut change = self.chat.turns[last].changes[n].clone();
+            let saved = if self.chat.writing {
+                self.save_change(&mut change, tx)
+            } else {
+                Err("writing was turned off".to_owned())
+            };
+            change.state = saved.map_or_else(State::Failed, |()| State::Saved);
+            self.chat.turns[last].changes[n] = change;
+        }
+    }
+
+    fn save_change(&mut self, change: &mut Change, tx: &mut Tx) -> Result<(), String> {
+        let i = self
+            .space_index(&change.root)
+            .ok_or("its workspace isn't open any more")?;
+        let ws = &mut self.spaces[i].ws;
+        let after = crate::note::normalize_body(&change.after);
+        let at = match &change.rel {
+            None => {
+                let title = ws.free_title(&change.title);
+                ws.create_note(&change.folder, &title, &after)
+            }
+            Some(rel) => {
+                let at = ws.index_of(rel).ok_or("it isn't there any more")?;
+                let note = ws.notes[at].clone();
+                if note.body != change.before {
+                    return Err("it was changed in the meantime".to_owned());
+                }
+                ws.save_note(at, &note.title, &note.tags, &after)
+                    .map(|(at, _)| at)
+            }
+        };
+        let note = &ws.notes[at.map_err(|e| e.to_string())?];
+        change.title = note.title.clone();
+        change.after = note.body.clone();
+        let rel = note.rel.clone();
+        change.rel = Some(rel.clone());
+        self.schedule_commit(i);
+        self.show_change(i, &rel, tx);
+        Ok(())
+    }
+
+    /// Keeps the open note in step with its file.
+    fn show_change(&mut self, space: usize, rel: &str, tx: &mut Tx) {
+        if self.active == Some(space) && self.editor.as_ref().is_some_and(|e| e.rel == rel) {
+            self.reload_space(space, tx);
+        }
+    }
+
+    /// Takes back a note the chat wrote, unless it was changed since.
+    pub fn undo_change(&mut self, turn: usize, n: usize, tx: &mut Tx) {
+        let change = self.chat.turns.get(turn).and_then(|t| t.changes.get(n));
+        let Some(change) = change.filter(|c| c.state == State::Saved).cloned() else {
+            return;
+        };
+        self.flush();
+        match self.take_back(&change, tx) {
+            Ok(()) => self.chat.turns[turn].changes[n].state = State::Undone,
+            Err(e) => self.toast(format!("Couldn't undo “{}”: {e}", change.title), true),
+        }
+    }
+
+    fn take_back(&mut self, change: &Change, tx: &mut Tx) -> Result<(), String> {
+        let i = self
+            .space_index(&change.root)
+            .ok_or("its workspace isn't open any more")?;
+        let rel = change.rel.as_deref().unwrap_or_default();
+        let ws = &mut self.spaces[i].ws;
+        let at = ws.index_of(rel).ok_or("it isn't there any more")?;
+        let note = ws.notes[at].clone();
+        if note.body != change.after {
+            return Err("it was changed since".to_owned());
+        }
+        let done = if change.new {
+            ws.delete_note(at)
+        } else {
+            ws.save_note(at, &note.title, &note.tags, &change.before)
+                .map(|_| ())
+        };
+        done.map_err(|e| e.to_string())?;
+        self.schedule_commit(i);
+        self.show_change(i, rel, tx);
+        Ok(())
     }
 
     /// True when something visible changed.
-    pub fn poll_chat(&mut self) -> bool {
+    pub fn poll_chat(&mut self, tx: &mut Tx) -> bool {
         let c = &mut self.chat;
         let events: Vec<Event> = c.worker.iter().flat_map(|w| w.events.try_iter()).collect();
         let mut changed = !events.is_empty();
@@ -442,6 +565,9 @@ impl App {
                 c.download = None;
                 c.look_for_models();
             }
+        }
+        if changed {
+            self.save_changes(tx);
         }
         changed
     }
@@ -488,14 +614,8 @@ mod tests {
         assert_eq!(c.text(), "Something new");
     }
 
-    /// Asks a real model about a few notes, and prints what it says:
-    /// `HAKO_ENGINE=target/debug/hako HAKO_MODELS=<dir> HAKO_MODEL=qwen3.5-4b cargo test -p
-    /// hako-app real_model -- --ignored --nocapture`, after a build.
-    #[test]
-    #[ignore = "needs a downloaded model"]
-    fn real_model() {
-        let id = std::env::var("HAKO_MODEL").unwrap_or_else(|_| "qwen3.5-4b".into());
-        let model = Model::find(&id).expect("a known model");
+    /// The notes the real model is asked about.
+    fn real_library() -> Library {
         let doc = |space, rel: &str, title: &str, body: &str| Doc {
             space,
             rel: rel.into(),
@@ -503,11 +623,12 @@ mod tests {
             tags: vec![],
             body: body.into(),
         };
-        let library = Library {
+        Library {
             spaces: vec![
                 ("/p".into(), "Personal".into()),
                 ("/w".into(), "Work".into()),
             ],
+            home: 0,
             docs: vec![
                 doc(
                     0,
@@ -540,7 +661,18 @@ mod tests {
                     "Jonas is blocked by the login bug.",
                 ),
             ],
-        };
+        }
+    }
+
+    /// Asks a real model about a few notes, and prints what it says:
+    /// `HAKO_ENGINE=target/debug/hako HAKO_MODELS=<dir> HAKO_MODEL=qwen3.5-4b cargo test -p
+    /// hako-app real_model -- --ignored --nocapture`, after a build.
+    #[test]
+    #[ignore = "needs a downloaded model"]
+    fn real_model() {
+        let id = std::env::var("HAKO_MODEL").unwrap_or_else(|_| "qwen3.5-4b".into());
+        let model = Model::find(&id).expect("a known model");
+        let library = real_library();
         let mut engine = Engine::start(&model.path().unwrap(), model.context, &mut |_| {}).unwrap();
         let (mut history, mut sources) = (Vec::new(), Vec::new());
         for (question, expected) in [
@@ -561,6 +693,9 @@ mod tests {
                     history: &history,
                     question,
                     date: "2026-12-27",
+                    writing: false,
+                    context: model.context,
+                    open: &page::open,
                 },
                 &mut sources,
                 &mut |s| {
@@ -579,6 +714,78 @@ mod tests {
                 turn.answer
             );
             history.push(turn);
+        }
+    }
+
+    /// Has a real model write notes, and prints them. Run it like `real_model`. It also reads a
+    /// page from the internet.
+    #[test]
+    #[ignore = "needs a downloaded model"]
+    fn real_model_writes() {
+        let id = std::env::var("HAKO_MODEL").unwrap_or_else(|_| "qwen3.5-4b".into());
+        let model = Model::find(&id).expect("a known model");
+        let library = real_library();
+        let mut engine = Engine::start(&model.path().unwrap(), model.context, &mut |_| {}).unwrap();
+        // `HAKO_ASK=2` asks only the third.
+        let only = std::env::var("HAKO_ASK")
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok());
+        let questions = [
+            (
+                "Please summarize this documentation for me in a new note:\n\n\
+                 https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+                true,
+            ),
+            (
+                "Please summarize this documentation for me in a new note:\n\n\
+                 https://doc.rust-lang.org/no-such-page",
+                true,
+            ),
+            ("The seeds cost 30 now, please fix that in my budget.", true),
+            ("Add a third bed with herbs to my beds note.", true),
+            (
+                "Create a note in Work/meetings about a meeting with Mara on Monday at 10.",
+                true,
+            ),
+            ("When does the release ship?", true),
+            (
+                "Create a note with a packing list for a weekend trip.",
+                false,
+            ),
+        ];
+        for (i, (question, writing)) in questions.into_iter().enumerate() {
+            if only.is_some_and(|n| n != i) {
+                continue;
+            }
+            let start = std::time::Instant::now();
+            let turn = agent::ask(
+                &mut engine,
+                &agent::Ask {
+                    family: model.family,
+                    library: &library,
+                    history: &[],
+                    question,
+                    date: "2026-12-27",
+                    writing,
+                    context: model.context,
+                    open: &page::open,
+                },
+                &mut Vec::new(),
+                &mut |_| true,
+            )
+            .unwrap();
+            let time = start.elapsed().as_secs_f32();
+            println!(
+                "\n##### {time:.1}s Q: {question}\n{}\n{:?}",
+                turn.answer, turn.remarks
+            );
+            for (heard, said) in &turn.exchanges[..turn.exchanges.len() - 1] {
+                println!("< {}", heard.lines().next().unwrap_or(""));
+                println!("> {}", agent::clip(said.as_deref().unwrap_or(""), 300));
+            }
+            for c in &turn.changes {
+                println!("--- {:?} {:?}/{}\n{}", c.root, c.folder, c.title, c.after);
+            }
         }
     }
 }

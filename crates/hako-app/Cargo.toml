@@ -27,6 +27,8 @@ pulldown-cmark = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 dirs = "6"
+# Turns web pages linked in the chat into markdown (`chat/page.rs`).
+htmd = "0.8.1"
 
 # Runs the chat's models (`engine.rs`). It builds llama.cpp, which needs CMake, a C++ compiler and libclang.
 # ggml can't be built for ARM64 Windows with MSVC, so the chat isn't available there.

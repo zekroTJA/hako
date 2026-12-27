@@ -933,7 +933,7 @@ impl App {
         changed |= self.drain_git(tx);
         changed |= self.poll_history();
         changed |= self.poll_updates();
-        changed |= self.poll_chat();
+        changed |= self.poll_chat(tx);
         changed |= self.load_space_icons();
         changed |= self.purge_trash(clock, tx);
         // Debounced saves.
