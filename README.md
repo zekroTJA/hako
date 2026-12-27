@@ -12,6 +12,7 @@ Hako is a personal knowledge base and note-taking application which is purely ba
 - Find in the open note with Ctrl/⌘+F
 - Organize notes with folders and tags
 - Per-document version history
+- Chat about your notes with an AI model that runs on your computer, or with Claude, ChatGPT or Gemini
 - Seamless and automatic remote sync via Git remote repositories
 - Backlinks with graph overview
 - Simple and clutter-free UI
@@ -47,6 +48,34 @@ Browse and restore earlier versions of a note.
 
 ![Version history panel beside a note](docs/screenshot-history.png)
 
+### Chat
+
+Ask questions about the notes of one or more workspaces (Ctrl/⌘+Shift+A, or the button above the trash). You choose a model, which is downloaded from Hugging Face once, and then runs on your computer: your notes are not sent anywhere (unless you choose an [online model](#online-models)). Answers name the notes they're from.
+
+The chat only reads your notes until you switch it to "Write" at the top right. Then you can also have it create and change notes, and undo each change below the answer. It's read-only again whenever Hako starts.
+
+Links in your question are opened, so you can ask for things like "Summarize this documentation in a new note: https://example.com/docs". Only the links you type yourself are opened, up to three at once, and only the text that's on the page without running scripts is read. Of long pages, the model reads as much as it has room for, and the chat says how much that was.
+
+| Model | Download | Memory |
+|---|---|---|
+| Qwen 3.5 4B | 2.7 GB | 8 GB |
+| Qwen 3.5 9B | 5.7 GB | 16 GB |
+| Gemma 4 12B | 7.1 GB | 16 GB |
+| gpt-oss 20B | 11.6 GB | 24 GB |
+
+A model stays in memory until the chat hasn't been used for 10 minutes, which can be changed in the settings. The ⏏ button in the chat unloads it right away. The next question loads it again.
+
+Models use the GPU on macOS. On Windows and Linux they run on the processor, unless Hako is built with `--features vulkan` (which needs the [Vulkan SDK](https://vulkan.lunarg.com)). They can't run on ARM64 Windows, where the chat only has online models.
+
+#### Online models
+
+The chat can also use Claude, ChatGPT (OpenAI's GPT models) and Gemini, with your own API key from [Anthropic](https://platform.claude.com/settings/keys), [OpenAI](https://platform.openai.com/api-keys) or [Google](https://aistudio.google.com/apikey). They may bill its use, separately from a subscription to their apps.
+
+> [!WARNING]
+> **Only models on your computer keep your notes private.** With an online model, your questions, titles and contents of notes in the selected workspaces, and the text of pages you link are sent to its provider, who decides how long they're kept and who may see them. On Google's free tier, people may read them and Google may use them to improve its products.
+
+Hako asks before it first uses a provider, and shows a warning as long as an online model is chosen. What was said to a model on your computer, or to another provider, is not sent along when you switch models in a chat. API keys are kept in the system's keychain (on Linux, that needs a keyring such as GNOME Keyring or KWallet), and can be removed again with the key button in the list of models.
+
 ## Installation
 
 You can download installation bundles on the [Releases Page](https://github.com/zekroTJA/hako/releases).
@@ -56,6 +85,8 @@ Alternatively, you can clone this repository and run the [Task](https://taskfile
 ```
 task bundle
 ```
+
+Building Hako needs [CMake](https://cmake.org), a C++ compiler and libclang (part of Xcode's command line tools on macOS, of LLVM elsewhere), as it includes [llama.cpp](https://github.com/ggml-org/llama.cpp).
 
 The bundle will be put into the `target/bundle/` directory.
 

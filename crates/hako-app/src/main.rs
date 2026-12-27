@@ -7,6 +7,7 @@ mod actions;
 mod app;
 mod app_icon;
 mod blur;
+mod chat;
 mod config;
 mod demo;
 mod find;
@@ -72,6 +73,14 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if s.main == app::Main::Graph {
             s.toggle_graph();
+            return true;
+        }
+        if s.main == app::Main::Chat {
+            if s.chat.run.is_some() {
+                s.stop_chat();
+            } else {
+                s.toggle_chat(tx);
+            }
             return true;
         }
         if s.table_escape(tx) {
@@ -148,6 +157,7 @@ fn run_action(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         Action::NewNote => s.new_note(None, tx),
         Action::Raw => s.toggle_raw(tx),
         Action::Graph => s.toggle_graph(),
+        Action::Chat => s.toggle_chat(tx),
         Action::History => s.toggle_history(),
         Action::Sidebar => {
             s.cfg.sidebar_open = !s.cfg.sidebar_open;
@@ -220,6 +230,7 @@ fn run_windows_installer() {
 }
 
 fn main() {
+    chat::engine::run_if_asked();
     #[cfg(windows)]
     run_windows_installer();
     let cfg = Config::load();

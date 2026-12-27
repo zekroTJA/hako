@@ -123,7 +123,8 @@ jobs:
           # flatpak-builder's recommends are the host tools it calls while building (eu-strip
           # from elfutils, debugedit, appstream), so don't skip them.
           sudo apt-get install -y flatpak flatpak-builder elfutils
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev \
+            cmake clang libclang-dev
       - name: Install toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2

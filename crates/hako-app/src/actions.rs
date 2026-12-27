@@ -363,6 +363,8 @@ impl App {
     pub fn cancel_overlay(&mut self) {
         self.overlay = match self.overlay {
             Overlay::Confirm(Confirm::EmptyTrash) => Overlay::Trash,
+            Overlay::Confirm(Confirm::DeleteModel(_) | Confirm::ForgetProvider(_))
+            | Overlay::Online(_) => Overlay::Models,
             _ => Overlay::None,
         };
     }
@@ -977,6 +979,15 @@ impl App {
             Confirm::DeleteNote(rel) => self.delete_note(&rel, tx),
             Confirm::DeleteFolder(rel) => self.delete_folder(&rel, tx),
             Confirm::CloseWorkspace(root) => self.close_space(&root, tx),
+            Confirm::DeleteModel(id) => {
+                if let Some(m) = crate::chat::models::Model::find(id) {
+                    self.remove_model(m);
+                }
+            }
+            Confirm::ForgetProvider(provider) => {
+                self.forget_provider(provider);
+                self.overlay = Overlay::Models;
+            }
             Confirm::EmptyTrash => {
                 self.empty_trash();
                 self.overlay = Overlay::Trash;
@@ -1011,7 +1022,15 @@ impl App {
     }
 
     pub fn switch_space(&mut self, i: usize, tx: &mut Tx) {
+        // Its badge brings a workspace back from the chat, the active one's too.
+        let chat = self.main == Main::Chat;
+        if chat {
+            self.main = Main::Editor;
+        }
         if self.active == Some(i) {
+            if chat {
+                self.update_title(tx);
+            }
             return;
         }
         self.activate(i, Some(tx));
@@ -1206,12 +1225,12 @@ impl App {
         }
     }
 
-    /// Enters or leaves zen mode. Zen shows the note, so it leaves the graph.
+    /// Enters or leaves zen mode. Zen shows the note, so it leaves the graph and the chat.
     pub fn toggle_zen(&mut self) {
         self.zen = !self.zen;
         self.zen_peek = false;
-        if self.zen && self.main == Main::Graph {
-            self.toggle_graph();
+        if self.zen {
+            self.main = Main::Editor;
         }
     }
 
@@ -1282,6 +1301,7 @@ impl App {
 
     pub fn open_settings(&mut self) {
         self.settings.accent = TextEdit::new(self.cfg.accent.clone());
+        self.settings.chat_unload = TextEdit::new(self.cfg.chat_unload.to_string());
         self.show_settings_page(SettingsPage::General);
         self.overlay = Overlay::Settings;
     }

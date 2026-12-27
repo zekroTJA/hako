@@ -72,6 +72,15 @@ pub struct Config {
     pub history_diff: bool,
     /// Look for a newer version when the app starts.
     pub check_updates: bool,
+    /// The chat's model (`chat::models`), once one was picked.
+    pub chat_model: Option<String>,
+    /// The providers of online models (`Provider::id`) that the user agreed to send notes to.
+    /// Their API keys are in the system's keychain, never in here.
+    pub chat_online: Vec<String>,
+    /// Minutes without a question until the chat's model gives its memory back; 0 is never.
+    pub chat_unload: u32,
+    /// The workspaces the chat uses; the active one until some are picked.
+    pub chat_workspaces: Option<Vec<PathBuf>>,
     /// Every workspace known to the switcher, in order.
     pub workspaces: Vec<WorkspaceConfig>,
     /// Paths of workspaces open in the switcher at last quit; reopened on launch.
@@ -96,6 +105,10 @@ impl Default for Config {
             history_open: false,
             history_diff: false,
             check_updates: true,
+            chat_model: None,
+            chat_online: Vec::new(),
+            chat_unload: 10,
+            chat_workspaces: None,
             workspaces: Vec::new(),
             open: Vec::new(),
             active: None,
@@ -104,6 +117,8 @@ impl Default for Config {
 }
 
 impl Config {
+    /// A day.
+    pub const MAX_CHAT_UNLOAD: u32 = 1440;
     /// Narrower, and the header's buttons crowd out the workspace's name.
     pub const MIN_SIDEBAR: f32 = 180.0;
     pub const MAX_SIDEBAR: f32 = 480.0;
@@ -201,6 +216,8 @@ mod tests {
         assert_eq!(c.theme, ThemeMode::Dark);
         assert!(c.auto_commit);
         assert!(c.check_updates);
+        assert_eq!(c.chat_unload, 10);
+        assert!(c.chat_online.is_empty());
         assert!(c.workspaces[0].auto_sync);
         assert!(!c.history_diff);
         let on = Config {

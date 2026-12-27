@@ -130,6 +130,31 @@ pub const SCENES: &[Scene] = &[
         );
     }),
     ("history", history),
+    ("chat", |s| {
+        demo(s, false);
+        s.show_chat();
+        s.chat.ready.clear();
+        s.chat.memory = Some(16);
+    }),
+    ("chat-answers", chat_answers),
+    ("chat-dark", |s| {
+        chat_answers(s);
+        s.cfg.theme = ThemeMode::Dark;
+    }),
+    ("chat-write", chat_write),
+    ("chat-online", |s| {
+        chat_answers(s);
+        s.cfg.chat_online = vec!["anthropic".to_owned()];
+        s.cfg.chat_model = Some("claude-opus-5-6".to_owned());
+    }),
+    ("chat-online-key", |s| {
+        chat_answers(s);
+        s.overlay = Overlay::Online(&crate::chat::online::ONLINE[0]);
+    }),
+    ("chat-models", |s| {
+        chat_answers(s);
+        s.overlay = Overlay::Models;
+    }),
 ];
 
 /// Images side by side: sharing a row, with a small one, with a set width, wrapping, in text.
@@ -165,6 +190,93 @@ const TABLE: &str = "Text right above\n\n| Item | Amount | Where |\n|------|----
 Text between\n\n| Short | Long |\n|---|---|\n| a | A cell with enough text in it to wrap onto a \
 second line, since the table can't be wider than the note |\n| b | https://example.com |\n\n\
 > | in | a quote |\n> |---|---|\n\nThe end\n";
+
+/// Two answers in the chat, about two of three workspaces, and a question being worked on.
+fn chat_answers(s: &mut App) {
+    use crate::chat::agent::{Source, Turn};
+    demo(s, true);
+    s.show_chat();
+    s.toggle_chat_space(2);
+    s.chat.memory = Some(16);
+    s.chat.ready = vec!["qwen3.5-4b", "qwen3.5-9b"];
+    s.cfg.chat_model = Some("qwen3.5-9b".to_owned());
+    let source = |rel: &str, title: &str| Source {
+        root: dir("Personal"),
+        space: "Personal".to_owned(),
+        rel: rel.to_owned(),
+        title: title.to_owned(),
+    };
+    s.chat.sources = vec![
+        source("projects/garden-planning.md", "Garden Planning"),
+        source("projects/garden-budget.md", "Garden Budget"),
+    ];
+    let turn = |question: &str, answer: &str| Turn {
+        question: question.to_owned(),
+        exchanges: Vec::new(),
+        answer: answer.to_owned(),
+        ..Turn::default()
+    };
+    s.chat.turns = vec![
+        turn(
+            "What goes into the garden beds?",
+            "There are **three raised beds** along the south fence [1]:\n\n- Bed one: tomatoes and basil\n\
+             - Bed two: beans\n- Bed three: herbs\n\nBasil sits around the tomatoes [1].",
+        ),
+        turn(
+            "And what does it cost so far?",
+            "Seeds are 24 and soil is 60 [2], so **84** in total.",
+        ),
+    ];
+    s.chat.input_mut().text = "Which seeds do I still have to order?".to_owned();
+}
+
+/// Write mode, after an answer that created a note, changed one and couldn't save a third.
+fn chat_write(s: &mut App) {
+    use crate::chat::agent::Turn;
+    use crate::chat::write::{Change, State};
+    demo(s, false);
+    s.show_chat();
+    s.chat.memory = Some(16);
+    s.chat.ready = vec!["qwen3.5-4b"];
+    s.cfg.chat_model = Some("qwen3.5-4b".to_owned());
+    s.chat.writing = true;
+    let change = |rel: &str, title: &str, new: bool, state: State| Change {
+        root: dir("Personal"),
+        rel: Some(rel.to_owned()),
+        new,
+        folder: String::new(),
+        title: title.to_owned(),
+        before: String::new(),
+        after: String::new(),
+        state,
+    };
+    s.chat.turns = vec![Turn {
+        question: "Please summarize this documentation for me in a new note:\n\n\
+                   https://example.com/some/docs"
+            .to_owned(),
+        answer: "I summarized the documentation in a new note and linked it from your ideas."
+            .to_owned(),
+        changes: vec![
+            change(
+                "notes/companion-planting.md",
+                "Companion Planting",
+                true,
+                State::Saved,
+            ),
+            change("notes/ideas.md", "Ideas", false, State::Undone),
+            change(
+                "notes/reading-list.md",
+                "Reading List",
+                false,
+                State::Failed("it was changed in the meantime".to_owned()),
+            ),
+        ],
+        remarks: vec![
+            "The page on example.com is too long for this model. It read the first 40%.".to_owned(),
+        ],
+        ..Turn::default()
+    }];
+}
 
 /// "Garden Budget" with three committed versions and the history panel open.
 fn history(s: &mut App) {

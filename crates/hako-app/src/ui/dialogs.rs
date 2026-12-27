@@ -9,7 +9,7 @@ use crate::hotkeys::{Action, button_key};
 use crate::theme::Theme;
 use crate::ui::{button, card, path_label};
 
-fn field(
+pub fn field(
     t: &Theme,
     key: &str,
     label: &str,
@@ -63,7 +63,7 @@ pub fn setting(t: &Theme, title: &str, detail: &str, control: El) -> El {
         .child(control)
 }
 
-fn header(t: &Theme, title: &str) -> El {
+pub fn header(t: &Theme, title: &str) -> El {
     row()
         .w_full()
         .items_center()
@@ -301,9 +301,45 @@ fn general(s: &App, t: &Theme) -> Vec<El> {
             workspace_dir(s, t),
         ),
     ];
+    if crate::chat::engine::AVAILABLE {
+        out.push(section(t, "Chat"));
+        out.push(setting(
+            t,
+            "Unload the model after",
+            "Frees its memory when the chat wasn't used for this long. 0 keeps it loaded until Hako quits.",
+            chat_unload(s, t),
+        ));
+    }
     out.extend(crate::ui::update::settings(s, t));
     out.extend(config_location(t));
     out
+}
+
+/// The minutes until an unused model is unloaded.
+fn chat_unload(s: &App, t: &Theme) -> El {
+    let field = text_input(&s.settings.chat_unload, t.ui())
+        .key("chat-unload-after")
+        .label("Minutes until the chat's model is unloaded")
+        .w(56.0)
+        .single_line()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(t.bg)
+        .border(1.0, t.border)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .on_edit(|s: &mut App| &mut s.settings.chat_unload)
+        .on_input_change(|s: &mut App, _| {
+            if let Ok(v) = s.settings.chat_unload.text.trim().parse::<u32>() {
+                s.set_chat_unload(v);
+            }
+        });
+    row()
+        .gap(8.0)
+        .items_center()
+        .child(field)
+        .child(text("minutes").font(t.small()).color(t.muted))
 }
 
 /// The hotkeys: a row for each, whose button records new keys.
@@ -1088,6 +1124,24 @@ pub fn confirm(s: &App, t: &Theme, c: &Confirm) -> El {
             "Empty the trash?".to_owned(),
             "Every note in it is deleted for good. They stay in the git history.".to_owned(),
             "Empty trash",
+        ),
+        Confirm::DeleteModel(id) => (
+            "Delete this model?".to_owned(),
+            format!(
+                "The chat can't use {} then until it's downloaded again.",
+                crate::chat::models::Model::find(id).map_or("it", |m| m.name)
+            ),
+            "Delete",
+        ),
+        Confirm::ForgetProvider(p) => (
+            format!("Stop using {}?", p.product()),
+            format!(
+                "Nothing more is sent to {}, and your API key is removed from this computer. The \
+                 key still works until you delete it at {0}, which may also still have what \
+                 it was sent.",
+                p.company()
+            ),
+            "Remove key",
         ),
         Confirm::CloseWorkspace(p) => (
             "Close this workspace?".to_owned(),

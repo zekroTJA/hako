@@ -1,0 +1,4 @@
+# The oldest macOS that Hako's bundle runs on. Without it, llama.cpp is built for the macOS of the
+# machine that builds it.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"

@@ -161,6 +161,11 @@ icon!(
     r#"<rect x="5.25" y="5.25" width="8" height="8" rx="1.6" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.75 5.25V4.1C10.75 3.35 10.15 2.75 9.4 2.75H4.1C3.35 2.75 2.75 3.35 2.75 4.1V9.4C2.75 10.15 3.35 10.75 4.1 10.75H5.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#
 );
 icon!(
+    PENCIL,
+    "hako-pencil",
+    r#"<path d="M3.25 12.75L3.9 10.1L10.6 3.4C11.1 2.9 11.9 2.9 12.4 3.4L12.6 3.6C13.1 4.1 13.1 4.9 12.6 5.4L5.9 12.1ZM9.5 4.5L11.5 6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     CHECK,
     "hako-check",
     r#"<path d="M3.25 8.5L6.5 11.5L12.75 4.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
@@ -174,6 +179,36 @@ icon!(
     CHEVRON_UP,
     "hako-chevron-up",
     r#"<path d="M4.5 9.75L8 6.25L11.5 9.75" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    CHAT,
+    "hako-chat",
+    r#"<path d="M4.25 3H11.75C12.6 3 13.25 3.65 13.25 4.5V9.25C13.25 10.1 12.6 10.75 11.75 10.75H7.75L4.9 13.1V10.75H4.25C3.4 10.75 2.75 10.1 2.75 9.25V4.5C2.75 3.65 3.4 3 4.25 3Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M5.5 5.75H10.5M5.5 8H8.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#
+);
+icon!(
+    SEND,
+    "hako-send",
+    r#"<path d="M8 12.75V3.5M4.25 7.25L8 3.5L11.75 7.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    EJECT,
+    "hako-eject",
+    r#"<path d="M8 3.75L12.5 9.25H3.5ZM3.75 12.25H12.25" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    WARNING,
+    "hako-warning",
+    r#"<path d="M8 2.9L13.6 12.6H2.4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M8 6.4V9.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="10.9" r="0.75" fill="currentColor"/>"#
+);
+icon!(
+    KEY,
+    "hako-key",
+    r#"<circle cx="5.4" cy="10.6" r="2.4" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M7.1 8.9L12.6 3.4M10.4 5.6L12.3 7.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#
+);
+icon!(
+    STOP,
+    "hako-stop",
+    r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.4" fill="currentColor"/>"#
 );
 icon!(
     SUN,
