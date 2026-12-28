@@ -72,7 +72,7 @@ fn fill(f: &Fill, t: &Theme) -> LineFill {
     let l = LineFill::new(f.range.start, f.range.end);
     match f.kind {
         FillKind::Code => l.bg(t.code_bg).radius(6.0).outset(8.0, 3.0),
-        FillKind::Quote => l.left_bar(3.0, t.accent.alpha(0.55)).outset(6.0, 1.0),
+        FillKind::Quote => l.left_bar(3.0, t.accent.alpha(0.55)).outset(12.0, 1.0),
     }
 }
 
