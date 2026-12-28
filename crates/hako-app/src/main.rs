@@ -72,7 +72,11 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if s.main == app::Main::Graph {
-            s.toggle_graph();
+            if s.graph.find.is_some() {
+                s.close_find(tx);
+            } else {
+                s.toggle_graph();
+            }
             return true;
         }
         if s.main == app::Main::Chat {

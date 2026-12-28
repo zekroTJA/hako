@@ -164,7 +164,8 @@ Useful element keys:
   asks for the folder (answer it with `file-dialog`). The dialog's tabs are `add-mode-create`, `add-mode-clone`
   and `add-mode-open`, and `add-auto-commit` is its "Commit automatically" switch.
 - `find-input` is the find bar (open it with Ctrl+F, i.e. `{"type": "key", "name": "f", "cmd": true}`);
-  `find-count`, `find-prev`, `find-next` and `find-close` are in it.
+  `find-count`, `find-prev`, `find-next` and `find-close` are in it. In the graph it finds notes by title.
+- `gn-<rel path>` is a note's node in the graph.
 - `folder:<rel path>` and `note:<rel path>` are the sidebar rows, and `ws-<n>` the workspace badges. `drag` a row
   `to` any of them to move it.
 - `trash` opens "Recently deleted" (`trash-restore-<id>`, `trash-delete-<id>`, `trash-empty`); ids are

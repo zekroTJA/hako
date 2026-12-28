@@ -1,6 +1,8 @@
 //! The graph: every note as a node, every link as an edge, laid out by
 //! `hako_lib::graph`. Drag the background to pan, scroll to zoom, drag nodes to arrange them, click one
-//! to open it.
+//! to open it. Find (Ctrl+F) looks for notes by their title.
+
+use std::collections::HashMap;
 
 use hako_lib::graph::Layout;
 use rune::{
@@ -9,8 +11,9 @@ use rune::{
 use rune_kit::SegmentedControl;
 
 use crate::app::{App, Main};
+use crate::find::{GraphFind, NodeMatch};
 use crate::theme::Theme;
-use crate::ui::{icon_btn, icons};
+use crate::ui::{find, icon_btn, icons};
 
 #[derive(Clone, Debug)]
 pub struct Graph {
@@ -22,6 +25,8 @@ pub struct Graph {
     pub zoom: f32,
     pub hover: Option<usize>,
     pub drag_start: [f32; 2],
+    /// The find bar, while it's open.
+    pub find: Option<GraphFind>,
     /// Show only notes within two links of the open note.
     pub local: bool,
 }
@@ -37,6 +42,7 @@ impl Default for Graph {
             zoom: 1.0,
             hover: None,
             drag_start: [0.0, 0.0],
+            find: None,
             local: false,
         }
     }
@@ -48,6 +54,7 @@ impl Graph {
         self.pan = [0.0, 0.0];
         self.zoom = 1.0;
         self.hover = None;
+        self.find = None;
     }
 }
 
@@ -65,7 +72,7 @@ fn rebuild(app: &mut App) {
         app.graph.local = false;
         return rebuild(app);
     }
-    let old: std::collections::HashMap<&str, (f32, f32)> = app
+    let old: HashMap<&str, (f32, f32)> = app
         .graph
         .layout
         .nodes
@@ -108,8 +115,13 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .nodes
         .iter()
         .position(|n| sp.ws.notes.get(n.note).map(|e| e.rel.as_str()) == current);
-    let focus = g.hover.or(current_node);
-    let neighbors: Vec<usize> = match focus {
+    let (matches, current_match) = s.graph_matches();
+    let found_node = current_match.map(|i| matches[i].node);
+    let finding = found_node.is_some();
+    let found: HashMap<usize, &NodeMatch> = matches.iter().map(|m| (m.node, m)).collect();
+    let focus = g.hover.or(found_node).or(current_node);
+    // Only the matches stand out while finding, unless the pointer asks for a note's neighbours.
+    let neighbors: Vec<usize> = match focus.filter(|_| !finding || g.hover.is_some()) {
         Some(f) => g
             .layout
             .edges
@@ -193,9 +205,11 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         }
         let r = n.radius() * z.sqrt();
         let is_current = Some(k) == current_node;
-        let lit = Some(k) == focus || neighbors.contains(&k);
+        let matched = found.get(&k);
+        let lit = Some(k) == focus || neighbors.contains(&k) || matched.is_some();
         let dim = focus.is_some() && !lit;
-        let fill = if is_current {
+        let is_found = Some(k) == found_node;
+        let fill = if is_current || is_found {
             t.accent
         } else if lit {
             t.accent.mix(t.text, 0.35)
@@ -211,7 +225,10 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
                 .size(r * 2.0, r * 2.0)
                 .radius(r)
                 .fill(fill)
-                .border(if is_current { 3.0 } else { 0.0 }, t.accent.alpha(0.3))
+                .border(
+                    if is_current || is_found { 3.0 } else { 0.0 },
+                    t.accent.alpha(0.3),
+                )
                 .cursor(rune::Cursor::Pointer)
                 .on_hover_change(move |s: &mut App, over, _| {
                     s.graph.hover = if over {
@@ -254,6 +271,8 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         );
         if show_all_labels || lit || is_current {
             let label_w = 160.0;
+            let ranges = matched.map_or(&[][..], |m| &m.ranges);
+            let marks = ranges.iter().map(|r| find::mark(s, t, r, is_found));
             stage = stage.child(
                 text(note.title.clone())
                     .key(format!("gl-{}", note.rel))
@@ -261,7 +280,8 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
                     .w(label_w)
                     .align(rune::Align::Center)
                     .font(t.small())
-                    .color(if is_current || Some(k) == focus {
+                    .spans(marks.collect::<Vec<_>>())
+                    .color(if is_current || Some(k) == focus || matched.is_some() {
                         t.text
                     } else {
                         t.text.alpha(if dim { 0.3 } else { 0.62 })
@@ -309,11 +329,16 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         )
         .child(spacer())
         .child(scope);
+    let bar = g
+        .find
+        .as_ref()
+        .map(|f| find::floating(t, &f.query, "Find in graph", current_match, matches.len()));
     col()
         .key("main")
         .grow(1.0)
         .h_full()
         .min_w(0.0)
         .child(top)
+        .children(bar)
         .child(stage)
 }

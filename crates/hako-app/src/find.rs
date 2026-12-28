@@ -1,6 +1,7 @@
 //! Find in the open note, like a browser's find in page: every match is highlighted, and Enter
 //! steps through them. Only what the editor shows is searched, so in the live preview hidden
-//! markdown (`**`, link targets) neither matches nor gets in the way of a match.
+//! markdown (`**`, link targets) neither matches nor gets in the way of a match. While the graph is
+//! open, the same bar finds notes in it by their title.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -51,6 +52,20 @@ impl Find {
         let next = matches.iter().position(|m| m.start >= self.at);
         next.or((!matches.is_empty()).then_some(0))
     }
+}
+
+/// An open find bar in the graph.
+#[derive(Clone, Debug)]
+pub struct GraphFind {
+    pub query: TextEdit,
+    /// The note of the current match. The first match is the current one when it isn't any more.
+    at: Option<String>,
+}
+
+/// A node of the graph found by its title, and where in the title.
+pub struct NodeMatch {
+    pub node: usize,
+    pub ranges: Vec<Range<usize>>,
 }
 
 /// Every place `query` occurs in `text`, ignoring case, skipping over the `hidden` ranges.
@@ -114,9 +129,71 @@ impl App {
         Some((matches, i))
     }
 
+    /// The nodes of the graph whose titles match its find bar, by title, and the current one's
+    /// index.
+    pub fn graph_matches(&self) -> (Vec<NodeMatch>, Option<usize>) {
+        let (Some(f), Some(sp)) = (&self.graph.find, self.space()) else {
+            return (Vec::new(), None);
+        };
+        let notes = &sp.ws.notes;
+        let nodes = &self.graph.layout.nodes;
+        let found = |(node, n): (usize, &hako_lib::graph::Node)| {
+            let ranges = find(&notes.get(n.note)?.title, &f.query.text, Vec::new());
+            (!ranges.is_empty()).then_some(NodeMatch { node, ranges })
+        };
+        let mut matches: Vec<NodeMatch> = nodes.iter().enumerate().filter_map(found).collect();
+        let note = |m: &NodeMatch| &notes[nodes[m.node].note];
+        matches.sort_by_cached_key(|m| note(m).title.to_lowercase());
+        let at = matches
+            .iter()
+            .position(|m| Some(&note(m).rel) == f.at.as_ref());
+        let current = at.or((!matches.is_empty()).then_some(0));
+        (matches, current)
+    }
+
+    fn open_graph_find(&mut self, tx: &mut Tx) {
+        let last = &self.find_last;
+        let f = self.graph.find.get_or_insert_with(|| GraphFind {
+            query: TextEdit::new(last),
+            at: None,
+        });
+        let end = f.query.text.len();
+        f.query.set_selection(0, end);
+        tx.focus("find-input", false);
+        self.go_to_node(|i, _| i, tx);
+    }
+
+    /// `go_to_match` for the graph: moves it when the node isn't in view.
+    fn go_to_node(&mut self, pick: impl Fn(usize, usize) -> usize, tx: &mut Tx) {
+        let (matches, Some(i)) = self.graph_matches() else {
+            return;
+        };
+        let node = &self.graph.layout.nodes[matches[pick(i, matches.len())].node];
+        let (x, y) = (node.x, node.y);
+        let rel = self.space().map(|sp| sp.ws.notes[node.note].rel.clone());
+        if let Some(f) = &mut self.graph.find {
+            f.at = rel;
+        }
+        tx.read_layout("graph-canvas", move |s: &mut App, view, _| {
+            let Some([_, _, w, h]) = view else { return };
+            let g = &mut s.graph;
+            let at = [(x + g.pan[0]) * g.zoom, (y + g.pan[1]) * g.zoom];
+            let seen = at[0].abs() < w * 0.5 - MARGIN[0]
+                && at[1] > MARGIN[0] - h * 0.5
+                && at[1] < h * 0.5 - MARGIN[1];
+            if !seen {
+                g.pan = [-x, -y];
+            }
+        });
+    }
+
     /// Opens the find bar, or focuses it when it's open. It starts with the text selected in the
     /// note, else with what was last searched for. False when there's no text to search.
     pub fn open_find(&mut self, tx: &mut Tx) -> bool {
+        if self.main == Main::Graph {
+            self.open_graph_find(tx);
+            return true;
+        }
         let Some((shown, find)) = self.find_target() else {
             return false;
         };
@@ -164,6 +241,11 @@ impl App {
 
     /// Closes the find bar, leaving the current match selected in the note.
     pub fn close_find(&mut self, tx: &mut Tx) {
+        if self.main == Main::Graph {
+            self.graph.find = None;
+            tx.blur();
+            return;
+        }
         let current = self.find_state().map(|(m, i)| m[i].clone());
         let editable = self.preview().is_none();
         let Some(e) = &mut self.editor else { return };
@@ -186,6 +268,13 @@ impl App {
     }
 
     pub fn find_changed(&mut self, tx: &mut Tx) {
+        if self.main == Main::Graph {
+            if let Some(f) = &self.graph.find {
+                self.find_last = f.query.text.clone();
+            }
+            self.go_to_node(|i, _| i, tx);
+            return;
+        }
         if let Some(f) = self.editor.as_ref().and_then(|e| e.find.as_ref()) {
             self.find_last = f.query.text.clone();
         }
@@ -195,7 +284,12 @@ impl App {
 
     /// Goes to the next match, or the one before; past the last it starts over.
     pub fn find_step(&mut self, back: bool, tx: &mut Tx) {
-        self.go_to_match(|i, n| (if back { i + n - 1 } else { i + 1 }) % n, tx);
+        let step = |i, n| (if back { i + n - 1 } else { i + 1 }) % n;
+        if self.main == Main::Graph {
+            self.go_to_node(step, tx);
+        } else {
+            self.go_to_match(step, tx);
+        }
     }
 
     /// Makes the match `pick(current, count)` the current one and scrolls to it.

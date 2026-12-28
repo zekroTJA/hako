@@ -90,7 +90,7 @@ impl Action {
     pub fn title(self) -> &'static str {
         match self {
             Action::Search => "Search",
-            Action::Find => "Find in note",
+            Action::Find => "Find in note or graph",
             Action::NewNote => "New note",
             Action::Raw => "Raw markdown",
             Action::Graph => "Graph",
