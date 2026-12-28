@@ -8,6 +8,7 @@ mod app;
 mod app_icon;
 mod blur;
 mod chat;
+mod commits;
 mod config;
 mod demo;
 mod find;
@@ -85,6 +86,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             } else {
                 s.toggle_chat(tx);
             }
+            return true;
+        }
+        if s.main == app::Main::Commits {
+            s.toggle_commits(tx);
             return true;
         }
         if s.table_escape(tx) {

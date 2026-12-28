@@ -2,6 +2,7 @@
 //! graph), and overlays (search, settings, dialogs).
 
 pub mod chat;
+pub mod commits;
 pub mod dialogs;
 pub mod editor;
 pub mod find;
@@ -15,7 +16,7 @@ pub mod update;
 
 use std::path::Path;
 
-use rune::{Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
+use rune::{Cursor, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, spacer, text};
 
 use crate::actions::TreeDrag;
 use crate::app::{AddMode, App, Main, Overlay, PromptKind};
@@ -64,6 +65,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             Main::Editor => editor::pane(s, &t, cx),
             Main::Graph => graph::pane(s, &t, cx),
             Main::Chat => chat::pane(s, &t),
+            Main::Commits => commits::pane(s, &t),
         };
         root = root.child(main);
         if s.cfg.history_open && s.main == Main::Editor && s.editor.is_some() && !zen {
@@ -782,20 +784,39 @@ fn git_footer(s: &App, t: &Theme) -> El {
         (Some(_), None) => "Remote linked".to_owned(),
         (None, _) => g.last.clone().unwrap_or_else(|| "Local only".to_owned()),
     };
+    let hovered = s.commits.footer_hover;
+    // Underlined under the pointer, as it opens the workspace's history.
+    let line = |s: String, color: rune::Color| {
+        let spans = if hovered { vec![Span::new(0, s.len()).underline(color)] } else { Vec::new() };
+        rich(s, spans).font(t.small()).color(color).truncate()
+    };
+    let label = format!("Workspace history: {status}, {sub}");
     let mut r = row()
         .key("git-footer")
         .h(52.0)
-        .px(12.0)
+        .pr(12.0)
         .gap(4.0)
         .items_center()
         .border_sides([1.0, 0.0, 0.0, 0.0], t.border)
         .child(
             col()
+                .key("git-status")
+                .role("button")
+                .label(label)
                 .grow(1.0)
                 .min_w(0.0)
+                .h_full()
+                .pl(12.0)
+                .justify_center()
                 .gap(1.0)
-                .child(text(status).font(t.small()).color(color).truncate())
-                .child(text(sub).font(t.small()).color(t.faint).truncate()),
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .child(line(status, color))
+                .child(line(sub, t.faint))
+                .on_hover_change(|s: &mut App, over: bool, _: &mut Tx| {
+                    s.commits.footer_hover = over;
+                })
+                .on_press(|s: &mut App, tx: &mut Tx| s.toggle_commits(tx)),
         )
         .child(icon_btn(
             t,

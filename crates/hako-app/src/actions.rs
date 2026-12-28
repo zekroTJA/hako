@@ -1225,7 +1225,8 @@ impl App {
         }
     }
 
-    /// Enters or leaves zen mode. Zen shows the note, so it leaves the graph and the chat.
+    /// Enters or leaves zen mode. Zen shows the note, so it leaves the graph, the chat and the
+    /// workspace's history.
     pub fn toggle_zen(&mut self) {
         self.zen = !self.zen;
         self.zen_peek = false;

@@ -114,6 +114,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `chat-online` | the chat with an online model picked, which shows the privacy warning |
 | `chat-online-key` | the dialog that asks before an online provider is first used |
 | `history` | "Garden Budget" with three backdated commits, history panel open (needs `--realtime`) |
+| `commits` | the workspace's history: pushed and unpushed commits, and uncommitted changes (needs `--realtime`) |
 
 Add a scene to `SCENES` in `src/demo.rs` when a state is hard to reach by script.
 
@@ -173,6 +174,9 @@ Useful element keys:
   `.hako/trash` as `<id>.md` + `<id>.json`.
 - `toggle-history` opens the history panel; `rev-current` and `rev-<first 10 hash chars>` are its
   entries; `history-restore`, `history-back` and `history-diff` (shows what the version changed) are the preview banner's buttons.
+- `git-status` (the status at the bottom of the sidebar) opens the workspace's history (`src/commits.rs`, `ui/commits.rs`), and `commits-close`
+  closes it. `commit-<first 10 hash chars>` shows the files a commit changed, `file-<those chars>-<n>` is one of them (`file-now-<n>` an
+  uncommitted one) and `commits-more` lists older commits.
 - `task-<byte>` is the checkbox of the task whose `[ ]` starts at that byte of the note's body.
 - `table-<byte>` is the table starting at that byte of the note's body, and `cell-<byte>-<row>-<col>` its cells
   (row 0 is the header). `tap` selects a cell and a second `tap` edits it (`table-input`); wait half a second between

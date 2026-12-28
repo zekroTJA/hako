@@ -1,6 +1,7 @@
 //! Version control through the `git` command line, so the user's own credential helpers, SSH keys
 //! and config apply. Every call blocks; the app runs them on [`Worker`], one at a time.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -45,6 +46,16 @@ pub enum Job {
         hash: String,
         path: String,
     },
+    /// List the newest `limit` commits of the whole workspace, and what isn't committed yet.
+    Log {
+        root: PathBuf,
+        limit: usize,
+    },
+    /// List the files commit `hash` changed.
+    Files {
+        root: PathBuf,
+        hash: String,
+    },
     /// Commit anything pending, write `content` to `rel` and commit that as `message`.
     Restore {
         root: PathBuf,
@@ -63,6 +74,46 @@ pub struct Revision {
     pub subject: String,
     /// Where the note was stored in that commit (it may have been renamed since).
     pub path: String,
+}
+
+/// One commit of the workspace.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Commit {
+    pub hash: String,
+    /// Commit time, seconds since the Unix epoch.
+    pub time: u64,
+    pub author: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+/// A file changed by a commit, or since the last one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileChange {
+    pub kind: ChangeKind,
+    pub path: String,
+    /// Where a renamed file was before.
+    pub from: Option<String>,
+}
+
+/// The workspace's commits, newest first, and its uncommitted changes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Log {
+    pub commits: Vec<Commit>,
+    /// There are older commits than the ones listed.
+    pub more: bool,
+    /// A remote repository is linked.
+    pub remote: bool,
+    /// The commits that aren't on the remote, as of the last sync (all of them, listed or not).
+    pub unpushed: HashSet<String>,
+    pub uncommitted: Vec<FileChange>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,11 +160,33 @@ pub enum Outcome {
         rel: String,
         summary: Option<String>,
     },
+    Log {
+        root: PathBuf,
+        log: Result<Log, String>,
+    },
+    Files {
+        root: PathBuf,
+        hash: String,
+        files: Result<Vec<FileChange>, String>,
+    },
     Failed {
         root: PathBuf,
         job: &'static str,
         error: String,
     },
+}
+
+impl Outcome {
+    /// It only answers a question about the history: the repository is as it was.
+    pub fn is_read(&self) -> bool {
+        matches!(
+            self,
+            Outcome::History { .. }
+                | Outcome::Version { .. }
+                | Outcome::Log { .. }
+                | Outcome::Files { .. }
+        )
+    }
 }
 
 impl Job {
@@ -126,6 +199,8 @@ impl Job {
             | Job::Inspect { root }
             | Job::History { root, .. }
             | Job::Show { root, .. }
+            | Job::Log { root, .. }
+            | Job::Files { root, .. }
             | Job::Restore { root, .. } => root,
             Job::Clone { dest, .. } => dest,
         }
@@ -141,6 +216,8 @@ impl Job {
             Job::Inspect { .. } => "inspect",
             Job::History { .. } => "history",
             Job::Show { .. } => "show",
+            Job::Log { .. } => "log",
+            Job::Files { .. } => "files",
             Job::Restore { .. } => "restore",
         }
     }
@@ -252,6 +329,15 @@ fn run(job: &Job) -> Result<Outcome, String> {
             hash: hash.clone(),
             content: show(root, hash, path)?,
         }),
+        Job::Log { root, limit } => Ok(Outcome::Log {
+            root: root.clone(),
+            log: log(root, *limit),
+        }),
+        Job::Files { root, hash } => Ok(Outcome::Files {
+            root: root.clone(),
+            hash: hash.clone(),
+            files: commit_files(root, hash),
+        }),
         Job::Restore {
             root,
             rel,
@@ -301,9 +387,14 @@ fn output(mut c: Command) -> Result<Output, String> {
 
 /// Runs and returns trimmed stdout, or stderr as the error.
 fn ok(c: Command) -> Result<String, String> {
+    ok_raw(c).map(|s| s.trim().to_owned())
+}
+
+/// `ok` with stdout as it is, for output where spaces at its ends mean something.
+fn ok_raw(c: Command) -> Result<String, String> {
     let out = output(c)?;
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         let err = if err.is_empty() {
@@ -389,13 +480,49 @@ fn identity_args(root: &Path) -> Vec<String> {
     args
 }
 
+/// The paths of the files changed since the last commit.
 pub fn status(root: &Path) -> Result<Vec<String>, String> {
+    Ok(uncommitted(root)?.into_iter().map(|f| f.path).collect())
+}
+
+/// What changed since the last commit.
+pub fn uncommitted(root: &Path) -> Result<Vec<FileChange>, String> {
     let mut c = git(root);
-    c.args(["status", "--porcelain", "-uall"]);
-    Ok(ok(c)?
-        .lines()
-        .map(|l| l.get(3..).unwrap_or(l).trim_matches('"').to_owned())
-        .collect())
+    // Without the optional locks, reading can't get in the way of a commit on the other worker.
+    c.args([
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        "-uall",
+        "-z",
+    ]);
+    Ok(parse_status(&ok_raw(c)?))
+}
+
+/// Parses `git status --porcelain -z`: `XY path`, and for a rename its old path as the next field.
+fn parse_status(out: &str) -> Vec<FileChange> {
+    let mut fields = out.split('\0');
+    let mut files = Vec::new();
+    while let Some(f) = fields.next() {
+        let (Some(code), Some(path)) = (f.get(..2), f.get(3..)) else {
+            continue;
+        };
+        let from = if code.contains(['R', 'C']) { fields.next() } else { None };
+        let kind = match code {
+            c if c.contains('D') => ChangeKind::Deleted,
+            c if c.contains(['?', 'A', 'C']) => ChangeKind::Added,
+            c if c.contains('R') => ChangeKind::Renamed,
+            _ => ChangeKind::Modified,
+        };
+        files.push(FileChange {
+            kind,
+            path: path.to_owned(),
+            from: from
+                .filter(|_| kind == ChangeKind::Renamed)
+                .map(str::to_owned),
+        });
+    }
+    files
 }
 
 /// Stages everything and commits. `Some(summary)` when a commit was made.
@@ -637,6 +764,95 @@ fn parse_log(out: &str) -> Vec<Revision> {
         .collect()
 }
 
+/// The workspace's newest `limit` commits, which of them the remote has, and what's uncommitted.
+pub fn log(root: &Path, limit: usize) -> Result<Log, String> {
+    if !is_repo(root) {
+        return Ok(Log::default());
+    }
+    let mut log = Log {
+        remote: remote_url(root).is_some(),
+        uncommitted: uncommitted(root)?,
+        ..Log::default()
+    };
+    if !has_commits(root) {
+        return Ok(log);
+    }
+    let mut c = git(root);
+    c.args([
+        "log",
+        "--no-show-signature",
+        "--format=%H%x1f%ct%x1f%an%x1f%s",
+        // One more than asked for tells whether there are more.
+        &format!("--max-count={}", limit + 1),
+    ]);
+    log.commits = parse_commits(&ok(c)?);
+    log.more = log.commits.len() > limit;
+    log.commits.truncate(limit);
+    if log.remote {
+        let mut c = git(root);
+        c.args(["rev-list", "HEAD", "--not", "--remotes=origin"]);
+        log.unpushed = ok(c)?.lines().map(str::to_owned).collect();
+    }
+    Ok(log)
+}
+
+/// Parses `git log --format=%H%x1f%ct%x1f%an%x1f%s` output.
+fn parse_commits(out: &str) -> Vec<Commit> {
+    out.lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(4, '\u{1f}');
+            Some(Commit {
+                hash: f.next()?.to_owned(),
+                time: f.next()?.parse().ok()?,
+                author: f.next()?.to_owned(),
+                subject: f.next()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The files commit `hash` changed (a merge: compared to the branch it was merged into).
+pub fn commit_files(root: &Path, hash: &str) -> Result<Vec<FileChange>, String> {
+    let mut c = git(root);
+    c.args([
+        "show",
+        "--no-show-signature",
+        "-m",
+        "--first-parent",
+        "--format=",
+        "--name-status",
+        "-M",
+        "-z",
+        hash,
+    ]);
+    Ok(parse_name_status(&ok_raw(c)?))
+}
+
+/// Parses `--name-status -z`: a letter and a path as fields of their own, for a rename the old path
+/// and the new one.
+fn parse_name_status(out: &str) -> Vec<FileChange> {
+    let mut fields = out.split('\0');
+    let mut files = Vec::new();
+    while let (Some(code), Some(path)) = (fields.next(), fields.next()) {
+        let (kind, renamed) = match code.trim_start().chars().next() {
+            Some('A') => (ChangeKind::Added, false),
+            Some('D') => (ChangeKind::Deleted, false),
+            Some('R') => (ChangeKind::Renamed, true),
+            _ => (ChangeKind::Modified, false),
+        };
+        let (path, from) = match renamed.then(|| fields.next()).flatten() {
+            Some(to) => (to, Some(path.to_owned())),
+            None => (path, None),
+        };
+        files.push(FileChange {
+            kind,
+            path: path.to_owned(),
+            from,
+        });
+    }
+    files
+}
+
 /// The contents of `path` at commit `hash`.
 pub fn show(root: &Path, hash: &str, path: &str) -> Result<String, String> {
     let mut c = git(root);
@@ -734,6 +950,79 @@ mod tests {
         assert_eq!(sync(&b).unwrap(), (false, true));
         assert_eq!(sync(a.path()).unwrap(), (true, false));
         assert!(a.path().join("two.md").exists());
+    }
+
+    #[test]
+    fn reads_changed_files() {
+        let change = |kind, path: &str, from: Option<&str>| FileChange {
+            kind,
+            path: path.to_owned(),
+            from: from.map(str::to_owned),
+        };
+        // The first line's leading space is part of its code.
+        assert_eq!(
+            parse_status(" M a.md\0?? üb er.md\0 D c.md\0R  new.md\0old.md\0AM d.md\0"),
+            [
+                change(ChangeKind::Modified, "a.md", None),
+                change(ChangeKind::Added, "üb er.md", None),
+                change(ChangeKind::Deleted, "c.md", None),
+                change(ChangeKind::Renamed, "new.md", Some("old.md")),
+                change(ChangeKind::Added, "d.md", None),
+            ]
+        );
+        assert_eq!(
+            parse_name_status("M\0a.md\0R090\0old.md\0new.md\0D\0c.md\0A\0d.md\0"),
+            [
+                change(ChangeKind::Modified, "a.md", None),
+                change(ChangeKind::Renamed, "new.md", Some("old.md")),
+                change(ChangeKind::Deleted, "c.md", None),
+                change(ChangeKind::Added, "d.md", None),
+            ]
+        );
+        assert!(parse_status("").is_empty() && parse_name_status("").is_empty());
+    }
+
+    #[test]
+    fn logs_the_workspace() {
+        if !git_available() {
+            return;
+        }
+        let remote = tempfile::tempdir().unwrap();
+        let mut c = git(remote.path());
+        c.args(["init", "-q", "--bare", "-b", "main"]);
+        ok(c).unwrap();
+        let a = tempfile::tempdir().unwrap();
+        assert_eq!(log(a.path(), 10).unwrap(), Log::default());
+        ensure_repo(a.path()).unwrap();
+        let write = |name: &str, s: &str| std::fs::write(a.path().join(name), s).unwrap();
+        write("one.md", "a line that stays the same\n");
+        let fresh = log(a.path(), 10).unwrap();
+        assert!(fresh.commits.is_empty() && fresh.uncommitted.len() == 2);
+        commit_all(a.path(), "first").unwrap();
+        assert!(log(a.path(), 10).unwrap().unpushed.is_empty(), "no remote");
+        set_remote(a.path(), remote.path().to_str().unwrap()).unwrap();
+        assert_eq!(log(a.path(), 10).unwrap().unpushed.len(), 1);
+        sync(a.path()).unwrap();
+        std::fs::rename(a.path().join("one.md"), a.path().join("two.md")).unwrap();
+        commit_all(a.path(), "second").unwrap();
+        write("two.md", "changed\n");
+        assert_eq!(status(a.path()).unwrap(), ["two.md"]);
+
+        let l = log(a.path(), 10).unwrap();
+        let subjects: Vec<_> = l.commits.iter().map(|c| c.subject.as_str()).collect();
+        assert_eq!(subjects, ["second", "first"]);
+        assert!(l.remote && !l.more);
+        assert_eq!(l.unpushed.len(), 1);
+        assert!(l.unpushed.contains(&l.commits[0].hash));
+        assert_eq!(l.uncommitted.len(), 1);
+        let files = commit_files(a.path(), &l.commits[0].hash).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].kind, ChangeKind::Renamed);
+        assert_eq!(files[0].from.as_deref(), Some("one.md"));
+        // The first commit has no parent to compare with.
+        assert_eq!(commit_files(a.path(), &l.commits[1].hash).unwrap().len(), 2);
+        let l = log(a.path(), 1).unwrap();
+        assert!(l.more && l.commits.len() == 1);
     }
 
     #[test]

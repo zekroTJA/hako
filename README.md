@@ -50,6 +50,8 @@ Browse and restore earlier versions of a note.
 
 ![Version history panel beside a note](docs/screenshot-history.png)
 
+Click the status at the bottom of the sidebar for the history of the whole workspace: every commit with the files it changed, whether it was pushed to the remote repository, and what isn't committed yet.
+
 ### Chat
 
 Ask questions about the notes of one or more workspaces (Ctrl/⌘+Shift+A, or the button above the trash). You choose a model, which is downloaded from Hugging Face once, and then runs on your computer: your notes are not sent anywhere (unless you choose an [online model](#online-models)). Answers name the notes they're from.

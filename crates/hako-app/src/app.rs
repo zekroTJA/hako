@@ -279,6 +279,8 @@ pub enum Main {
     Editor,
     Graph,
     Chat,
+    /// The workspace's commits.
+    Commits,
 }
 
 pub struct SearchUi {
@@ -424,6 +426,7 @@ pub struct App {
     /// A second git worker for reads (history, old versions), so a slow sync doesn't hold them up.
     pub git_read: Option<git::Worker>,
     pub history: HistoryUi,
+    pub commits: crate::commits::CommitsUi,
     /// The active workspace's trash, read when the trash opens and after changes to it.
     pub trash: Vec<crate::trash::TrashItem>,
     pub images: Option<ImageCache>,
@@ -509,6 +512,7 @@ impl App {
             git: None,
             git_read: None,
             history: HistoryUi::default(),
+            commits: Default::default(),
             trash: Vec::new(),
             images: None,
             media: HashMap::new(),
@@ -670,6 +674,7 @@ impl App {
     pub fn update_title(&self, tx: &mut Tx) {
         let title = match (&self.editor, self.space()) {
             (_, Some(_)) if self.main == Main::Chat => "Chat — Hako".to_owned(),
+            (_, Some(sp)) if self.main == Main::Commits => format!("History — {}", sp.name()),
             (Some(e), Some(sp)) => format!("{} — {}", e.title.text.trim(), sp.name()),
             (None, Some(sp)) => format!("{} — Hako", sp.name()),
             _ => "Hako".to_owned(),
@@ -702,10 +707,16 @@ impl App {
     }
 
     fn nav_step(&mut self, back: bool, tx: &mut Tx) {
-        // From the chat, back is the note it was opened from.
+        // From the chat and the workspace's history, back is the note it was opened from.
         if self.main == Main::Chat {
             if back {
                 self.toggle_chat(tx);
+            }
+            return;
+        }
+        if self.main == Main::Commits {
+            if back {
+                self.toggle_commits(tx);
             }
             return;
         }
@@ -865,6 +876,7 @@ impl App {
     }
 
     pub fn schedule_commit(&mut self, space: usize) {
+        self.commits.stale = true;
         let sp = &mut self.spaces[space];
         sp.git.dirty = true;
         if sp.settings.auto_commit {
@@ -984,6 +996,7 @@ impl App {
         }
         changed |= self.drain_git(tx);
         changed |= self.poll_history();
+        changed |= self.poll_commits();
         changed |= self.poll_updates();
         changed |= self.poll_chat(tx);
         changed |= self.load_space_icons();
@@ -1119,6 +1132,10 @@ impl App {
             return false;
         }
         for o in outcomes {
+            // Commits, syncs and the like change what the workspace's history shows.
+            if !o.is_read() {
+                self.commits.stale = true;
+            }
             self.on_git(o, tx);
         }
         true
@@ -1225,6 +1242,8 @@ impl App {
                 hash,
                 content,
             } => self.version_loaded(&root, &rel, &hash, &content),
+            Outcome::Log { root, log } => self.commits_loaded(&root, log),
+            Outcome::Files { root, hash, files } => self.files_loaded(&root, hash, files),
             Outcome::Restored { root, rel, summary } => {
                 busy_done(self, &root);
                 self.restored(&root, &rel, summary, tx);

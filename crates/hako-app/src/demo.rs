@@ -145,6 +145,7 @@ pub const SCENES: &[Scene] = &[
         );
     }),
     ("history", history),
+    ("commits", commits),
     ("chat", |s| {
         demo(s, false);
         s.show_chat();
@@ -293,6 +294,63 @@ fn chat_write(s: &mut App) {
     }];
 }
 
+/// Runs git in `root` as if it was the time `at`.
+fn git(root: &Path, args: &[&str], at: u64) {
+    let date = format!("@{at} +0000");
+    let _ = std::process::Command::new("git")
+        .current_dir(root)
+        .args(["-c", "user.name=Hako", "-c", "user.email=hako@localhost"])
+        .args(args)
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output();
+}
+
+/// The workspace's history: the commits of `history` and one that moves a note, of which the
+/// remote has the first two, and uncommitted changes.
+fn commits(s: &mut App) {
+    history(s);
+    s.cfg.history_open = false;
+    let root = dir("Personal");
+    let i = s.active.unwrap_or(0);
+    // What's uncommitted has to stay so, and there's no real remote to sync with.
+    s.spaces[i].settings.auto_commit = false;
+    s.spaces[i].settings.auto_sync = false;
+    let now = crate::note::now_secs();
+    let url = dir("remote.git").display().to_string();
+    git(&root, &["remote", "add", "origin", &url], now);
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/main", "HEAD~1"],
+        now,
+    );
+    let _ = fs::rename(root.join("notes/ideas.md"), root.join("journal/ideas.md"));
+    git(&root, &["add", "-A"], now - 1500);
+    git(
+        &root,
+        &["commit", "-q", "-m", "Move Ideas to the journal"],
+        now - 1500,
+    );
+    write(
+        &root,
+        "notes/seed-shops.md",
+        "Seed Shops",
+        &["garden"],
+        "Where to order from.\n",
+    );
+    write(
+        &root,
+        "projects/garden-planning.md",
+        "Garden Planning",
+        &["garden", "projects"],
+        "# Beds\n\nFour raised beds along the south fence.\n",
+    );
+    let _ = fs::remove_file(root.join("notes/reading-list.md"));
+    let _ = s.spaces[i].ws.rescan();
+    s.activate(i, None);
+    s.show_commits();
+}
+
 /// "Garden Budget" with three committed versions and the history panel open.
 fn history(s: &mut App) {
     demo(s, false);
@@ -301,16 +359,7 @@ fn history(s: &mut App) {
     let budget = |rows: &str| {
         format!("| Item | Cost |\n|------|-----:|\n{rows}\nBack to [[Garden Planning]].\n")
     };
-    let git = |args: &[&str], at: u64| {
-        let date = format!("@{at} +0000");
-        let _ = std::process::Command::new("git")
-            .current_dir(&root)
-            .args(["-c", "user.name=Hako", "-c", "user.email=hako@localhost"])
-            .args(args)
-            .env("GIT_AUTHOR_DATE", &date)
-            .env("GIT_COMMITTER_DATE", &date)
-            .output();
-    };
+    let git = |args: &[&str], at: u64| git(&root, args, at);
     let _ = fs::remove_dir_all(root.join(".git"));
     git(&["init", "-q", "-b", "main"], now);
     let versions = [
