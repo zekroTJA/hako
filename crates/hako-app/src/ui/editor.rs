@@ -1331,18 +1331,17 @@ fn is_blank(s: &str) -> bool {
 }
 
 /// The drawn width of `s` in `face`: spaces and tabs add up, other text is measured whole.
-/// `None` until its probe has been laid out.
+/// `None` until its probe has been laid out. Rune builds the view again for new probes only twice
+/// in a row, so all of them have to be read at once, not each after the one before.
 fn text_width(s: &str, face: Face, cx: &Cx<App>) -> Option<f32> {
     let w = |s: &str, face: Face| cx.layout_with(&probe_key(s, face), |r| r[2]);
     if is_blank(s) {
-        let x = w("", Face::Body)?;
-        let (space, tab) = (
-            (w(" ", Face::Body)? - x).max(0.0),
-            (w("\t", Face::Body)? - x).max(0.0),
-        );
+        let [x, space, tab] = ["", " ", "\t"].map(|s| w(s, Face::Body));
+        let (space, tab) = ((space? - x?).max(0.0), (tab? - x?).max(0.0));
         return Some(s.chars().map(|c| if c == '\t' { tab } else { space }).sum());
     }
-    Some((w(s, face)? - w("", face)?).max(0.0))
+    let [all, x] = [s, ""].map(|s| w(s, face));
+    Some((all? - x?).max(0.0))
 }
 
 /// How far right the body text starts on the line holding byte `at`: the width of the line's
@@ -1374,12 +1373,13 @@ fn hang_layouts(text: &str, d: &Decor, cx: &Cx<App>) -> Vec<rune::LineLayout> {
             .filter(|&&b| b == b'\n')
             .count();
         at = h.line_start;
-        let Some(w) = h
+        // Not summed right away, which would stop at the first that's missing.
+        let widths: Vec<_> = h
             .prefix
             .iter()
             .map(|(s, f)| text_width(s, *f, cx))
-            .sum::<Option<f32>>()
-        else {
+            .collect();
+        let Some(w) = widths.into_iter().sum::<Option<f32>>() else {
             continue;
         };
         if out.len() <= line {
