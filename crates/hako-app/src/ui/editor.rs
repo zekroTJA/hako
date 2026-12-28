@@ -57,8 +57,7 @@ pub fn pane(s: &App, t: &Theme, cx: &mut Cx<App>) -> El {
         .pt(if s.zen { 72.0 } else { 28.0 })
         .pb(160.0)
         .gap(0.0)
-        .child(title_field(shown, t, ro))
-        .child(tags_row(shown, t, ro))
+        .child(header(s, shown, t, ro))
         .child(if ro && s.cfg.history_diff {
             changes(s, shown, t)
         } else {
@@ -378,6 +377,22 @@ fn save_dot(s: &App, t: &Theme) -> El {
         .mr(8.0)
         .fill(if dirty { t.accent.alpha(0.8) } else { t.bg.alpha(0.0) })
         .help(if dirty { "Saving…" } else { "Saved" })
+}
+
+/// The title and the tags. A note without tags shows the field to add some only while the pointer
+/// is on the header or the field is in use; its space is kept, so the body never moves.
+fn header(s: &App, e: &Editor, t: &Theme, ro: bool) -> El {
+    let shown = ro
+        || s.header_hover
+        || !e.tags.is_empty()
+        || e.tag_input.focused
+        || !e.tag_input.text.is_empty();
+    col()
+        .key("note-header")
+        .w_full()
+        .child(title_field(e, t, ro))
+        .child(tags_row(e, t, ro).opacity(if shown { 1.0 } else { 0.0 }))
+        .on_hover_change(|s: &mut App, over: bool, _: &mut Tx| s.header_hover = over)
 }
 
 fn title_field(e: &Editor, t: &Theme, ro: bool) -> El {

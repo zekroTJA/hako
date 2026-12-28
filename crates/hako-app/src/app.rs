@@ -399,6 +399,8 @@ pub struct App {
     pub chat: crate::chat::Chat,
     pub clock: f64,
     pub drop_hover: bool,
+    /// The pointer is on the note's title or tags, which shows the field to add tags.
+    pub header_hover: bool,
     /// The folder a note dragged in the sidebar would land in ("" is the top
     /// level), and when the drag arrived there (to spring collapsed folders open).
     pub tree_drop: Option<(String, f64)>,
@@ -479,6 +481,7 @@ impl App {
             chat: crate::chat::Chat::default(),
             clock: 0.0,
             drop_hover: false,
+            header_hover: false,
             tree_drop: None,
             rail_drop: None,
             rail_drag: None,
