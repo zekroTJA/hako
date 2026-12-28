@@ -135,6 +135,12 @@ tr>*+*{border-left:1px solid color-mix(in srgb,var(--text) 15%,transparent)}
 .graph #graph{display:block;flex:1;min-height:0;position:relative;overflow:hidden}
 #graph canvas{position:absolute;width:100%;height:100%;cursor:grab;touch-action:none}
 #graph canvas:active{cursor:grabbing}
+#graph-find{position:absolute;top:10px;right:20px;width:320px;max-width:calc(100% - 24px);height:40px;display:flex;align-items:center;
+  gap:2px;padding:0 6px 0 12px;border:1px solid var(--border);border-radius:10px;background:var(--card);
+  box-shadow:0 6px 20px rgb(0 0 0/16%)}
+#graph-find input{flex:1;min-width:0;outline:0;caret-color:var(--accent)}
+#graph-find input::placeholder{color:var(--faint);opacity:1}
+#graph-find small{padding:0 6px;color:var(--muted);font-size:11.5px;font-weight:450;white-space:nowrap}
 .graph #graph-top{flex:1;min-width:0;display:flex;align-items:center;gap:12px;margin:0 6px 0 8px}
 #graph-top b{font-weight:560}
 #graph-top small{flex:1;min-width:0;color:var(--faint);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -207,6 +213,7 @@ dialog{border:0;padding:0;color:inherit}
   main{padding:16px 20px 96px}
   #graph-top{justify-content:space-between}
   #graph-top small{display:none}
+  #graph-find{right:12px}
   #find{margin-top:24px}
 }
 @media (hover:none){.copy,.tools{opacity:1}}

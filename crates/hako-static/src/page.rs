@@ -178,6 +178,9 @@ pub fn shared(site: &Site) -> Vec<(String, String)> {
         "folder": svg(&icons::FOLDER),
         "note": svg(&icons::NOTE),
         "search": svg(&icons::SEARCH),
+        "up": svg(&icons::CHEVRON_UP),
+        "down": svg(&icons::CHEVRON_DOWN),
+        "close": svg(&icons::CLOSE),
     });
     let tags: Vec<_> = site.ws.all_tags().into_iter().take(40).collect();
     let nav = json!({

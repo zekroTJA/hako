@@ -216,6 +216,8 @@ and divide by 2.
 open its `index.html` in a headless browser to check it. The demo scenes leave their workspace in `%TEMP%/hako-demo/Personal`,
 which can be used for it. Compare the page with a snapshot of the app, in both themes.
 
+The graph and its find bar (Ctrl+F while it shows) are drawn again in `site.js`, after `ui/graph.rs` and `find.rs`: change both.
+
 ### Gotchas
 
 - A `--snap` run ends the process at `--at`, which kills git worker threads that are still

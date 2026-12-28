@@ -333,6 +333,32 @@
     return `rgb(${[1, 3, 5].map((i) => Math.round(part(a, i) * (1 - share) + part(b, i) * share))})`;
   }
 
+  /** Where `query` occurs in `text`, ignoring case, as `[start, end]` pairs (as in `find.rs`). */
+  function occurrences(text, query) {
+    const wanted = [...query].flatMap((c) => [...c.toLowerCase()]);
+    // The lowercased characters, each with the part of the text it comes from.
+    const chars = [];
+    let i = 0;
+    for (const c of text) {
+      for (const l of c.toLowerCase()) chars.push([l, i, i + c.length]);
+      i += c.length;
+    }
+    const out = [];
+    for (let k = 0; wanted.length && k + wanted.length <= chars.length;) {
+      if (wanted.every((c, n) => chars[k + n][0] === c)) {
+        out.push([chars[k][1], chars[k + wanted.length - 1][2]]);
+        k += wanted.length;
+      } else k += 1;
+    }
+    return out;
+  }
+
+  /** White, or near-black on a light colour, so text on it stays readable. */
+  function inkOn(color) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+    return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#1c1c1f' : '#ffffff';
+  }
+
   /** The graph, drawn as the app does (`ui/graph.rs`); `hako-wasm` lays it out. */
   function buildGraph() {
     const canvas = el('canvas', { role: 'img', 'aria-label': 'Graph of the notes and their links' });
@@ -349,7 +375,20 @@
     });
     $('crumbs').after(el('div', { id: 'graph-top' }, el('b', {}, 'Graph'), count,
       el('div', { class: 'scope', role: 'group', 'aria-label': 'Graph scope' }, ...scopes)));
-    const box = el('div', { id: 'graph' }, canvas);
+    const query = el('input', {
+      'aria-label': 'Find in graph', placeholder: 'Find in graph', autocomplete: 'off', spellcheck: 'false',
+    });
+    const result = el('small', { role: 'status' });
+    const button = (name, label, f) => {
+      const b = el('button', { class: 'btn', title: label, 'aria-label': label }, icon(name));
+      b.onclick = f;
+      return b;
+    };
+    const bar = el('div', { id: 'graph-find', role: 'search', hidden: true }, query, result,
+      button('up', 'Previous match (Shift+Enter)', () => step(-1)),
+      button('down', 'Next match (Enter)', () => step(1)),
+      button('close', 'Close (Esc)', () => closeFind()));
+    const box = el('div', { id: 'graph' }, canvas, bar);
     $('pane').append(box);
     const ctx = canvas.getContext('2d');
 
@@ -364,8 +403,14 @@
     let zoom = 1;
     let size = [0, 0];
     let frame = 0;
+    // While finding: the matching nodes by title, where in their titles, and the current one.
+    let matches = [];
+    let marks = new Map();
+    let match = -1;
+    let matchNote = -1; // Its note, to stay on it when the matches change.
 
     async function open() {
+      closeFind();
       pan = [0, 0];
       zoom = 1;
       if (!x) {
@@ -387,6 +432,7 @@
       ({ nodes, edges } = x.json(x.graph(...x.pass({ links: HAKO_GRAPH.links, near }))));
       current = nodes.findIndex((n) => n[0] === here);
       point(-1);
+      search();
       count.textContent = `${nodes.length} notes · ${edges.length} links`;
       draw();
     }
@@ -402,6 +448,69 @@
       });
     }
 
+    /** Finds the notes on the graph with the bar's text in their titles. */
+    function search() {
+      marks = new Map();
+      if (!bar.hidden) {
+        nodes.forEach(([note], k) => {
+          const found = occurrences(HAKO_GRAPH.titles[note], query.value);
+          if (found.length) marks.set(k, found);
+        });
+      }
+      const title = (k) => HAKO_GRAPH.titles[nodes[k][0]].toLowerCase();
+      matches = [...marks.keys()].sort((a, b) => {
+        const [s, t] = [title(a), title(b)];
+        return s < t ? -1 : Number(s > t);
+      });
+      match = matches.findIndex((k) => nodes[k][0] === matchNote);
+      if (match < 0 && matches.length) match = 0;
+      result.textContent = matches.length ? `${match + 1}/${matches.length}` : (query.value && 'No results');
+      draw();
+    }
+
+    /** Goes some matches further, starting over past the last. Moves the graph if it's out of view. */
+    function step(by) {
+      if (!matches.length) return;
+      match = (match + by + matches.length) % matches.length;
+      const k = matches[match];
+      matchNote = nodes[k][0];
+      result.textContent = `${match + 1}/${matches.length}`;
+      if (at.length === nodes.length * 2) {
+        const [sx, sy] = toScreen(k);
+        const seen = sx > 64 && sx < size[0] - 64 && sy > 64 && sy < size[1] - 32;
+        if (!seen) pan = [-at[k * 2], -at[k * 2 + 1]];
+      }
+      draw();
+    }
+
+    function openFind() {
+      bar.hidden = false;
+      query.focus();
+      query.select();
+      search();
+      step(0);
+    }
+
+    /** Closes the bar; false if it wasn't open. */
+    function closeFind() {
+      if (bar.hidden) return false;
+      bar.hidden = true;
+      matchNote = -1;
+      search();
+      return true;
+    }
+
+    query.oninput = () => {
+      search();
+      step(0);
+    };
+    query.onkeydown = (e) => {
+      const by = { Enter: e.shiftKey ? -1 : 1, ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (!by || e.isComposing) return;
+      e.preventDefault();
+      step(by);
+    };
+
     const toScreen = (k) => [0, 1].map((i) => size[i] / 2 + (at[k * 2 + i] + pan[i]) * zoom);
     const radius = (k) => nodes[k][1] * Math.sqrt(zoom);
 
@@ -415,12 +524,15 @@
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       ctx.clearRect(0, 0, ...size);
 
-      const focus = hover >= 0 ? hover : current;
+      const found = match >= 0 ? matches[match] : -1;
+      const focus = hover >= 0 ? hover : (found >= 0 ? found : current);
+      // Only the matches stand out while finding, unless the pointer asks for a note's neighbours.
+      const spreads = hover >= 0 || found < 0;
       const near = new Set([focus]);
       ctx.lineCap = 'round';
       for (const [a, b] of edges) {
         const lit = a === focus || b === focus;
-        if (lit) near.add(a).add(b);
+        if (lit && spreads) near.add(a).add(b);
         ctx.globalAlpha = lit ? 0.7 : (dark ? 0.16 : 0.14);
         ctx.strokeStyle = lit ? accent : text;
         ctx.lineWidth = lit ? 1.6 : 1;
@@ -439,14 +551,15 @@
         const [sx, sy] = toScreen(k);
         if (sx < -100 || sy < -100 || sx > size[0] + 100 || sy > size[1] + 100) return;
         const r = radius(k);
-        const lit = near.has(k);
+        const lit = near.has(k) || marks.has(k);
+        const strong = k === current || k === found;
         const dim = focus >= 0 && !lit;
-        ctx.globalAlpha = lit ? 1 : (dim ? 0.25 : 0.5);
-        ctx.fillStyle = k === current ? accent : (lit ? litFill : text);
+        ctx.globalAlpha = lit || strong ? 1 : (dim ? 0.25 : 0.5);
+        ctx.fillStyle = strong ? accent : (lit ? litFill : text);
         ctx.beginPath();
         ctx.arc(sx, sy, r, 0, 7);
         ctx.fill();
-        if (k === current) {
+        if (strong) {
           ctx.globalAlpha = 0.3;
           ctx.strokeStyle = accent;
           ctx.lineWidth = 3;
@@ -455,12 +568,36 @@
           ctx.stroke();
         }
         if (labels || lit) {
-          ctx.globalAlpha = k === current || k === focus ? 1 : (dim ? 0.3 : 0.62);
+          const title = short(HAKO_GRAPH.titles[note]);
+          const top = sy + r + 5;
+          const parts = marks.get(k) || [];
+          const alpha = strong || k === focus || marks.has(k) ? 1 : (dim ? 0.3 : 0.62);
+          // The current match is solid, with its text drawn anew on top.
+          if (k !== found) for (const p of parts) highlight(title, p, sx, top, accent, dark ? 0.4 : 0.28);
+          ctx.globalAlpha = alpha;
           ctx.fillStyle = text;
-          ctx.fillText(short(HAKO_GRAPH.titles[note]), sx, sy + r + 5);
+          ctx.fillText(title, sx, top);
+          if (k === found) for (const p of parts) highlight(title, p, sx, top, accent, 1, inkOn(accent));
         }
       });
       ctx.globalAlpha = 1;
+    }
+
+    /** Marks part of a label centred on `x`, and draws the text there again if it has an `ink`. */
+    function highlight(title, [from, to], x, top, color, alpha, ink) {
+      const part = title.slice(from, to);
+      if (!part) return; // Cut off.
+      const left = x - ctx.measureText(title).width / 2 + ctx.measureText(title.slice(0, from)).width;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(left - 1, top - 2, ctx.measureText(part).width + 2, 15, 2);
+      ctx.fill();
+      if (!ink) return;
+      ctx.fillStyle = ink;
+      ctx.textAlign = 'left';
+      ctx.fillText(part, left, top);
+      ctx.textAlign = 'center';
     }
 
     /** `title`, cut to the width labels have. */
@@ -583,7 +720,7 @@
       draw();
     }).observe(box);
     systemDark.addEventListener('change', draw);
-    return { open, draw };
+    return { open, draw, openFind, closeFind };
   }
 
   // --- Note ----------------------------------------------------------------------------------
@@ -736,9 +873,16 @@
     } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'g' && !dialog?.open && !$('light')) {
       e.preventDefault();
       toggleGraph();
+    } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'f' && doc.classList.contains('graph') &&
+      !dialog?.open && !$('light')) {
+      // The browser finds text in notes itself, but can't in the graph.
+      e.preventDefault();
+      graph.openFind();
     } else if (mod && e.key === '\\') {
       e.preventDefault();
       showSide(!sideShown());
+    } else if (e.key === 'Escape' && !dialog?.open && doc.classList.contains('graph') && graph.closeFind()) {
+      e.preventDefault();
     } else if (e.key === 'Escape') {
       doc.classList.remove('peek');
     } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.sp:not(.open)')) {
