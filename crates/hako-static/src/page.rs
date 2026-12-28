@@ -36,11 +36,29 @@ pub fn note(site: &Site, i: usize) -> String {
     for t in &n.tags {
         let _ = write!(main, r#"<span class="chip">{}</span>"#, escape(t));
     }
-    if n.tags.is_empty() {
+    for target in &n.meta.related {
+        let icon = svg(&icons::LINK);
+        let _ = match ws.resolve(target) {
+            Some(j) => write!(
+                main,
+                r#"<a class="chip" href="{}">{icon}{}</a>"#,
+                href(path, &site.pages[j]),
+                escape(&ws.notes[j].title)
+            ),
+            None => write!(
+                main,
+                r#"<span class="chip no">{icon}{}</span>"#,
+                escape(target)
+            ),
+        };
+    }
+    if n.tags.is_empty() && n.meta.related.is_empty() {
         main.push_str("<span>No tags</span>");
     }
-    let body = render::body(&n.body, &From { site, note: i });
-    let _ = write!(main, r#"</div><div class="body">{body}</div>"#);
+    main.push_str("</div>");
+    let from = From { site, note: i };
+    let body = render::body(&n.body, &from);
+    let _ = write!(main, r#"<div class="body">{body}</div>"#);
     main.push_str(&mentions(site, i));
 
     let mut crumbs = String::new();

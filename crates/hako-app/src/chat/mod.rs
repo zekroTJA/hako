@@ -761,7 +761,7 @@ impl App {
                 if note.body != change.before {
                     return Err("it was changed in the meantime".to_owned());
                 }
-                ws.save_note(at, &note.title, &note.tags, &after)
+                ws.save_note(at, &note.title, &note.tags, &note.meta.related, &after)
                     .map(|(at, _)| at)
             }
         };
@@ -809,8 +809,14 @@ impl App {
         let done = if change.new {
             ws.delete_note(at)
         } else {
-            ws.save_note(at, &note.title, &note.tags, &change.before)
-                .map(|_| ())
+            ws.save_note(
+                at,
+                &note.title,
+                &note.tags,
+                &note.meta.related,
+                &change.before,
+            )
+            .map(|_| ())
         };
         done.map_err(|e| e.to_string())?;
         self.schedule_commit(i);

@@ -451,6 +451,21 @@ mod tests {
     }
 
     #[test]
+    fn related_notes_are_linked() {
+        let d = tempfile::tempdir().unwrap();
+        let (ws, out) = (d.path().join("ws"), d.path().join("out"));
+        put(&ws, "a.md", "---\ntitle: A\nrelated: [B, Gone]\n---\n");
+        put(&ws, "sub/b.md", "---\ntitle: B\n---\n");
+        run(&ws, &out, &["--home", "a"]).unwrap();
+        let read = |p: &str| fs::read_to_string(out.join(p)).unwrap();
+        let a = read("index.html");
+        assert!(a.contains(r#"<a class="chip" href="sub/b.html">"#));
+        assert!(a.contains(r#"<span class="chip no">"#) && a.contains("Gone</span>"));
+        let b = read("sub/b.html");
+        assert!(b.contains("1 linked mention") && b.contains("<b>A</b></a>"));
+    }
+
+    #[test]
     fn an_empty_workspace_has_a_page_too() {
         let d = tempfile::tempdir().unwrap();
         let (ws, out) = (d.path().join("ws"), d.path().join("out"));

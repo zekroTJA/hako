@@ -349,6 +349,7 @@ mod tests {
             i,
             "Recipes",
             &["food".into()],
+            &[],
             "A sauce with garden tomatoes",
         )
         .unwrap();

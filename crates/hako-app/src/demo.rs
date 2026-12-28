@@ -76,6 +76,21 @@ pub const SCENES: &[Scene] = &[
         }
         s.update_complete();
     }),
+    ("related", |s| {
+        demo(s, false);
+        let ws = &mut s.spaces[0].ws;
+        for (rel, to) in [
+            ("welcome-to-hako.md", &["Ideas", "Not written yet"][..]),
+            ("notes/ideas.md", &["Reading List"][..]),
+            ("notes/reading-list.md", &["Welcome to Hako"][..]),
+        ] {
+            let i = ws.index_of(rel).expect("demo note");
+            let n = ws.notes[i].clone();
+            let to: Vec<String> = to.iter().map(|t| (*t).to_owned()).collect();
+            let _ = ws.save_note(i, &n.title, &n.tags, &to, &n.body);
+        }
+        s.activate(0, None);
+    }),
     ("code", |s| {
         demo(s, false);
         s.cfg.theme = crate::config::ThemeMode::Dark;

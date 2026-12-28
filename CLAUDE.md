@@ -99,6 +99,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `welcome` | no workspaces (welcome screen) |
 | `two` | three workspaces in the rail |
 | `complete` | `[[` link autocomplete popup open |
+| `related` | notes linked in the front matter (`related`), one of them missing |
 | `code` | code blocks with and without a language, in the dark theme |
 | `tasks` | checkboxes among other list items |
 | `table` | tables: aligned, wrapping, and one in a quote (which stays markdown) |
@@ -155,6 +156,9 @@ Useful element keys:
 
 - `note-body` is the editor.
 - `bl-<rel path>` is a linked-mention card.
+- `tag-input` adds tags, and related notes after an `@` or `[[` (its popup's rows are `complete-<n>`, as for `[[` in the
+  body). While a note has neither, it shows only while the pointer is on the header (`move` to `note-title` before a `tap`).
+  `related-open-<target>` opens a related note and `related-x-<target>` removes it.
 - `sb-scroll` is the sidebar body; `sidebar-edge` is the strip to `drag` (`dx`) to change its width.
 - `welcome-open` opens the add-workspace dialog on its "Open folder" tab; `add-open` ("Choose folder…") then
   asks for the folder (answer it with `file-dialog`). The dialog's tabs are `add-mode-create`, `add-mode-clone`
@@ -219,6 +223,8 @@ which can be used for it. Compare the page with a snapshot of the app, in both t
 - Tables (`hako-lib/src/table.rs`, `src/ui/table.rs`) are drawn over their hidden markdown, which stays the only copy: every edit
   of a cell is written to the body right away. Keep the body's caret outside of a table that's being used
   (`park`), or its markdown shows.
+- Links are in a note's body and in `Meta::related`. What rewrites `[[links]]` in `hako-lib/src/workspace.rs` (renaming, moving,
+  copying) has to do the same for `related`.
 - The live-preview styling is cached on `Editor::decor`. Anything that changes it must be part
   of the hash in `ui/editor.rs::decor`, or be applied afterwards, as `follow_cue` does.
 - Covered spoilers (`Decor::covered`) are drawn by `ui/editor.rs::cover`, which has to stay the last styling added to the
@@ -235,5 +241,5 @@ which can be used for it. Compare the page with a snapshot of the app, in both t
 - Hotkeys are `Action`s in `src/hotkeys.rs`, and users can change them. Show one in the UI with
   `cfg.hotkeys.hint(…)` or `.label(…)`, never as fixed text.
 - Keep the UI minimal; avoid toasts for routine success (errors still toast).
-- Links in notes open on **Ctrl+click** only; plain clicks edit. Linked-mention cards aren't
+- Links in notes open on **Ctrl+click** only; plain clicks edit. Linked-mention cards and related notes aren't
   editable, so they open on a plain click. Checkboxes toggle on a plain click.

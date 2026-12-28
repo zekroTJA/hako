@@ -192,13 +192,13 @@ impl App {
             file.meta.title.clone()
         };
         let body = note::normalize_body(&file.body);
-        let mut e = Editor::load(rel, &title, &file.meta.tags, &body);
+        let mut e = Editor::load(rel, &title, &file.meta.tags, &file.meta.related, &body);
         resolve_embeds(&sp.ws, &mut e);
         self.history.preview = Some(e);
     }
 
     /// Makes the previewed version the current one. The note keeps its current title and file
-    /// name (so links to it keep working); its tags and text go back to the old version's.
+    /// name (so links to it keep working); its tags, related notes and text go back to the old version's.
     pub fn restore_version(&mut self) {
         if self.history.restoring {
             return;
@@ -208,7 +208,8 @@ impl App {
         else {
             return;
         };
-        let (tags, body) = (p.tags.clone(), p.body.text.clone());
+        let (tags, related) = (p.tags.clone(), p.related.clone());
+        let body = p.body.text.clone();
         let when = stamp(rev.time);
         self.flush();
         let Some(e) = &self.editor else { return };
@@ -219,6 +220,7 @@ impl App {
         };
         let mut meta = sp.ws.notes[i].meta.clone();
         meta.tags = note::normalize_tags(tags);
+        meta.related = related;
         meta.updated = note::now_iso();
         let content = NoteFile {
             meta,
@@ -257,7 +259,13 @@ impl App {
         if self.active == Some(i) && self.editor.as_ref().is_some_and(|e| e.rel == rel) {
             let sp = &self.spaces[i];
             if let Some(n) = sp.ws.index_of(rel).map(|j| &sp.ws.notes[j]) {
-                self.editor = Some(Editor::load(&n.rel, &n.title, &n.tags, &n.body));
+                self.editor = Some(Editor::load(
+                    &n.rel,
+                    &n.title,
+                    &n.tags,
+                    &n.meta.related,
+                    &n.body,
+                ));
                 self.refresh_embeds();
             }
             self.close_preview();

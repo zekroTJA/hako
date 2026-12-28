@@ -87,7 +87,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         // The link autocomplete closes first when it's open.
-        let completing = s.editor.as_ref().is_some_and(|e| e.complete.is_some());
+        let completing = s.editor.as_ref().is_some_and(app::Editor::completing);
         if s.find_open() && !completing {
             s.close_find(tx);
             return true;

@@ -66,14 +66,28 @@ impl Space {
     }
 }
 
-/// `[[` autocomplete while typing a wiki link.
+/// The notes offered while typing a wiki link after `[[`, or a related note.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Complete {
-    /// Byte offset just after the `[[`.
+    /// Byte offset just after the `[[` (or the `@`, for a related note).
     pub start: usize,
     pub query: String,
     pub hits: Vec<usize>,
     pub sel: usize,
+}
+
+impl Complete {
+    pub fn step(&mut self, down: bool) {
+        self.sel = if down {
+            (self.sel + 1).min(self.hits.len().saturating_sub(1))
+        } else {
+            self.sel.saturating_sub(1)
+        };
+    }
+
+    pub fn pick(&self) -> Option<usize> {
+        self.hits.get(self.sel).copied()
+    }
 }
 
 pub struct Editor {
@@ -81,7 +95,11 @@ pub struct Editor {
     pub title: TextEdit,
     pub body: TextEdit,
     pub tags: Vec<String>,
+    /// The field that adds tags and, after an `@` or `[[`, related notes.
     pub tag_input: TextEdit,
+    /// Notes linked in the front matter instead of the body, named as in a wiki link.
+    pub related: Vec<String>,
+    pub related_complete: Option<Complete>,
     pub body_dirty: bool,
     pub title_dirty: bool,
     pub save_due: Option<f64>,
@@ -128,13 +146,15 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn load(rel: &str, title: &str, tags: &[String], body: &str) -> Editor {
+    pub fn load(rel: &str, title: &str, tags: &[String], related: &[String], body: &str) -> Editor {
         Editor {
             rel: rel.to_owned(),
             title: TextEdit::new(title),
             body: TextEdit::new(body),
             tags: tags.to_vec(),
             tag_input: TextEdit::new(""),
+            related: related.to_vec(),
+            related_complete: None,
             body_dirty: false,
             title_dirty: false,
             save_due: None,
@@ -160,6 +180,25 @@ impl Editor {
             table_hover: None,
         }
     }
+
+    /// The popup with notes to link is open.
+    pub fn completing(&self) -> bool {
+        self.complete.is_some() || (self.tag_input.focused && self.related_complete.is_some())
+    }
+}
+
+/// The notes to offer for a link while `query` is typed.
+fn notes_to_link(
+    searcher: &mut crate::search::Searcher,
+    ws: &Workspace,
+    query: &str,
+    skip: impl Fn(usize) -> bool,
+) -> Vec<usize> {
+    let mut hits = searcher.search(ws, query, 40);
+    hits.retain(|h| !skip(h.note));
+    // Title matches first; this is for linking, not full-text search.
+    hits.sort_by_key(|h| std::cmp::Reverse(!h.title_hits.is_empty() || query.is_empty()));
+    hits.into_iter().take(8).map(|h| h.note).collect()
 }
 
 /// The widest an embedded image is decoded for the note, in pixels: the column at 2x.
@@ -622,7 +661,7 @@ impl App {
         let Some(sp) = self.space_mut() else { return };
         let Some(i) = sp.ws.index_of(rel) else { return };
         let n = &sp.ws.notes[i];
-        let editor = Editor::load(&n.rel, &n.title, &n.tags, &n.body);
+        let editor = Editor::load(&n.rel, &n.title, &n.tags, &n.meta.related, &n.body);
         sp.current = Some(rel.to_owned());
         self.editor = Some(editor);
         self.refresh_embeds();
@@ -754,7 +793,8 @@ impl App {
         }
     }
 
-    pub fn tags_changed(&mut self, tx: &mut Tx) {
+    /// Marks the tags or the related notes edited.
+    pub fn meta_changed(&mut self, tx: &mut Tx) {
         let clock = tx.clock();
         if let Some(e) = &mut self.editor {
             e.body_dirty = true;
@@ -783,7 +823,10 @@ impl App {
         } else {
             sp.ws.notes[i].title.clone()
         };
-        match sp.ws.save_note(i, &title, &e.tags, &e.body.text) {
+        match sp
+            .ws
+            .save_note(i, &title, &e.tags, &e.related, &e.body.text)
+        {
             Ok((i, touched)) => {
                 let saved = &sp.ws.notes[i];
                 if e.rel != saved.rel {
@@ -1235,9 +1278,13 @@ impl App {
         match sp.ws.index_of(&rel) {
             Some(idx) if !dirty => {
                 let n = &sp.ws.notes[idx];
-                if n.body != e.body.text || n.title != e.title.text {
+                if n.body != e.body.text
+                    || n.title != e.title.text
+                    || n.tags != e.tags
+                    || n.meta.related != e.related
+                {
                     let caret = e.body.focus.min(n.body.len());
-                    let mut ed = Editor::load(&n.rel, &n.title, &n.tags, &n.body);
+                    let mut ed = Editor::load(&n.rel, &n.title, &n.tags, &n.meta.related, &n.body);
                     ed.body.set_caret(caret);
                     ed.find = self.editor.take().and_then(|e| e.find);
                     self.editor = Some(ed);
@@ -1379,13 +1426,8 @@ impl App {
         };
         let query = text[start..a].to_owned();
         let ws = &self.spaces[ai].ws;
-        let mut hits = self.search.searcher.search(ws, &query, 40);
-        hits.retain(|h| ws.notes[h.note].rel != e.rel);
-        // Title matches first; this is for linking, not full-text search.
-        hits.sort_by_key(|h| {
-            std::cmp::Reverse((!h.title_hits.is_empty() || query.is_empty()) as u8)
-        });
-        let hits: Vec<usize> = hits.into_iter().take(8).map(|h| h.note).collect();
+        let own = |i: usize| ws.notes[i].rel == e.rel;
+        let hits = notes_to_link(&mut self.search.searcher, ws, &query, own);
         let sel = e
             .complete
             .as_ref()
@@ -1416,6 +1458,51 @@ impl App {
         self.body_changed(tx);
         if let Some(e) = &mut self.editor {
             e.complete = None;
+        }
+    }
+
+    /// Lists the notes to link while an `@` or `[[` is typed in the field for tags.
+    pub fn update_related_complete(&mut self) {
+        let Some(ai) = self.active else { return };
+        let Some(e) = &mut self.editor else { return };
+        let Some((start, query)) = crate::note::open_link(&e.tag_input.text) else {
+            e.related_complete = None;
+            return;
+        };
+        let query = query.trim().to_owned();
+        let ws = &self.spaces[ai].ws;
+        let related: Vec<usize> = e.related.iter().filter_map(|t| ws.resolve(t)).collect();
+        let skip = |i: usize| ws.notes[i].rel == e.rel || related.contains(&i);
+        let hits = notes_to_link(&mut self.search.searcher, ws, &query, skip);
+        e.related_complete = Some(Complete {
+            start,
+            query,
+            hits,
+            sel: 0,
+        });
+    }
+
+    /// Adds the typed tags and links to the open note. `note` was picked for the link being typed.
+    pub fn add_meta(&mut self, note: Option<usize>, tx: &mut Tx) {
+        let Some(ai) = self.active else { return };
+        let Some(e) = &mut self.editor else { return };
+        let mut text = e.tag_input.text.as_str();
+        if note.is_some()
+            && let Some((start, _)) = crate::note::open_link(text)
+        {
+            text = &text[..start];
+        }
+        let (new_tags, mut new_related) = crate::note::tags_and_links(text);
+        new_related.extend(note.map(|i| self.spaces[ai].ws.link_target_for(i)));
+        e.related_complete = None;
+        e.tag_input = TextEdit::new("");
+        e.tag_input.focused = true;
+        let tags = crate::note::normalize_tags([e.tags.clone(), new_tags].concat());
+        let related = crate::note::normalize_related([e.related.clone(), new_related].concat());
+        if tags != e.tags || related != e.related {
+            e.tags = tags;
+            e.related = related;
+            self.meta_changed(tx);
         }
     }
 

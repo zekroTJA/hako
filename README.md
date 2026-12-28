@@ -15,6 +15,7 @@ Hako is a personal knowledge base and note-taking application which is purely ba
 - Chat about your notes with an AI model that runs on your computer, or with Claude, ChatGPT or Gemini
 - Seamless and automatic remote sync via Git remote repositories
 - Backlinks with graph overview
+- Link related notes without mentioning them in the text
 - Simple and clutter-free UI
 - Tables with visual editing
 - Spoilers for text and images with `||double pipes||`
@@ -26,7 +27,8 @@ Hako is a personal knowledge base and note-taking application which is purely ba
 
 ### Backlinks
 
-Every note lists the notes that link to it.
+Every note lists the notes that link to it. Notes can also be linked in the line of tags below the title, by typing `@Another note` or
+`[[Another note]]` there; these links are kept as `related: [Another note]` in the note's front matter.
 
 ![A note with its linked mentions listed below it](docs/screenshot-backlinks.png)
 

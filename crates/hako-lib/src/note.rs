@@ -4,6 +4,7 @@
 //! ---
 //! title: My note
 //! tags: [idea, rust]
+//! related: [Another note]
 //! created: 2026-12-20T10:00:00Z
 //! updated: 2026-12-20T10:05:00Z
 //! ---
@@ -21,6 +22,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct Meta {
     pub title: String,
     pub tags: Vec<String>,
+    /// Notes this one links to without a link in its body, named as in a wiki link.
+    pub related: Vec<String>,
     pub created: String,
     pub updated: String,
     /// Keys Hako doesn't use, kept verbatim (`key`, raw value lines after the colon).
@@ -40,6 +43,7 @@ impl NoteFile {
             meta: Meta {
                 title: title.to_owned(),
                 tags: Vec::new(),
+                related: Vec::new(),
                 created: now.clone(),
                 updated: now,
                 extra: Vec::new(),
@@ -96,6 +100,17 @@ impl NoteFile {
                     }
                     meta.tags = normalize_tags(tags);
                 }
+                // Anything but a plain list is another tool's, and kept as it is.
+                "related" if block.iter().all(|b| b.trim_start().starts_with('-')) => {
+                    // A lone `[[Note]]` is a link, not a list in a list.
+                    let link = value.starts_with("[[") && !value.starts_with("[[[");
+                    let mut related = if link { split_list(value) } else { parse_list(value) };
+                    for b in &block {
+                        related.push(unquote(b.trim().trim_start_matches('-')));
+                    }
+                    related.splice(0..0, std::mem::take(&mut meta.related));
+                    meta.related = normalize_related(related);
+                }
                 "created" => meta.created = unquote(value),
                 "updated" | "modified" => meta.updated = unquote(value),
                 _ => {
@@ -121,14 +136,10 @@ impl NoteFile {
         out.push_str("title: ");
         out.push_str(&quote_if_needed(&m.title));
         out.push('\n');
-        out.push_str("tags: [");
-        for (i, t) in m.tags.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            out.push_str(&quote_if_needed(t));
+        push_list(&mut out, "tags", &m.tags);
+        if !m.related.is_empty() {
+            push_list(&mut out, "related", &m.related);
         }
-        out.push_str("]\n");
         if !m.created.is_empty() {
             out.push_str("created: ");
             out.push_str(&m.created);
@@ -155,6 +166,11 @@ impl NoteFile {
         }
         out
     }
+}
+
+fn push_list(out: &mut String, key: &str, items: &[String]) {
+    let items: Vec<String> = items.iter().map(|i| quote_if_needed(i)).collect();
+    out.push_str(&format!("{key}: [{}]\n", items.join(", ")));
 }
 
 /// `(front matter, body)` when `src` opens with a `---` fence that closes.
@@ -198,8 +214,37 @@ fn parse_list(v: &str) -> Vec<String> {
         .strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(v);
-    inner
-        .split(',')
+    split_list(inner)
+}
+
+/// The items between commas, except for commas in a quoted item.
+fn split_list(v: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    for (i, c) in v.char_indices() {
+        match quote {
+            Some('"') if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == ',' => {
+                items.push(&v[start..i]);
+                start = i + 1;
+            }
+            None if matches!(c, '"' | '\'') && v[start..i].trim().is_empty() => quote = Some(c),
+            None => {}
+        }
+    }
+    // A quote that never closes is just a character.
+    if quote.is_some() {
+        items.extend(v[start..].split(','));
+    } else {
+        items.push(&v[start..]);
+    }
+    items
+        .into_iter()
         .map(unquote)
         .filter(|s| !s.is_empty())
         .collect()
@@ -247,6 +292,65 @@ pub fn normalize_tags(tags: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+/// Trims, reduces `[[Note#Part|text]]` to `Note`, drops empties and duplicates
+/// (case-insensitive), keeps order.
+pub fn normalize_related(related: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in related {
+        let r = r.trim();
+        let link = r.strip_prefix("[[").and_then(|r| r.strip_suffix("]]"));
+        let r = link.map_or(r, |l| l.split(['|', '#']).next().unwrap_or(l).trim());
+        let r = r.replace(['\n', '\r'], " ");
+        if !r.is_empty() && !out.iter().any(|o| o.to_lowercase() == r.to_lowercase()) {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// The link being typed at the end of the field for tags and links: where its `@` or `[[` starts,
+/// and the name after it. An `@` only counts at the start of a word; the name runs to the end, as
+/// titles have spaces and commas.
+pub fn open_link(text: &str) -> Option<(usize, &str)> {
+    let bracket = text.rfind("[[").filter(|&i| !text[i..].contains("]]"));
+    if let Some(i) = bracket {
+        return Some((i, &text[i + 2..]));
+    }
+    let closed = text.rfind("]]").map_or(0, |i| i + 2);
+    let starts = |i: usize| {
+        let before = text[..i].chars().next_back();
+        i == closed || before.is_none_or(|c| c == ',' || c.is_whitespace())
+    };
+    let at = text[closed..].match_indices('@').map(|(i, _)| closed + i);
+    at.into_iter()
+        .find(|&i| starts(i))
+        .map(|i| (i, &text[i + 1..]))
+}
+
+/// The tags and the links (`@Note` or `[[Note]]`) in what was typed in the field for both.
+pub fn tags_and_links(text: &str) -> (Vec<String>, Vec<String>) {
+    let (text, open) = match open_link(text) {
+        Some((at, name)) => (&text[..at], Some(name.to_owned())),
+        None => (text, None),
+    };
+    let mut tags = String::new();
+    let mut links = Vec::new();
+    let mut rest = text;
+    while let Some((before, (link, after))) = rest
+        .split_once("[[")
+        .and_then(|(b, r)| Some((b, r.split_once("]]")?)))
+    {
+        tags.push_str(before);
+        tags.push(' ');
+        links.push(format!("[[{link}]]"));
+        rest = after;
+    }
+    tags.push_str(rest);
+    links.extend(open);
+    let tags = tags.split([',', ' ']).map(str::to_owned).collect();
+    (normalize_tags(tags), normalize_related(links))
 }
 
 /// A file-safe name abbreviated from a title: lowercase ASCII words joined by `-`, at most
@@ -405,6 +509,59 @@ mod tests {
         assert_eq!(n.body, "body\n");
         let again = NoteFile::parse(&n.serialize());
         assert_eq!(again.meta.extra, n.meta.extra);
+    }
+
+    #[test]
+    fn related_notes_round_trip() {
+        let related = [
+            "Plain",
+            "One, two",
+            "[draft] \"x\"",
+            "It's: here",
+            "C# notes",
+        ];
+        let mut n = NoteFile::new("A");
+        assert!(!n.serialize().contains("related"));
+        n.meta.related = related.map(str::to_owned).to_vec();
+        assert_eq!(NoteFile::parse(&n.serialize()).meta, n.meta);
+    }
+
+    #[test]
+    fn parses_related_notes_as_written_elsewhere() {
+        let related = |front: &str| {
+            let n = NoteFile::parse(&format!("---\n{front}\n---\n"));
+            (n.meta.related, n.meta.extra.len())
+        };
+        let ab = || vec!["A b".to_owned(), "C".to_owned()];
+        assert_eq!(related("related: [A b, C, a B]"), (ab(), 0));
+        assert_eq!(related("related: A b, C"), (ab(), 0));
+        assert_eq!(related("related: [[A b]], [[C]]"), (ab(), 0));
+        assert_eq!(related("related: [[[A b]], [[C]]]"), (ab(), 0));
+        let block = "related:\n  - \"[[A b#Part|text]]\"\n  - C";
+        assert_eq!(related(block), (ab(), 0));
+        // Not a list of notes: kept, not understood.
+        assert_eq!(related("related:\n  - name: x\n    url: y"), (vec![], 1));
+    }
+
+    #[test]
+    fn tags_and_links_share_a_field() {
+        let split = |text: &str| {
+            let (tags, links) = tags_and_links(text);
+            (tags.join("|"), links.join("|"))
+        };
+        let both = |t: &str, l: &str| (t.to_owned(), l.to_owned());
+        assert_eq!(split("one, #two"), both("one|two", ""));
+        assert_eq!(split("@One, two"), both("", "One, two"));
+        assert_eq!(split("a [[B c|d]],e @F g"), both("a|e", "B c|F g"));
+        assert_eq!(split("a@b"), both("a@b", ""));
+        assert_eq!(split("[[Mail @ home]]"), both("", "Mail @ home"));
+        assert_eq!(split("[[Open"), both("", "Open"));
+        assert_eq!(split("@"), both("", ""));
+
+        assert_eq!(open_link("a @B c"), Some((2, "B c")));
+        assert_eq!(open_link("[[B @c"), Some((0, "B @c")));
+        assert_eq!(open_link("[[B]]"), None);
+        assert_eq!(open_link("a@b"), None);
     }
 
     #[test]

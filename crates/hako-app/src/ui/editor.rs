@@ -1,4 +1,4 @@
-//! The editor pane: a quiet top bar, the note's title and tags, the live-preview (or raw)
+//! The editor pane: a quiet top bar, the note's title, tags and related notes, the live-preview (or raw)
 //! markdown editor with embedded media, and the notes linking here.
 
 use std::hash::{Hash, Hasher};
@@ -12,7 +12,7 @@ use rune::{
 };
 use rune_kit::ScrollBar;
 
-use crate::app::{App, Editor, Media};
+use crate::app::{App, Complete, Editor, Media};
 use crate::hotkeys::Action;
 use crate::live::{self, Decor, Face, Widget};
 use crate::theme::Theme;
@@ -379,19 +379,21 @@ fn save_dot(s: &App, t: &Theme) -> El {
         .help(if dirty { "Saving…" } else { "Saved" })
 }
 
-/// The title and the tags. A note without tags shows the field to add some only while the pointer
-/// is on the header or the field is in use; its space is kept, so the body never moves.
+/// The title and the line of tags and related notes. While a note has neither, the line shows only
+/// while the pointer is on the header or its field is in use; its space is kept, so the body never
+/// moves.
 fn header(s: &App, e: &Editor, t: &Theme, ro: bool) -> El {
     let shown = ro
         || s.header_hover
         || !e.tags.is_empty()
+        || !e.related.is_empty()
         || e.tag_input.focused
         || !e.tag_input.text.is_empty();
     col()
         .key("note-header")
         .w_full()
         .child(title_field(e, t, ro))
-        .child(tags_row(e, t, ro).opacity(if shown { 1.0 } else { 0.0 }))
+        .child(meta_row(s, e, t, ro).opacity(if shown { 1.0 } else { 0.0 }))
         .on_hover_change(|s: &mut App, over: bool, _: &mut Tx| s.header_hover = over)
 }
 
@@ -422,7 +424,38 @@ fn title_field(e: &Editor, t: &Theme, ro: bool) -> El {
         })
 }
 
-fn tags_row(e: &Editor, t: &Theme, ro: bool) -> El {
+fn chip(key: String, ro: bool, t: &Theme) -> El {
+    row()
+        .key(key)
+        .h(22.0)
+        .pl(8.0)
+        .pr(if ro { 8.0 } else { 3.0 })
+        .gap(2.0)
+        .items_center()
+        .radius(11.0)
+        .fill(t.accent.alpha(0.12))
+}
+
+fn chip_remove(
+    key: String,
+    label: String,
+    t: &Theme,
+    f: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .size(16.0, 16.0)
+        .center()
+        .radius(8.0)
+        .hover_fill(t.accent.alpha(0.2))
+        .child(icon(&icons::CLOSE, 10.0).color(t.muted))
+        .on_press(f)
+}
+
+/// The tags, then the notes this one links to outside of its text, and the field to add either.
+fn meta_row(s: &App, e: &Editor, t: &Theme, ro: bool) -> El {
     let mut r = row()
         .key("tags")
         .flex_wrap()
@@ -430,110 +463,131 @@ fn tags_row(e: &Editor, t: &Theme, ro: bool) -> El {
         .items_center()
         .mt(6.0)
         .mb(18.0)
-        .min_h(26.0);
-    r = r.child(icon(&icons::TAG, 13.0).color(t.faint).mr(2.0));
+        .min_h(26.0)
+        .child(icon(&icons::TAG, 13.0).color(t.faint).mr(2.0));
     for (i, tag) in e.tags.iter().enumerate() {
-        let chip = row()
-            .key(format!("chip-{tag}"))
-            .h(22.0)
-            .pl(8.0)
-            .pr(if ro { 8.0 } else { 3.0 })
-            .gap(2.0)
+        let mut chip = chip(format!("chip-{tag}"), ro, t).child(
+            text(tag.clone())
+                .font(t.small())
+                .color(t.accent.mix(t.text, 0.25)),
+        );
+        if !ro {
+            chip = chip.child(chip_remove(
+                format!("chip-x-{tag}"),
+                format!("Remove tag {tag}"),
+                t,
+                move |s, tx| {
+                    if let Some(e) = &mut s.editor
+                        && i < e.tags.len()
+                    {
+                        e.tags.remove(i);
+                        s.meta_changed(tx);
+                    }
+                },
+            ));
+        }
+        r = r.child(chip);
+    }
+    for (i, target) in e.related.iter().enumerate() {
+        let note = s
+            .space()
+            .and_then(|sp| Some(&sp.ws.notes[sp.ws.resolve(target)?]));
+        let title = note.map_or(target, |n| &n.title).clone();
+        let color = if note.is_some() { t.accent.mix(t.text, 0.25) } else { t.muted };
+        let label = text(title.clone())
+            .font(t.small())
+            .color(color)
+            .truncate()
+            .max_w(260.0);
+        // The icon tells it from a tag. It opens on a plain click, as there's no text to edit.
+        let mut chip = chip(format!("related-{target}"), ro, t);
+        let label = row()
+            .gap(4.0)
             .items_center()
-            .radius(11.0)
-            .fill(t.accent.alpha(0.12))
-            .child(
-                text(tag.clone())
-                    .font(t.small())
-                    .color(t.accent.mix(t.text, 0.25)),
-            );
+            .child(icon(&icons::LINK, 11.0).color(color))
+            .child(label);
         if ro {
-            r = r.child(chip);
+            r = r.child(chip.child(label));
             continue;
         }
-        r = r.child(
-            chip.child(
+        let to = target.clone();
+        chip = chip
+            .child(
                 row()
-                    .key(format!("chip-x-{tag}"))
-                    .role("button")
-                    .label(format!("Remove tag {tag}"))
-                    .size(16.0, 16.0)
-                    .center()
-                    .radius(8.0)
-                    .hover_fill(t.accent.alpha(0.2))
-                    .child(icon(&icons::CLOSE, 10.0).color(t.muted))
-                    .on_press(move |s: &mut App, tx: &mut Tx| {
-                        if let Some(e) = &mut s.editor
-                            && i < e.tags.len()
-                        {
-                            e.tags.remove(i);
-                            s.tags_changed(tx);
-                        }
-                    }),
-            ),
-        );
+                    .key(format!("related-open-{target}"))
+                    .role("link")
+                    .label(title.clone())
+                    .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .child(label)
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.follow_wiki(&to, tx)),
+            )
+            .child(chip_remove(
+                format!("related-x-{target}"),
+                format!("Remove link to {title}"),
+                t,
+                move |s, tx| {
+                    if let Some(e) = &mut s.editor
+                        && i < e.related.len()
+                    {
+                        e.related.remove(i);
+                        s.meta_changed(tx);
+                    }
+                },
+            ));
+        r = r.child(chip);
     }
+    let empty = e.tags.is_empty() && e.related.is_empty();
     if ro {
-        return if e.tags.is_empty() {
-            r.child(text("No tags").font(t.small()).color(t.faint))
-        } else {
-            r
-        };
+        return if empty { r.child(text("No tags").font(t.small()).color(t.faint)) } else { r };
     }
     r.child(
         text_input(&e.tag_input, t.small())
             .key("tag-input")
-            .label("Add tag")
-            .w(110.0)
+            .label("Add a tag, or a note with @")
+            .w(if empty { 160.0 } else { 110.0 })
             .single_line()
             .color(t.text)
             .caret(t.accent, t.selected)
-            .placeholder(
-                if e.tags.is_empty() { "Add tags…" } else { "Add…" },
-                t.faint,
-            )
+            .placeholder(if empty { "Add tags or @notes…" } else { "Add…" }, t.faint)
             .on_edit_opt(|s: &mut App| s.editor.as_mut().map(|e| &mut e.tag_input))
-            .on_submit(|s: &mut App, tx: &mut Tx| add_tags(s, tx))
+            .on_submit(|s: &mut App, tx: &mut Tx| {
+                let c = s.editor.as_ref().and_then(|e| e.related_complete.as_ref());
+                let pick = c.and_then(Complete::pick);
+                s.add_meta(pick, tx);
+            })
             .on_input_change(|s: &mut App, tx: &mut Tx| {
-                // A typed comma or space finishes the tag.
-                if s.editor
-                    .as_ref()
-                    .is_some_and(|e| e.tag_input.text.ends_with([',', ' ']))
-                {
-                    add_tags(s, tx);
+                // A typed comma or space finishes a tag, and `]]` a link.
+                let done = s.editor.as_ref().is_some_and(|e| {
+                    let text = &e.tag_input.text;
+                    crate::note::open_link(text).is_none()
+                        && (text.ends_with([',', ' ']) || text.ends_with("]]"))
+                });
+                if done {
+                    s.add_meta(None, tx);
+                } else {
+                    s.update_related_complete();
                 }
             })
-            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
-                if ev.key == Key::Backspace
-                    && let Some(e) = &mut s.editor
-                    && e.tag_input.text.is_empty()
-                    && e.tags.pop().is_some()
-                {
-                    s.tags_changed(tx);
-                    return true;
-                }
-                false
-            }),
+            .on_input_key(meta_key),
     )
 }
 
-fn add_tags(s: &mut App, tx: &mut Tx) {
-    let Some(e) = &mut s.editor else { return };
-    let new: Vec<String> = e
-        .tag_input
-        .text
-        .split([',', ' '])
-        .map(str::to_owned)
-        .collect();
-    let mut tags = e.tags.clone();
-    tags.extend(new);
-    let tags = crate::note::normalize_tags(tags);
-    e.tag_input = rune::TextEdit::new("");
-    e.tag_input.focused = true;
-    if tags != e.tags {
-        e.tags = tags;
-        s.tags_changed(tx);
+fn meta_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(e) = &mut s.editor else { return false };
+    match (&ev.key, &mut e.related_complete) {
+        (Key::Down | Key::Up, Some(c)) => c.step(ev.key == Key::Down),
+        (Key::Escape, Some(_)) => e.related_complete = None,
+        // Takes back the last one on the line.
+        (Key::Backspace, _)
+            if e.tag_input.text.is_empty()
+                && (e.related.pop().is_some() || e.tags.pop().is_some()) =>
+        {
+            s.meta_changed(tx);
+        }
+        _ => return false,
     }
+    true
 }
 
 /// The live preview styling for the editor's current text and caret, cached.
@@ -1780,16 +1834,12 @@ fn body_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return false;
         };
         match ev.key {
-            Key::Down => {
-                c.sel = (c.sel + 1).min(c.hits.len().saturating_sub(1));
-                return true;
-            }
-            Key::Up => {
-                c.sel = c.sel.saturating_sub(1);
+            Key::Down | Key::Up => {
+                c.step(ev.key == Key::Down);
                 return true;
             }
             Key::Enter | Key::Tab => {
-                let pick = c.hits.get(c.sel).copied();
+                let pick = c.pick();
                 s.accept_complete(pick, tx);
                 return true;
             }
@@ -1952,8 +2002,14 @@ pub fn list_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn complete_popup(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
-    let c = e.complete.as_ref()?;
-    let caret = cx.caret("note-body")?;
+    // The one in the header, or the one in the body.
+    let related = e.tag_input.focused;
+    let (c, field) = if related {
+        (e.related_complete.as_ref()?, "tag-input")
+    } else {
+        (e.complete.as_ref()?, "note-body")
+    };
+    let caret = cx.caret(field)?;
     let sp = s.space()?;
     let mut list = col()
         .key("complete")
@@ -1997,7 +2053,14 @@ fn complete_popup(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>) -> Option<El
                 )
                 .child(spacer())
                 .child(text(folder).font(t.small()).color(t.faint).truncate())
-                .on_press(move |s: &mut App, tx: &mut Tx| s.accept_complete(Some(n), tx)),
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    if related {
+                        s.add_meta(Some(n), tx);
+                        tx.focus("tag-input", false);
+                    } else {
+                        s.accept_complete(Some(n), tx);
+                    }
+                }),
         );
     }
     Some(
