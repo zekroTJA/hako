@@ -28,11 +28,18 @@ pub struct Theme {
     /// What covers a spoiler: dark in both themes.
     pub spoiler: Color,
     pub danger: Color,
+    /// The note's text, in the size the user picked (`Config::text_size`).
     pub body: TextStyle,
+    /// The same in the raw editor.
     pub mono: TextStyle,
+    /// Longer text that isn't a note's, such as the chat's: always in the default size.
+    pub prose: TextStyle,
+    /// How much larger than by default the note's text is.
+    pub scale: f32,
 }
 
 pub const BODY_SIZE: f32 = 15.5;
+const MONO_SIZE: f32 = 14.0;
 
 impl Theme {
     pub fn new(cfg: &Config, system_dark: bool) -> Theme {
@@ -46,11 +53,9 @@ impl Theme {
         let (bg, fg) = (color(p.bg), color(p.text));
         let mut kit = Kit::from_palette(PaletteSeed { bg, fg, accent });
         kit.c.border_focus = accent;
-        let body = TextStyle::new(BODY_SIZE, 400.0).lh(BODY_SIZE * 1.65);
-        let mono = TextStyle {
-            family: rune::Family::Mono,
-            ..TextStyle::new(14.0, 400.0).lh(14.0 * 1.6)
-        };
+        let size = cfg.text_size();
+        let scale = size / BODY_SIZE;
+        let prose = |size: f32| TextStyle::new(size, 400.0).lh(size * 1.65);
         Theme {
             dark,
             accent,
@@ -67,8 +72,10 @@ impl Theme {
             spoiler: color(p.spoiler),
             danger: color("#d9534f"),
             kit,
-            body,
-            mono,
+            body: prose(size),
+            mono: mono(MONO_SIZE * scale),
+            prose: prose(BODY_SIZE),
+            scale,
         }
     }
 
@@ -94,8 +101,23 @@ impl Theme {
         TextStyle::new(10.5, 620.0).lh(14.0).tracking(0.6)
     }
 
+    /// Codes in the dialogs' fields.
+    pub fn code(&self) -> TextStyle {
+        mono(MONO_SIZE)
+    }
+
+    /// The note's title, which grows with its text.
     pub fn title(&self) -> TextStyle {
-        TextStyle::new(30.0, 700.0).lh(38.0).tracking(-0.4)
+        TextStyle::new(30.0 * self.scale, 700.0)
+            .lh(38.0 * self.scale)
+            .tracking(-0.4 * self.scale)
+    }
+}
+
+fn mono(size: f32) -> TextStyle {
+    TextStyle {
+        family: rune::Family::Mono,
+        ..TextStyle::new(size, 400.0).lh(size * 1.6)
     }
 }
 

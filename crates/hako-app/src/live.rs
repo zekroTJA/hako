@@ -43,7 +43,7 @@ impl Decor {
 }
 
 fn span(m: &Mark, raw: bool, t: &Theme) -> Span {
-    let body = crate::theme::BODY_SIZE;
+    let body = t.body.size;
     let s = Span::new(m.range.start, m.range.end);
     match m.look {
         Look::Heading(level) => s

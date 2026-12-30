@@ -322,6 +322,7 @@ pub struct SettingsUi {
     pub page: SettingsPage,
     pub remote: TextEdit,
     pub accent: TextEdit,
+    pub font_size: TextEdit,
     pub delay: TextEdit,
     /// The workspace icon's custom emoji.
     pub emoji: TextEdit,
@@ -500,6 +501,7 @@ impl App {
                 page: SettingsPage::General,
                 remote: TextEdit::new(""),
                 accent: TextEdit::new(""),
+                font_size: TextEdit::new(""),
                 delay: TextEdit::new(""),
                 emoji: TextEdit::new(""),
                 tile_color: TextEdit::new(""),

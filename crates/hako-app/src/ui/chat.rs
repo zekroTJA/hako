@@ -254,7 +254,7 @@ fn question(t: &Theme, i: usize, q: &str) -> El {
                 .fill(t.hover)
                 .child(
                     text(q.to_owned())
-                        .font(t.body)
+                        .font(t.prose)
                         .color(t.text)
                         .wrap()
                         .selectable(true),
@@ -278,7 +278,7 @@ fn markdown(t: &Theme, key: String, source: String, streaming: bool) -> El {
                 }
             },
         )
-        .style(rune_kit::MarkdownStyle::from_kit(&t.kit).body_font(t.body))
+        .style(rune_kit::MarkdownStyle::from_kit(&t.kit).body_font(t.prose))
         .build(&t.kit)
 }
 
@@ -466,7 +466,7 @@ fn composer(s: &App, t: &Theme) -> El {
                 ),
         );
     }
-    let field = text_input(input, t.body)
+    let field = text_input(input, t.prose)
         .key("chat-input")
         .label("Ask about your notes")
         .w_full()

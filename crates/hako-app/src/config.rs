@@ -59,6 +59,8 @@ pub struct Config {
     pub sync_interval: u32,
     /// Open notes in the raw markdown editor instead of live preview.
     pub raw_editor: bool,
+    /// The size of the notes' text in points, as set; `text_size` is the one to show.
+    pub font_size: f32,
     /// Where new and cloned workspaces go; `None` is `~/Documents/Hako`.
     pub workspace_dir: Option<PathBuf>,
     /// Hotkeys changed from their defaults.
@@ -98,6 +100,7 @@ impl Default for Config {
             auto_commit_delay: 300,
             sync_interval: 5,
             raw_editor: false,
+            font_size: crate::theme::BODY_SIZE,
             workspace_dir: None,
             hotkeys: crate::hotkeys::Hotkeys::default(),
             sidebar_open: true,
@@ -122,6 +125,20 @@ impl Config {
     /// Narrower, and the header's buttons crowd out the workspace's name.
     pub const MIN_SIDEBAR: f32 = 180.0;
     pub const MAX_SIDEBAR: f32 = 480.0;
+    pub const MIN_FONT: f32 = 10.0;
+    pub const MAX_FONT: f32 = 32.0;
+
+    /// The size of the notes' text, whatever is in the file.
+    pub fn text_size(&self) -> f32 {
+        self.font_size.clamp(Self::MIN_FONT, Self::MAX_FONT)
+    }
+
+    /// The next whole size up or down.
+    pub fn next_text_size(&self, larger: bool) -> f32 {
+        let size = self.text_size();
+        let next = if larger { size.floor() + 1.0 } else { size.ceil() - 1.0 };
+        next.clamp(Self::MIN_FONT, Self::MAX_FONT)
+    }
 
     /// The widest the sidebar gets in a window `window` points wide: never more than half of it,
     /// so the note keeps its room.
@@ -210,6 +227,23 @@ mod tests {
     }
 
     #[test]
+    fn text_size_steps_and_limits() {
+        let mut c = Config::default();
+        assert_eq!(c.text_size(), 15.5);
+        assert_eq!(c.next_text_size(true), 16.0);
+        assert_eq!(c.next_text_size(false), 15.0);
+        c.font_size = 16.0;
+        assert_eq!(c.next_text_size(true), 17.0);
+        assert_eq!(c.next_text_size(false), 15.0);
+        c.font_size = Config::MAX_FONT;
+        assert_eq!(c.next_text_size(true), Config::MAX_FONT);
+        c.font_size = Config::MIN_FONT;
+        assert_eq!(c.next_text_size(false), Config::MIN_FONT);
+        c.font_size = 0.0;
+        assert_eq!(c.text_size(), Config::MIN_FONT);
+    }
+
+    #[test]
     fn config_tolerates_missing_fields() {
         let c: Config =
             serde_json::from_str(r#"{"theme":"dark","workspaces":[{"path":"C:/notes"}]}"#).unwrap();
@@ -217,6 +251,7 @@ mod tests {
         assert!(c.auto_commit);
         assert!(c.check_updates);
         assert_eq!(c.chat_unload, 10);
+        assert_eq!(c.font_size, 15.5);
         assert!(c.chat_online.is_empty());
         assert!(c.workspaces[0].auto_sync);
         assert!(!c.history_diff);

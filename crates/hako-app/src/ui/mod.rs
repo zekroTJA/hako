@@ -866,7 +866,7 @@ fn welcome(s: &App, t: &Theme) -> El {
         )
         .child(
             text("A quiet place for your notes. Plain markdown, versioned with git.")
-                .font(t.body)
+                .font(t.prose)
                 .color(t.muted),
         )
         .child(

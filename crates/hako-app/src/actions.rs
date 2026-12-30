@@ -1300,8 +1300,17 @@ impl App {
         }
     }
 
+    /// Sets the size of the notes' text, in points.
+    pub fn set_font_size(&mut self, size: f32) {
+        if self.cfg.font_size != size {
+            self.cfg.font_size = size;
+            self.save_config();
+        }
+    }
+
     pub fn open_settings(&mut self) {
         self.settings.accent = TextEdit::new(self.cfg.accent.clone());
+        self.settings.font_size = TextEdit::new(self.cfg.text_size().to_string());
         self.settings.chat_unload = TextEdit::new(self.cfg.chat_unload.to_string());
         self.show_settings_page(SettingsPage::General);
         self.overlay = Overlay::Settings;

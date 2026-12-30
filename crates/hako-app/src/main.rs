@@ -173,6 +173,15 @@ fn run_action(s: &mut App, action: Action, tx: &mut Tx) -> bool {
             s.save_config();
         }
         Action::Zen => s.toggle_zen(),
+        // They would do nothing visible in the graph or the chat.
+        Action::LargerText | Action::SmallerText | Action::ResetText
+            if s.main != app::Main::Editor =>
+        {
+            return false;
+        }
+        Action::LargerText => s.set_font_size(s.cfg.next_text_size(true)),
+        Action::SmallerText => s.set_font_size(s.cfg.next_text_size(false)),
+        Action::ResetText => s.set_font_size(theme::BODY_SIZE),
         Action::Back => s.nav_back(tx),
         Action::Forward => s.nav_forward(tx),
         Action::Commit | Action::Sync => {

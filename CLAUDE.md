@@ -204,6 +204,8 @@ Useful element keys:
 - `model-<id>` of an online model opens the dialog for its provider's key, unless there is one: `online-key` is the field,
   `online-agree` saves it and `online-remove` removes it. `provider-key-<anthropic|openai|google>` opens it again. Headless runs
   keep keys in memory, never in the real keychain.
+- `font-size` is the General page's field for the size of the notes' text (`Config::font_size`), which the `larger-text`, `smaller-text`
+  and `reset-text` hotkeys change too.
 - `chat-unload-after` is the General page's field for the minutes until an unused model is unloaded.
 - `settings-general`, `settings-hotkeys` and `settings-workspace-<n>` (the n-th open workspace, from 0) are the
   pages in the settings dialog's sidebar.
@@ -234,6 +236,8 @@ The graph and its find bar (Ctrl+F while it shows) are drawn again in `site.js`,
   copying) has to do the same for `related`.
 - The live-preview styling is cached on `Editor::decor`. Anything that changes it must be part
   of the hash in `ui/editor.rs::decor`, or be applied afterwards, as `follow_cue` does.
+- `Theme::body`, `mono` and `title()` grow with the notes' font size, and what's drawn to match the text multiplies by `Theme::scale`. Text
+  outside of notes uses `prose`, `code()` or the `ui()` styles, which don't.
 - Covered spoilers (`Decor::covered`) are drawn by `ui/editor.rs::cover`, which has to stay the last styling added to the
   text, or what's added after it shows through. Which ones are open is on `Editor::opened`, so loading a note covers them again.
 - Some things can't be verified headlessly: native dialogs, the real window, and the OS's

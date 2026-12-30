@@ -244,7 +244,7 @@ fn changes(s: &App, shown: &Editor, t: &Theme) -> El {
                     text(mark)
                         .font(t.body)
                         .color(tint.unwrap_or(t.faint))
-                        .w(10.0),
+                        .w(10.0 * t.scale),
                 )
                 .child(
                     rich(content, words)
@@ -605,6 +605,7 @@ fn decor(s: &App, e: &Editor, t: &Theme) -> Rc<Decor> {
     raw.hash(&mut h);
     t.dark.hash(&mut h);
     s.cfg.accent.hash(&mut h);
+    t.body.size.to_bits().hash(&mut h);
     // Link colours depend on which notes exist.
     s.space().map(|sp| sp.ws.revision).hash(&mut h);
     let key = h.finish();
@@ -1115,7 +1116,7 @@ fn set_code_hover(e: &mut Editor, hover: Option<usize>, tx: &mut Tx) {
     e.code_hover = hover;
 }
 
-/// The size of a checkbox, in points.
+/// The size of a checkbox, in points, next to text in the default size.
 const BOX: f32 = 16.0;
 
 /// The checkbox of a task, drawn over the room left for it in the text (`live::BOX_ROOM`). It
@@ -1129,13 +1130,14 @@ fn checkbox(t: &Theme, b: &live::TaskBox, cx: &Cx<App>, interactive: bool) -> El
         return anchor;
     };
     let line = t.body.line_height;
+    let size = BOX * t.scale;
     let mut mark = row()
-        .size(BOX, BOX)
+        .size(size, size)
         .center()
-        .radius(4.0)
+        .radius(4.0 * t.scale)
         .border(1.5, if b.checked { t.accent } else { t.muted });
     if b.checked {
-        mark = mark.child(icon(&icons::CHECK, 12.0).color(t.accent));
+        mark = mark.child(icon(&icons::CHECK, 12.0 * t.scale).color(t.accent));
     }
     // The whole height of the line can be clicked.
     let mut target = row()
@@ -1143,7 +1145,7 @@ fn checkbox(t: &Theme, b: &live::TaskBox, cx: &Cx<App>, interactive: bool) -> El
         .role("checkbox")
         .label("Done")
         .checked(b.checked)
-        .size(BOX + 4.0, line)
+        .size(size + 4.0, line)
         .items_center()
         .child(mark);
     if interactive {

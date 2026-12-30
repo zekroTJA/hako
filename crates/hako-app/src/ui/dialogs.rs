@@ -4,7 +4,7 @@ use rune::{El, TextEdit, Tx, col, el, icon, row, spacer, text, text_input};
 use rune_kit::{SegmentedControl, Switch};
 
 use crate::app::{AddMode, App, Confirm, Overlay, PromptKind, SettingsPage};
-use crate::config::{ACCENTS, ThemeMode, WorkspaceSettings};
+use crate::config::{ACCENTS, Config, ThemeMode, WorkspaceSettings};
 use crate::hotkeys::{Action, button_key};
 use crate::theme::Theme;
 use crate::ui::{button, card, path_label};
@@ -234,7 +234,7 @@ fn general(s: &App, t: &Theme) -> Vec<El> {
                 }),
         );
     }
-    let custom = text_input(&s.settings.accent, t.mono)
+    let custom = text_input(&s.settings.accent, t.code())
         .key("accent-hex")
         .label("Custom accent colour")
         .w(86.0)
@@ -280,6 +280,12 @@ fn general(s: &App, t: &Theme) -> Vec<El> {
         section(t, "Editor"),
         setting(
             t,
+            "Font size",
+            &font_size_detail(&s.cfg.hotkeys),
+            font_size(s, t),
+        ),
+        setting(
+            t,
             "Raw markdown",
             &format!(
                 "{}.",
@@ -313,6 +319,52 @@ fn general(s: &App, t: &Theme) -> Vec<El> {
     out.extend(crate::ui::update::settings(s, t));
     out.extend(config_location(t));
     out
+}
+
+fn font_size_detail(keys: &crate::hotkeys::Hotkeys) -> String {
+    let (min, max) = (Config::MIN_FONT, Config::MAX_FONT);
+    let hotkeys = [Action::LargerText, Action::SmallerText]
+        .map(|a| keys.label(a))
+        .into_iter()
+        .filter(|k| !k.is_empty())
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let mut out = format!("The text of notes, from {min} to {max} points.");
+    if !hotkeys.is_empty() {
+        out.push_str(&format!(" {hotkeys} change it too."));
+    }
+    out
+}
+
+/// The size of the notes' text.
+fn font_size(s: &App, t: &Theme) -> El {
+    let field = text_input(&s.settings.font_size, t.ui())
+        .key("font-size")
+        .label("Font size of notes in points")
+        .w(56.0)
+        .single_line()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(t.bg)
+        .border(1.0, t.border)
+        .color(t.text)
+        .caret(t.accent, t.selected)
+        .on_edit(|s: &mut App| &mut s.settings.font_size)
+        .on_input_change(|s: &mut App, _| {
+            let typed = s.settings.font_size.text.trim().replace(',', ".");
+            // Below the minimum it's likely the start of a longer number.
+            if let Ok(v) = typed.parse::<f32>()
+                && v >= Config::MIN_FONT
+            {
+                s.set_font_size(v.min(Config::MAX_FONT));
+            }
+        });
+    row()
+        .gap(8.0)
+        .items_center()
+        .child(field)
+        .child(text("points").font(t.small()).color(t.muted))
 }
 
 /// The minutes until an unused model is unloaded.
@@ -790,7 +842,7 @@ fn tile_color(s: &App, t: &Theme, sp: &crate::app::Space, root: &std::path::Path
         );
     }
     let r = root.to_path_buf();
-    let custom = text_input(&s.settings.tile_color, t.mono)
+    let custom = text_input(&s.settings.tile_color, t.code())
         .key("tile-color-hex")
         .label("Custom tile colour")
         .w(86.0)

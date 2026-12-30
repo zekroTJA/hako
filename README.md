@@ -19,6 +19,7 @@ Hako is a personal knowledge base and note-taking application which is purely ba
 - Simple and clutter-free UI
 - Tables with visual editing
 - Spoilers for text and images with `||double pipes||`
+- Adjustable text size with Ctrl/⌘+Plus and Minus, or in the settings
 - Customizable hotkeys
 - Trash bin for deleted notes with automatic cleanup
 - Publish a workspace as a static website with [`hako-static`](#publish-a-workspace-as-a-website)

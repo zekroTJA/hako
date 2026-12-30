@@ -20,6 +20,9 @@ pub enum Action {
     History,
     Sidebar,
     Zen,
+    LargerText,
+    SmallerText,
+    ResetText,
     Back,
     Forward,
     Commit,
@@ -36,7 +39,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the settings list them.
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 24] = [
         Action::Search,
         Action::Find,
         Action::NewNote,
@@ -46,6 +49,9 @@ impl Action {
         Action::History,
         Action::Sidebar,
         Action::Zen,
+        Action::LargerText,
+        Action::SmallerText,
+        Action::ResetText,
         Action::Back,
         Action::Forward,
         Action::Commit,
@@ -72,6 +78,9 @@ impl Action {
             Action::History => "history",
             Action::Sidebar => "sidebar",
             Action::Zen => "zen",
+            Action::LargerText => "larger-text",
+            Action::SmallerText => "smaller-text",
+            Action::ResetText => "reset-text",
             Action::Back => "back",
             Action::Forward => "forward",
             Action::Commit => "commit",
@@ -98,6 +107,9 @@ impl Action {
             Action::History => "Version history",
             Action::Sidebar => "Toggle sidebar",
             Action::Zen => "Zen mode",
+            Action::LargerText => "Larger text",
+            Action::SmallerText => "Smaller text",
+            Action::ResetText => "Default text size",
             Action::Back => "Go back",
             Action::Forward => "Go forward",
             Action::Commit => "Commit now",
@@ -127,6 +139,10 @@ impl Action {
             Action::History => "mod+h",
             Action::Sidebar => "mod+\\, mod+shift+b",
             Action::Zen => "mod+shift+f",
+            // Where + needs Shift, as on a US layout, its key works without it too.
+            Action::LargerText => "mod+plus, mod+equal",
+            Action::SmallerText => "mod+minus",
+            Action::ResetText => "mod+0",
             // Option+arrow moves by word on macOS.
             Action::Back if mac => "mod+[",
             Action::Back => "alt+left",
@@ -488,6 +504,25 @@ mod tests {
         assert_eq!(h.action(&ev, &Tx::default()), Some(Action::Graph));
         let none = Hotkeys::default();
         assert_eq!(none.action(&ev, &Tx::default()), Some(Action::Find));
+    }
+
+    #[test]
+    fn text_size_keys_work_on_us_and_german_layouts() {
+        let shift_cmd = Mods::CMD | Mods::SHIFT;
+        for (c, mods, base, want) in [
+            ('=', Mods::CMD, '=', Action::LargerText),
+            ('+', shift_cmd, '=', Action::LargerText),
+            ('+', Mods::CMD, '+', Action::LargerText),
+            ('-', Mods::CMD, '-', Action::SmallerText),
+            ('0', Mods::CMD, '0', Action::ResetText),
+        ] {
+            let ev = press(Key::Command(c), mods);
+            for p in PLATFORMS {
+                let keys = Keybind::new(want.default_spec(p));
+                let hit = |k: &Chord| k.matches_with(&ev, Some(base), None, None, p);
+                assert!(keys.chords().iter().any(hit), "{c} on {p:?}");
+            }
+        }
     }
 
     #[test]
