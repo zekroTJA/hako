@@ -3,10 +3,13 @@ version: "3"
 
 vars:
   # The rune rev pinned in Cargo.toml; the `rune` CLI (for `rune bundle`) must match it.
-  RUNE_REV:
-    sh: grep -m1 -o 'rev = "[0-9a-f]*"' Cargo.toml | cut -d'"' -f2
-  # Installed under target/ so it never replaces a global `rune` at another rev.
-  RUNE: target/rune-cli/bin/rune
+  # Read with git and a template, as Task's shell has no grep or cut on Windows.
+  RUNE_REV_LINE:
+    sh: git grep -h "rev = " -- Cargo.toml
+  RUNE_REV: '{{regexFind "[0-9a-f]{40}" .RUNE_REV_LINE}}'
+  # Installed under target/, one folder per rev, so it never replaces a global `rune` at another rev.
+  RUNE_ROOT: target/rune-cli/{{trunc 12 .RUNE_REV}}
+  RUNE: "{{.RUNE_ROOT}}/bin/rune"
   SCENE: demo
   SIZE: 1180x760
 
@@ -42,7 +45,10 @@ tasks:
     desc: Render a scene headlessly to shots/<SCENE>.png (SCENE=…, SIZE=WxH)
     cmds:
       - cargo build -q
-      - mkdir -p shots
+      - cmd: mkdir -p shots
+        platforms: [darwin, linux]
+      - cmd: powershell -NoProfile -Command "New-Item -ItemType Directory -Force shots | Out-Null"
+        platforms: [windows]
       - ./target/debug/hako --snap shots/{{.SCENE}}.png --scene {{.SCENE}} --size {{.SIZE}} --settle
       - echo "wrote shots/{{.SCENE}}.png"
 
@@ -98,9 +104,9 @@ tasks:
   rune:install:
     desc: Install the `rune` CLI at the rune rev pinned in Cargo.toml (needed for bundles)
     status:
-      - "{{.RUNE}} --version | grep -q {{trunc 12 .RUNE_REV}}"
+      - test -f {{.RUNE}}{{exeExt}}
     cmds:
-      - cargo install --git https://github.com/anomalyco/rune --rev {{.RUNE_REV}} rune-cli --locked --force --root target/rune-cli
+      - cargo install --git https://github.com/anomalyco/rune --rev {{.RUNE_REV}} rune-cli --locked --force --root {{.RUNE_ROOT}}
 
   bundle:
     desc: Bundles for the host platform
@@ -180,4 +186,7 @@ tasks:
   clean:bundle:
     desc: Remove built bundles
     cmds:
-      - rm -rf target/bundle target/flatpak
+      - cmd: rm -rf target/bundle target/flatpak
+        platforms: [darwin, linux]
+      - cmd: powershell -NoProfile -Command "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue target/bundle, target/flatpak; exit 0"
+        platforms: [windows]
