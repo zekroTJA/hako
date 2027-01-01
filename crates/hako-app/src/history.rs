@@ -243,7 +243,7 @@ impl App {
 
     pub fn restored(&mut self, root: &Path, rel: &str, summary: Option<String>, tx: &mut Tx) {
         self.history.restoring = false;
-        let Some(i) = self.spaces.iter().position(|s| s.ws.root == root) else {
+        let Some(i) = self.space_index(root) else {
             return;
         };
         let sp = &mut self.spaces[i];

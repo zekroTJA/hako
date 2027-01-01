@@ -38,12 +38,9 @@ impl NavHistory {
 
     /// A note moved or was renamed (or a folder: then `from` and `to` are folder paths).
     pub fn rename(&mut self, from: &str, to: &str) {
-        let prefix = format!("{from}/");
         for rel in self.back.iter_mut().chain(self.forward.iter_mut()) {
-            if rel == from {
-                *rel = to.to_owned();
-            } else if let Some(rest) = rel.strip_prefix(&prefix) {
-                *rel = format!("{to}/{rest}");
+            if let Some(moved) = crate::workspace::moved_path(rel, from, to) {
+                *rel = moved;
             }
         }
     }

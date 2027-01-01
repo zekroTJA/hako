@@ -64,6 +64,25 @@ impl Space {
     pub fn name(&self) -> &str {
         &self.ws.name
     }
+
+    /// Commits right away what auto-commit still has to, as the workspace is going away.
+    pub fn commit_pending(&self) {
+        if self.settings.auto_commit && (self.git.dirty || self.commit_due.is_some()) {
+            let _ = git::Worker::run_now(&Job::Commit {
+                root: self.ws.root.clone(),
+                message: String::new(),
+            });
+        }
+    }
+
+    /// Opens `folder` and the folders it's in, in the sidebar.
+    pub fn expand(&mut self, folder: &str) {
+        let mut acc = String::new();
+        for part in folder.split('/').filter(|p| !p.is_empty()) {
+            acc = crate::workspace::join_rel(&acc, part);
+            self.expanded.insert(acc.clone());
+        }
+    }
 }
 
 /// The notes offered while typing a wiki link after `[[`, or a related note.
@@ -547,11 +566,7 @@ impl App {
                     .push(format!("Couldn't open {}: {e}", path.display()));
             }
         }
-        let active = app
-            .cfg
-            .active
-            .clone()
-            .and_then(|p| app.spaces.iter().position(|s| s.ws.root == p));
+        let active = app.cfg.active.clone().and_then(|p| app.space_index(&p));
         if let Some(i) = active.or(if app.spaces.is_empty() { None } else { Some(0) }) {
             app.activate(i, None);
         }
@@ -594,7 +609,7 @@ impl App {
 
     /// Opens (or focuses) the workspace at `path`. Returns its index.
     pub fn open_space(&mut self, path: &Path) -> std::io::Result<usize> {
-        if let Some(i) = self.spaces.iter().position(|s| s.ws.root == path) {
+        if let Some(i) = self.space_index(path) {
             return Ok(i);
         }
         let mut ws = Workspace::open(path)?;
@@ -743,15 +758,7 @@ impl App {
         self.load_editor(rel);
         self.main = Main::Editor;
         if let Some(sp) = self.space_mut() {
-            // Reveal the note's folders in the sidebar.
-            let mut acc = String::new();
-            for part in crate::workspace::parent_of(rel)
-                .split('/')
-                .filter(|p| !p.is_empty())
-            {
-                acc = crate::workspace::join_rel(&acc, part);
-                sp.expanded.insert(acc.clone());
-            }
+            sp.expand(crate::workspace::parent_of(rel));
         }
         self.update_title(tx);
         self.save_config();
@@ -762,11 +769,7 @@ impl App {
     pub fn reveal_folder(&mut self, folder: &str, tx: &mut Tx) {
         self.cfg.sidebar_open = true;
         if let Some(sp) = self.space_mut() {
-            let mut acc = String::new();
-            for part in folder.split('/').filter(|p| !p.is_empty()) {
-                acc = crate::workspace::join_rel(&acc, part);
-                sp.expanded.insert(acc.clone());
-            }
+            sp.expand(folder);
         }
         let until = tx.clock() + FOLDER_FLASH;
         self.folder_flash = Some((folder.to_owned(), until));
@@ -862,12 +865,8 @@ impl App {
                 }
                 sp.current = Some(saved.rel.clone());
                 if !touched.is_empty() {
-                    let n = touched.len();
-                    self.toast = Some(Toast {
-                        text: format!("Updated links in {n} note{}", if n == 1 { "" } else { "s" }),
-                        error: false,
-                        until: self.clock + 2.5,
-                    });
+                    let notes = crate::ui::plural(touched.len(), "note");
+                    self.toast(format!("Updated links in {notes}"), false);
                 }
                 self.schedule_commit(ai);
             }
@@ -1391,6 +1390,7 @@ impl App {
             .filter(|p| !self.media.contains_key(*p))
             .cloned()
             .collect();
+        wanted.sort();
         wanted.dedup();
         if wanted.is_empty() {
             return false;
@@ -1532,12 +1532,7 @@ impl App {
         self.flush();
         self.save_config();
         for sp in &self.spaces {
-            if sp.settings.auto_commit && (sp.git.dirty || sp.commit_due.is_some()) {
-                let _ = git::Worker::run_now(&Job::Commit {
-                    root: sp.ws.root.clone(),
-                    message: String::new(),
-                });
-            }
+            sp.commit_pending();
         }
     }
 }

@@ -948,6 +948,29 @@ pub fn card(t: &Theme, key: &str, width: f32) -> El {
         .on_press(|_: &mut App| {})
 }
 
+/// The start of the main pane's top bar: the button that shows or hides the sidebar.
+pub fn bar_start(s: &App, t: &Theme) -> El {
+    row()
+        .key("topbar")
+        .h(44.0)
+        .px(10.0)
+        .gap(2.0)
+        .items_center()
+        .child(icon_btn(
+            t,
+            "toggle-sidebar",
+            &icons::SIDEBAR,
+            &s.cfg.hotkeys.hint("Toggle sidebar", Action::Sidebar),
+            false,
+            |s: &mut App, _| s.toggle_sidebar(),
+        ))
+}
+
+/// `1 note`, `2 notes`.
+pub fn plural(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
 pub fn path_label(p: &Path) -> String {
     let s = p.display().to_string();
     if let Some(home) = dirs::home_dir() {

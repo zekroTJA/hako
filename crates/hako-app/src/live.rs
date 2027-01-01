@@ -2,6 +2,7 @@
 //! spans in the theme's colours and fonts.
 
 use std::ops::{Deref, Range};
+use std::path::Path;
 
 pub use hako_lib::live::*;
 use rune::{Color, LineFill, Span};
@@ -98,9 +99,13 @@ fn strikes(d: &hako_lib::live::Decor) -> Vec<(Range<usize>, bool)> {
     out
 }
 
-pub const MEDIA_EXTS: [&str; 12] = [
-    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "mp4", "mov", "webm", "m4v",
-];
+const IMAGE_EXTS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"];
+
+/// Whether a file can be embedded in a note: an image or a video.
+pub fn is_media(path: &Path) -> bool {
+    let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase());
+    ext.is_some_and(|x| IMAGE_EXTS.contains(&x.as_str()) || VIDEO_EXTS.contains(&x.as_str()))
+}
 
 /// Whether an image file may be an animation: a GIF, or a PNG or WebP that says so up front.
 pub fn is_animated(bytes: &[u8]) -> bool {

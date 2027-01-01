@@ -77,8 +77,7 @@ fn parse_item(line: &str) -> Option<Item> {
     }
     let mut content = ws + mlen + spaces;
     let tail = &line[content..];
-    let task = tail.len() >= 3
-        && matches!(&tail[..3], "[ ]" | "[x]" | "[X]")
+    let task = matches!(tail.get(..3), Some("[ ]" | "[x]" | "[X]"))
         && (tail.len() == 3 || tail[3..].starts_with(' '));
     if task {
         content += 3 + usize::from(tail.len() > 3);
@@ -396,6 +395,8 @@ mod tests {
         assert_eq!(press_enter("- [x] done|").unwrap(), "- [x] done\n- [ ] |");
         // Splitting an item carries the rest of the line along.
         assert_eq!(press_enter("- ab|cd").unwrap(), "- ab\n- |cd");
+        // Text that can't be cut after three bytes.
+        assert_eq!(press_enter("- éé|").unwrap(), "- éé\n- |");
     }
 
     #[test]

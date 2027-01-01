@@ -12,7 +12,6 @@ use crate::chat::models::{MODELS, Model, size_label};
 use crate::chat::online::{ONLINE, Online, Provider};
 use crate::chat::write::{Change, State};
 use crate::chat::{Pick, Run, Stage};
-use crate::hotkeys::Action;
 use crate::theme::Theme;
 use crate::ui::editor::COLUMN;
 use crate::ui::{button, card, dialogs, icon_btn, icons, space_badge};
@@ -110,24 +109,7 @@ fn online_button(t: &Theme) -> El {
 }
 
 fn top_bar(s: &App, t: &Theme) -> El {
-    let keys = &s.cfg.hotkeys;
-    let mut bar = row()
-        .key("topbar")
-        .h(44.0)
-        .px(10.0)
-        .gap(2.0)
-        .items_center()
-        .child(icon_btn(
-            t,
-            "toggle-sidebar",
-            &icons::SIDEBAR,
-            &keys.hint("Toggle sidebar", Action::Sidebar),
-            false,
-            |s: &mut App, _| {
-                s.cfg.sidebar_open = !s.cfg.sidebar_open;
-                s.save_config();
-            },
-        ))
+    let mut bar = super::bar_start(s, t)
         .child(text("Chat").font(t.ui_medium()).color(t.text).ml(6.0))
         .child(spacer());
     // First, so that no other button moves under the pointer when it goes.

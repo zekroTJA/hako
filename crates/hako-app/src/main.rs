@@ -168,10 +168,7 @@ fn run_action(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         Action::Graph => s.toggle_graph(),
         Action::Chat => s.toggle_chat(tx),
         Action::History => s.toggle_history(),
-        Action::Sidebar => {
-            s.cfg.sidebar_open = !s.cfg.sidebar_open;
-            s.save_config();
-        }
+        Action::Sidebar => s.toggle_sidebar(),
         Action::Zen => s.toggle_zen(),
         // They would do nothing visible in the graph or the chat.
         Action::LargerText | Action::SmallerText | Action::ResetText

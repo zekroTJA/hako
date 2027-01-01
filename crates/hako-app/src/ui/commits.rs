@@ -7,7 +7,6 @@ use rune_kit::ScrollBar;
 use crate::app::App;
 use crate::git::{ChangeKind, Commit, FileChange, Log};
 use crate::history::{ago, stamp};
-use crate::hotkeys::Action;
 use crate::theme::Theme;
 use crate::ui::editor::COLUMN;
 use crate::ui::{button, icon_btn, icons};
@@ -62,23 +61,7 @@ pub fn pane(s: &App, t: &Theme) -> El {
 }
 
 fn top_bar(s: &App, t: &Theme) -> El {
-    row()
-        .key("topbar")
-        .h(44.0)
-        .px(10.0)
-        .gap(2.0)
-        .items_center()
-        .child(icon_btn(
-            t,
-            "toggle-sidebar",
-            &icons::SIDEBAR,
-            &s.cfg.hotkeys.hint("Toggle sidebar", Action::Sidebar),
-            false,
-            |s: &mut App, _| {
-                s.cfg.sidebar_open = !s.cfg.sidebar_open;
-                s.save_config();
-            },
-        ))
+    super::bar_start(s, t)
         .child(
             text("Workspace history")
                 .font(t.ui_medium())
@@ -122,7 +105,7 @@ fn list(s: &App, t: &Theme, log: &Log, mut page: El) -> El {
     page = page.child(heading(
         t,
         "UNCOMMITTED CHANGES",
-        (count > 0).then(|| format!("{count} file{}", if count == 1 { "" } else { "s" })),
+        (count > 0).then(|| super::plural(count, "file")),
     ));
     page = if count == 0 {
         page.child(note(t, "Everything is committed."))

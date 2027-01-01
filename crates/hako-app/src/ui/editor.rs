@@ -306,23 +306,7 @@ fn crumbs(s: &App, t: &Theme) -> El {
 fn top_bar(s: &App, t: &Theme) -> El {
     let raw = s.cfg.raw_editor;
     let keys = &s.cfg.hotkeys;
-    row()
-        .key("topbar")
-        .h(44.0)
-        .px(10.0)
-        .gap(2.0)
-        .items_center()
-        .child(icon_btn(
-            t,
-            "toggle-sidebar",
-            &icons::SIDEBAR,
-            &keys.hint("Toggle sidebar", Action::Sidebar),
-            false,
-            |s: &mut App, _| {
-                s.cfg.sidebar_open = !s.cfg.sidebar_open;
-                s.save_config();
-            },
-        ))
+    super::bar_start(s, t)
         .child(crumbs(s, t))
         .child(spacer())
         .child(save_dot(s, t))
@@ -715,13 +699,7 @@ fn body(s: &App, e: &Editor, t: &Theme, cx: &mut Cx<App>, ro: bool) -> El {
         .on_input_paste(
             |s: &mut App, content: &rune::ClipboardContent, tx: &mut Tx| {
                 // Copied media files and images are saved to `.assets` and embedded at the caret.
-                let is_media = |p: &std::path::PathBuf| {
-                    p.extension().is_some_and(|x| {
-                        crate::live::MEDIA_EXTS
-                            .contains(&x.to_string_lossy().to_lowercase().as_str())
-                    })
-                };
-                if content.files().iter().any(is_media) {
+                if content.files().iter().any(|p| crate::live::is_media(p)) {
                     let files = content.files().to_vec();
                     s.drop_files(&files, tx);
                     return true;
@@ -2081,11 +2059,7 @@ fn backlinks(s: &App, e: &Editor, t: &Theme) -> El {
     let heading = if incoming.is_empty() {
         "No notes link here yet".to_owned()
     } else {
-        format!(
-            "{} linked mention{}",
-            incoming.len(),
-            if incoming.len() == 1 { "" } else { "s" }
-        )
+        super::plural(incoming.len(), "linked mention")
     };
     section = section.child(
         row()

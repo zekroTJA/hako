@@ -7,13 +7,14 @@ use rune::{FileDialogOptions, PointerPress, PopupItem, PopupMenu, TextEdit, Tx};
 use crate::app::{AddMode, App, Confirm, Main, Overlay, PromptKind, SettingsPage};
 use crate::config::{SpaceIcon, WorkspaceSettings};
 
-/// Image types a workspace icon can be.
-const ICON_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 use crate::git::{self, Job};
 use crate::hotkeys::{Action, Hotkeys};
-use crate::live::{LinkKind, MEDIA_EXTS};
+use crate::live::{LinkKind, is_media};
 use crate::search::Results;
 use crate::workspace::{self, relative_url};
+
+/// Image types a workspace icon can be.
+const ICON_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 
 /// A note or folder dragged or copied in the sidebar: the root of its workspace and its path there.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,12 +27,10 @@ pub struct TreeDrag {
 impl TreeDrag {
     /// Something in workspace `space` moved: keeps to it if this is it or was inside.
     pub fn follow(&mut self, space: &Path, from: &str, to: &str) {
-        if self.space == space {
-            if self.rel == from {
-                self.rel = to.to_owned();
-            } else if let Some(rel) = workspace::moved_path(&self.rel, from, to) {
-                self.rel = rel;
-            }
+        if self.space == space
+            && let Some(rel) = workspace::moved_path(&self.rel, from, to)
+        {
+            self.rel = rel;
         }
     }
 }
@@ -214,34 +213,25 @@ impl App {
         if self.editor.is_none() {
             self.new_note(None, tx);
         }
-        let Some(e) = &mut self.editor else { return };
+        let Some(e) = &self.editor else { return };
+        let folder = workspace::parent_of(&e.rel).to_owned();
         let mut inserted = Vec::new();
         let mut skipped = 0;
         for p in paths {
-            let ext = p
-                .extension()
-                .map(|x| x.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            if !MEDIA_EXTS.contains(&ext.as_str()) {
+            if !is_media(p) {
                 skipped += 1;
                 continue;
             }
             match self.spaces[ai].ws.import_asset(p) {
                 Ok(asset) => {
-                    let url = relative_url(workspace::parent_of(&e.rel), &asset);
+                    let url = relative_url(&folder, &asset);
                     let alt = p
                         .file_stem()
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_default();
                     inserted.push(format!("![{alt}]({url})"));
                 }
-                Err(err) => {
-                    self.toast = Some(crate::app::Toast {
-                        text: format!("Couldn't copy {}: {err}", p.display()),
-                        error: true,
-                        until: self.clock + 5.0,
-                    });
-                }
+                Err(err) => self.toast(format!("Couldn't copy {}: {err}", p.display()), true),
             }
         }
         self.insert_embeds(&inserted, tx);
@@ -422,7 +412,10 @@ impl App {
         self.schedule_commit(ai);
         if failed > 0 {
             self.toast(
-                format!("Couldn't delete {failed} notes from the trash"),
+                format!(
+                    "Couldn't delete {} from the trash",
+                    crate::ui::plural(failed, "note")
+                ),
                 true,
             );
         }
@@ -717,11 +710,7 @@ impl App {
     }
 
     pub fn rename_folder(&mut self, from: &str, name: &str, tx: &mut Tx) {
-        let clean: String = name
-            .trim()
-            .chars()
-            .map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c })
-            .collect();
+        let clean = workspace::folder_name(name);
         if clean.is_empty() {
             return;
         }
@@ -773,16 +762,16 @@ impl App {
         let open_inside = self
             .editor
             .as_ref()
-            .is_some_and(|e| e.rel.starts_with(&format!("{rel}/")));
+            .is_some_and(|e| workspace::in_folder(&e.rel, rel));
         self.flush();
         if open_inside {
             self.editor = None;
             self.spaces[ai].current = None;
         }
         // The notes inside go to the trash; the folder and anything else in it go.
-        let prefix = format!("{rel}/");
-        let inside: Vec<usize> = (0..self.spaces[ai].ws.notes.len())
-            .filter(|&i| self.spaces[ai].ws.notes[i].rel.starts_with(&prefix))
+        let notes = &self.spaces[ai].ws.notes;
+        let inside: Vec<usize> = (0..notes.len())
+            .filter(|&i| workspace::in_folder(&notes[i].rel, rel))
             .collect();
         let trashed = self.trash_notes(ai, &inside);
         match trashed.and_then(|_| self.spaces[ai].ws.delete_folder(rel)) {
@@ -926,7 +915,7 @@ impl App {
                     let _ = tx.reveal_path(&root);
                 }
                 Some("sync") => {
-                    if let Some(i) = s.spaces.iter().position(|x| x.ws.root == root) {
+                    if let Some(i) = s.space_index(&root) {
                         s.sync_now(i);
                     }
                 }
@@ -996,19 +985,13 @@ impl App {
     }
 
     pub fn close_space(&mut self, root: &Path, tx: &mut Tx) {
-        let Some(i) = self.spaces.iter().position(|s| s.ws.root == root) else {
+        let Some(i) = self.space_index(root) else {
             return;
         };
         if self.active == Some(i) {
             self.flush();
         }
-        let sp = &self.spaces[i];
-        if sp.settings.auto_commit && (sp.git.dirty || sp.commit_due.is_some()) {
-            let _ = git::Worker::run_now(&Job::Commit {
-                root: sp.ws.root.clone(),
-                message: String::new(),
-            });
-        }
+        self.spaces[i].commit_pending();
         self.spaces.remove(i);
         self.cfg.workspaces.retain(|w| w.path != root);
         self.editor = None;
@@ -1157,16 +1140,12 @@ impl App {
     }
 
     pub fn create_space(&mut self, tx: &mut Tx) {
-        let name = self.add.name.text.trim().to_owned();
+        let name = workspace::folder_name(&self.add.name.text);
         if name.is_empty() {
             self.add.error = Some("Give the workspace a name".to_owned());
             return;
         }
-        let safe: String = name
-            .chars()
-            .map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c })
-            .collect();
-        let path = self.cfg.workspace_parent().join(safe.trim());
+        let path = self.cfg.workspace_parent().join(name);
         if path.exists()
             && std::fs::read_dir(&path)
                 .map(|mut d| d.next().is_some())
@@ -1199,10 +1178,10 @@ impl App {
             self.add.error = Some("Paste the repository's URL".to_owned());
             return;
         }
-        let name = self.add.name.text.trim();
-        let folder = if name.is_empty() { git::repo_name(&url) } else { name.to_owned() };
+        let name = workspace::folder_name(&self.add.name.text);
+        let folder = if name.is_empty() { git::repo_name(&url) } else { name };
         let dest = self.cfg.workspace_parent().join(folder);
-        if let Some(i) = self.spaces.iter().position(|s| s.ws.root == dest) {
+        if let Some(i) = self.space_index(&dest) {
             self.add.error = Some(format!("{} is already open", self.spaces[i].name()));
             return;
         }
@@ -1223,6 +1202,11 @@ impl App {
             self.spaces[i].git.busy += 1;
             g.send(Job::SetRemote { root, url });
         }
+    }
+
+    pub fn toggle_sidebar(&mut self) {
+        self.cfg.sidebar_open = !self.cfg.sidebar_open;
+        self.save_config();
     }
 
     /// Enters or leaves zen mode. Zen shows the note, so it leaves the graph, the chat and the

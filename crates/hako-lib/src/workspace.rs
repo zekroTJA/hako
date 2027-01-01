@@ -140,6 +140,17 @@ fn remove_empty_dirs(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// What a folder typed as `name` is called on disk: without characters file systems refuse, and
+/// without leading dots, which would hide it. Empty when nothing is left.
+pub fn folder_name(name: &str) -> String {
+    let clean: String = name
+        .trim()
+        .chars()
+        .map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c })
+        .collect();
+    clean.trim_matches(['.', ' ']).to_owned()
+}
+
 fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
@@ -773,12 +784,7 @@ impl Workspace {
     }
 
     pub fn create_folder(&mut self, parent: &str, name: &str) -> io::Result<String> {
-        let clean: String = name
-            .trim()
-            .chars()
-            .map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c })
-            .collect();
-        let clean = clean.trim_matches(['.', ' ']).to_owned();
+        let clean = folder_name(name);
         let clean = if clean.is_empty() { "New folder".to_owned() } else { clean };
         let rel = self.free_folder(parent, &clean);
         fs::create_dir_all(self.path_of(&rel))?;
@@ -1041,45 +1047,47 @@ impl Workspace {
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        let base = slugify(&stem);
         // The same file dropped twice reuses the first copy.
-        let src_len = fs::metadata(src)?.len();
-        for n in 1.. {
-            let name = if n == 1 { base.clone() } else { format!("{base}-{n}") };
-            let name = if ext.is_empty() { name } else { format!("{name}.{ext}") };
-            let dest = dir.join(&name);
-            if dest.exists() {
-                if fs::metadata(&dest).map(|m| m.len()).ok() == Some(src_len)
-                    && same_contents(src, &dest)
-                {
-                    return Ok(format!("{ASSETS_DIR}/{name}"));
-                }
-                continue;
-            }
-            fs::copy(src, &dest)?;
-            return Ok(format!("{ASSETS_DIR}/{name}"));
-        }
-        unreachable!()
+        let len = fs::metadata(src)?.len();
+        let same = |dest: &Path| match (fs::read(src), fs::read(dest)) {
+            (Ok(x), Ok(y)) => x == y,
+            _ => false,
+        };
+        self.add_asset(&stem, &ext, len, same, |dest| fs::copy(src, dest).map(drop))
     }
 
     /// Writes media bytes (e.g. a pasted image) into `.assets` as `<stem>.<ext>`, or
     /// `<stem>-2.<ext>`, …. The same bytes pasted twice reuse the first file.
     pub fn import_bytes(&self, stem: &str, ext: &str, bytes: &[u8]) -> io::Result<String> {
+        let len = bytes.len() as u64;
+        let same = |dest: &Path| fs::read(dest).is_ok_and(|b| b == bytes);
+        self.add_asset(stem, ext, len, same, |dest| fs::write(dest, bytes))
+    }
+
+    /// Puts a file into `.assets` as `<slug>.<ext>`, `<slug>-2.<ext>`, … with `write`, or finds
+    /// that one of them of `len` bytes is the `same` already. Returns its relative path.
+    fn add_asset(
+        &self,
+        stem: &str,
+        ext: &str,
+        len: u64,
+        same: impl Fn(&Path) -> bool,
+        write: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<String> {
         let dir = self.root.join(ASSETS_DIR);
         fs::create_dir_all(&dir)?;
         let base = slugify(stem);
         for n in 1.. {
-            let name = if n == 1 { format!("{base}.{ext}") } else { format!("{base}-{n}.{ext}") };
+            let name = if n == 1 { base.clone() } else { format!("{base}-{n}") };
+            let name = if ext.is_empty() { name } else { format!("{name}.{ext}") };
             let dest = dir.join(&name);
             if dest.exists() {
-                if fs::metadata(&dest).map(|m| m.len()).ok() == Some(bytes.len() as u64)
-                    && fs::read(&dest).is_ok_and(|b| b == bytes)
-                {
+                if fs::metadata(&dest).is_ok_and(|m| m.len() == len) && same(&dest) {
                     return Ok(format!("{ASSETS_DIR}/{name}"));
                 }
                 continue;
             }
-            fs::write(&dest, bytes)?;
+            write(&dest)?;
             return Ok(format!("{ASSETS_DIR}/{name}"));
         }
         unreachable!()
@@ -1099,13 +1107,6 @@ impl Workspace {
         }
         let from_root = normalize_rel(decoded.trim_start_matches('/')).map(|r| self.path_of(&r));
         from_root.filter(|p| p.exists()).or(from_note)
-    }
-}
-
-fn same_contents(a: &Path, b: &Path) -> bool {
-    match (fs::read(a), fs::read(b)) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => false,
     }
 }
 
@@ -1235,6 +1236,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ws = Workspace::open(dir.path()).unwrap();
         (dir, ws)
+    }
+
+    #[test]
+    fn folder_names_stay_visible_and_inside() {
+        assert_eq!(folder_name(" a/b: c "), "a-b- c");
+        assert_eq!(folder_name(".hidden"), "hidden");
+        assert_eq!(folder_name(".."), "");
+        assert_eq!(folder_name("  "), "");
     }
 
     #[test]

@@ -33,6 +33,30 @@ pub fn field(
         .on_edit(move |s: &mut App| lens(s))
 }
 
+/// A short field for a number in the settings, whose text is `color`.
+fn number_field(
+    t: &Theme,
+    key: &str,
+    label: &str,
+    edit: &TextEdit,
+    color: rune::Color,
+    lens: fn(&mut App) -> &mut TextEdit,
+) -> El {
+    text_input(edit, t.ui())
+        .key(key)
+        .label(label)
+        .w(56.0)
+        .single_line()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(t.bg)
+        .border(1.0, t.border)
+        .color(color)
+        .caret(t.accent, t.selected)
+        .on_edit(move |s: &mut App| lens(s))
+}
+
 pub fn section(t: &Theme, title: &str) -> El {
     text(title.to_uppercase())
         .font(t.caps())
@@ -338,28 +362,23 @@ fn font_size_detail(keys: &crate::hotkeys::Hotkeys) -> String {
 
 /// The size of the notes' text.
 fn font_size(s: &App, t: &Theme) -> El {
-    let field = text_input(&s.settings.font_size, t.ui())
-        .key("font-size")
-        .label("Font size of notes in points")
-        .w(56.0)
-        .single_line()
-        .px(8.0)
-        .py(4.0)
-        .radius(6.0)
-        .fill(t.bg)
-        .border(1.0, t.border)
-        .color(t.text)
-        .caret(t.accent, t.selected)
-        .on_edit(|s: &mut App| &mut s.settings.font_size)
-        .on_input_change(|s: &mut App, _| {
-            let typed = s.settings.font_size.text.trim().replace(',', ".");
-            // Below the minimum it's likely the start of a longer number.
-            if let Ok(v) = typed.parse::<f32>()
-                && v >= Config::MIN_FONT
-            {
-                s.set_font_size(v.min(Config::MAX_FONT));
-            }
-        });
+    let field = number_field(
+        t,
+        "font-size",
+        "Font size of notes in points",
+        &s.settings.font_size,
+        t.text,
+        |s| &mut s.settings.font_size,
+    )
+    .on_input_change(|s: &mut App, _| {
+        let typed = s.settings.font_size.text.trim().replace(',', ".");
+        // Below the minimum it's likely the start of a longer number.
+        if let Ok(v) = typed.parse::<f32>()
+            && v >= Config::MIN_FONT
+        {
+            s.set_font_size(v.min(Config::MAX_FONT));
+        }
+    });
     row()
         .gap(8.0)
         .items_center()
@@ -369,24 +388,19 @@ fn font_size(s: &App, t: &Theme) -> El {
 
 /// The minutes until an unused model is unloaded.
 fn chat_unload(s: &App, t: &Theme) -> El {
-    let field = text_input(&s.settings.chat_unload, t.ui())
-        .key("chat-unload-after")
-        .label("Minutes until the chat's model is unloaded")
-        .w(56.0)
-        .single_line()
-        .px(8.0)
-        .py(4.0)
-        .radius(6.0)
-        .fill(t.bg)
-        .border(1.0, t.border)
-        .color(t.text)
-        .caret(t.accent, t.selected)
-        .on_edit(|s: &mut App| &mut s.settings.chat_unload)
-        .on_input_change(|s: &mut App, _| {
-            if let Ok(v) = s.settings.chat_unload.text.trim().parse::<u32>() {
-                s.set_chat_unload(v);
-            }
-        });
+    let field = number_field(
+        t,
+        "chat-unload-after",
+        "Minutes until the chat's model is unloaded",
+        &s.settings.chat_unload,
+        t.text,
+        |s| &mut s.settings.chat_unload,
+    )
+    .on_input_change(|s: &mut App, _| {
+        if let Ok(v) = s.settings.chat_unload.text.trim().parse::<u32>() {
+            s.set_chat_unload(v);
+        }
+    });
     row()
         .gap(8.0)
         .items_center()
@@ -567,51 +581,41 @@ fn space_fields(s: &App, t: &Theme, root: &std::path::Path) -> Vec<El> {
         })
         .build(k);
     let r = root.to_path_buf();
-    let delay = text_input(&s.settings.delay, t.ui())
-        .key("commit-delay")
-        .label("Seconds before committing")
-        .w(56.0)
-        .single_line()
-        .px(8.0)
-        .py(4.0)
-        .radius(6.0)
-        .fill(t.bg)
-        .border(1.0, t.border)
-        .color(if ws.auto_commit { t.text } else { t.faint })
-        .caret(t.accent, t.selected)
-        .on_edit(|s: &mut App| &mut s.settings.delay)
-        .on_input_change(move |s: &mut App, _| {
-            if let Ok(v) = s.settings.delay.text.trim().parse::<u32>()
-                && v >= WorkspaceSettings::MIN_DELAY
-            {
-                let v = v.min(WorkspaceSettings::MAX_DELAY);
-                s.update_space_settings(&r, |w| w.auto_commit_delay = v);
-            }
-        });
+    let delay = number_field(
+        t,
+        "commit-delay",
+        "Seconds before committing",
+        &s.settings.delay,
+        if ws.auto_commit { t.text } else { t.faint },
+        |s| &mut s.settings.delay,
+    )
+    .on_input_change(move |s: &mut App, _| {
+        if let Ok(v) = s.settings.delay.text.trim().parse::<u32>()
+            && v >= WorkspaceSettings::MIN_DELAY
+        {
+            let v = v.min(WorkspaceSettings::MAX_DELAY);
+            s.update_space_settings(&r, |w| w.auto_commit_delay = v);
+        }
+    });
     let r = root.to_path_buf();
-    let trash_days = text_input(&s.settings.trash_days, t.ui())
-        .key("trash-days")
-        .label("Days to keep deleted notes")
-        .w(56.0)
-        .single_line()
-        .px(8.0)
-        .py(4.0)
-        .radius(6.0)
-        .fill(t.bg)
-        .border(1.0, t.border)
-        .color(t.text)
-        .caret(t.accent, t.selected)
-        .on_edit(|s: &mut App| &mut s.settings.trash_days)
-        .on_input_change(move |s: &mut App, _| {
-            if let Ok(v) = s.settings.trash_days.text.trim().parse::<u32>() {
-                let v = v.min(3650);
-                s.update_space_settings(&r, |w| w.trash_days = v);
-                // A shorter time may already make some notes due.
-                if let Some(i) = s.space_index(&r) {
-                    s.spaces[i].next_purge = 0.0;
-                }
+    let trash_days = number_field(
+        t,
+        "trash-days",
+        "Days to keep deleted notes",
+        &s.settings.trash_days,
+        t.text,
+        |s| &mut s.settings.trash_days,
+    )
+    .on_input_change(move |s: &mut App, _| {
+        if let Ok(v) = s.settings.trash_days.text.trim().parse::<u32>() {
+            let v = v.min(3650);
+            s.update_space_settings(&r, |w| w.trash_days = v);
+            // A shorter time may already make some notes due.
+            if let Some(i) = s.space_index(&r) {
+                s.spaces[i].next_purge = 0.0;
             }
-        });
+        }
+    });
     let r = root.to_path_buf();
     let sync = Switch::new(ws.auto_sync)
         .key("auto-sync")
@@ -1055,9 +1059,9 @@ pub fn trash(s: &App, t: &Theme) -> Option<El> {
                       workspace's settings."
                     .to_owned(),
                 d => format!(
-                    "Deleted notes are removed for good after {d} day{}. Change this in the \
+                    "Deleted notes are removed for good after {}. Change this in the \
                      workspace's settings.",
-                    if d == 1 { "" } else { "s" }
+                    super::plural(d as usize, "day")
                 ),
             })
             .font(t.small())

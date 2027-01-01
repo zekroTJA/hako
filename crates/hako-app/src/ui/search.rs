@@ -168,9 +168,9 @@ pub fn palette(s: &App, t: &Theme) -> El {
         .child(spacer())
         .child(
             text(if folders {
-                format!("{} folders", sp.ws.folders.len())
+                super::plural(sp.ws.folders.len(), "folder")
             } else {
-                format!("{} notes", sp.ws.notes.len())
+                super::plural(sp.ws.notes.len(), "note")
             })
             .font(t.small())
             .color(t.faint),
@@ -214,7 +214,7 @@ fn folder_hit(h: &crate::search::FolderHit, i: usize, sel: bool, t: &Theme) -> E
         )
         .child(spacer())
         .child(
-            text(if count == 1 { "1 note".to_owned() } else { format!("{count} notes") })
+            text(super::plural(count, "note"))
                 .font(t.small())
                 .color(t.faint),
         )

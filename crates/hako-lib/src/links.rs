@@ -200,7 +200,7 @@ pub fn md_links(src: &str) -> Vec<MdLink> {
     md_links_with(src, &code)
 }
 
-pub fn md_links_with(src: &str, code: &[Range<usize>]) -> Vec<MdLink> {
+fn md_links_with(src: &str, code: &[Range<usize>]) -> Vec<MdLink> {
     let mut out = Vec::new();
     let b = src.as_bytes();
     let mut i = 0;
@@ -309,7 +309,7 @@ pub fn md_links_with(src: &str, code: &[Range<usize>]) -> Vec<MdLink> {
 }
 
 /// Applies `(range, replacement)` edits (sorted, disjoint) to `src`.
-pub fn apply_edits(src: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
+fn apply_edits(src: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
     edits.sort_by_key(|(r, _)| r.start);
     let mut out = String::with_capacity(src.len());
     let mut at = 0;
@@ -397,11 +397,11 @@ pub fn decode_url(url: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
+        // Two hex digits; `from_str_radix` alone would take a sign too (`%+1`).
         if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Some(v) = url
-                .get(i + 1..i + 3)
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            && let Some(h) = url.get(i + 1..i + 3)
+            && h.bytes().all(|c| c.is_ascii_hexdigit())
+            && let Ok(v) = u8::from_str_radix(h, 16)
         {
             out.push(v);
             i += 3;
@@ -482,5 +482,7 @@ mod tests {
     fn decodes_percent_escapes() {
         assert_eq!(decode_url("a%20b.png"), "a b.png");
         assert_eq!(decode_url("100%"), "100%");
+        assert_eq!(decode_url("a%2"), "a%2");
+        assert_eq!(decode_url("%+1%-f"), "%+1%-f");
     }
 }
