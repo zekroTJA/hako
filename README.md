@@ -87,15 +87,83 @@ Hako asks before it first uses a provider, and shows a warning as long as an onl
 
 You can download installation bundles on the [Releases Page](https://github.com/zekroTJA/hako/releases).
 
-Alternatively, you can clone this repository and run the [Task](https://taskfile.dev/) `bundle`. This will create the installation bundle for your system locally.
+## Building from source
+
+Hako needs:
+
+- [Rust](https://rustup.rs), installed with `rustup`. The version Hako is built with is pinned in `rust-toolchain.toml`, and `rustup` installs it on its own the first time you build.
+- [Git](https://git-scm.com), to clone the repository, and when Hako runs, for the history and sync.
+- [CMake](https://cmake.org), a C and C++ compiler and libclang, as Hako includes [llama.cpp](https://github.com/ggml-org/llama.cpp) for the chat.
+- Optional: [Task](https://taskfile.dev), to build installation bundles.
+
+### macOS
+
+```sh
+xcode-select --install          # Apple's compiler and libclang
+brew install cmake go-task      # go-task is optional
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+### Windows
+
+1. Install the [Build Tools for Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the "Desktop development with C++" workload. It includes the MSVC compiler and CMake.
+2. Install Rust, Git and LLVM (for libclang), e.g. with `winget`:
+
+   ```powershell
+   winget install Rustlang.Rustup Git.Git LLVM.LLVM Task.Task
+   ```
+
+   If the build can't find libclang, set `LIBCLANG_PATH` to LLVM's `bin` folder (usually `C:\Program Files\LLVM\bin`).
+
+On ARM64 Windows, llama.cpp can't be built, so Hako is built without it, and its chat only has online models.
+
+### Linux
+
+On **Debian and Ubuntu**:
+
+```sh
+sudo apt install build-essential cmake clang libclang-dev git curl \
+    libxkbcommon0 libxkbcommon-x11-0 libwayland-client0
+```
+
+On **Fedora**:
+
+```sh
+sudo dnf install gcc gcc-c++ cmake clang clang-devel git curl \
+    libxkbcommon libxkbcommon-x11 libwayland-client
+```
+
+Then install Rust:
+
+```sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+The `libxkbcommon` and `libwayland-client` libraries are only loaded when Hako opens its window, and desktops usually have them already. To keep API keys for online models, Hako needs a keyring such as GNOME Keyring or KWallet.
+
+### Build and run
+
+```sh
+git clone https://github.com/zekroTJA/hako
+cd hako
+cargo run --release -p hako-app
+```
+
+The program is then at `target/release/hako` (`hako.exe` on Windows). The first build takes a while, mostly for llama.cpp.
+
+Models in the chat use the GPU on macOS. To use it on Windows and Linux too, build with `--features vulkan`, which needs the [Vulkan SDK](https://vulkan.lunarg.com) (on Linux, the packages `libvulkan-dev` and `glslc` on Debian and Ubuntu, or `vulkan-loader-devel`, `vulkan-headers` and `glslc` on Fedora, work too):
+
+```sh
+cargo run --release -p hako-app --features vulkan
+```
+
+### Installation bundles
+
+With [Task](https://taskfile.dev), `task bundle` builds the installation bundle for your system: a `.dmg` on macOS, a `setup.exe` and a `.zip` on Windows, and a Flatpak on Linux (which needs `flatpak` and `flatpak-builder`). It's put into the `target/bundle/` directory.
 
 ```
 task bundle
 ```
-
-Building Hako needs [CMake](https://cmake.org), a C++ compiler and libclang (part of Xcode's command line tools on macOS, of LLVM elsewhere), as it includes [llama.cpp](https://github.com/ggml-org/llama.cpp).
-
-The bundle will be put into the `target/bundle/` directory.
 
 To build the bundle and install it on your system right away, run `install` instead.
 

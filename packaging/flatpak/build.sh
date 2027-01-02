@@ -2,8 +2,13 @@
 # Builds the Hako Flatpak bundle for the host architecture.
 #
 # Usage: packaging/flatpak/build.sh [VERSION]
-# Needs: cargo (rustup), flatpak, flatpak-builder and the Flathub remote (added if missing).
+# Needs: rustup, flatpak, flatpak-builder and the Flathub remote (added if missing).
 # Output: target/bundle/hako-linux-<arch>.flatpak
+#
+# The binary is built inside the runtime's SDK (org.freedesktop.Sdk), with the host's rustup
+# toolchain mounted in, so it links against the glibc the Flatpak runs with. Built on the host,
+# it would need the host's glibc, and fail to start on a distribution newer than the runtime
+# ("GLIBC_2.xx not found").
 set -euo pipefail
 
 APP_ID=de.zekro.hako
@@ -11,10 +16,25 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 arch="$(uname -m)"
 version="${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)}"
+runtime_version="$(sed -n 's/^runtime-version: *"\(.*\)"/\1/p' "$here/$APP_ID.yml")"
+sdk="org.freedesktop.Sdk//$runtime_version"
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+# Apart from the host's target/: build scripts built there link against the host's glibc too.
+target_dir="$root/target/flatpak/cargo"
 
 cd "$root"
-cargo build --release -p hako-app
-install -m755 target/release/hako "$here/hako"
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user --noninteractive --or-update flathub "$sdk"
+
+mkdir -p "$target_dir"
+flatpak run --share=network \
+    --filesystem="$root" --filesystem="$cargo_home" --filesystem="$rustup_home" \
+    --env=CARGO_HOME="$cargo_home" --env=RUSTUP_HOME="$rustup_home" \
+    --env=CARGO_TARGET_DIR="$target_dir" \
+    --command=bash "$sdk" \
+    -c 'cd "$1" && exec "$2/bin/cargo" build --release -p hako-app' _ "$root" "$cargo_home"
+install -m755 "$target_dir/release/hako" "$here/hako"
 
 # Stamp the release into a copy of the metainfo, so the checked-in file stays untouched.
 work="$root/target/flatpak"
@@ -25,7 +45,6 @@ sed "s|<!-- RELEASES -->|<release version=\"$version\" date=\"$(date -u +%F)\" /
 # target/flatpak sits at the same depth as packaging/flatpak, so the manifest's ../../assets
 # paths still resolve.
 
-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak-builder --user --force-clean --install-deps-from=flathub \
     --repo="$work/repo" --state-dir="$work/.flatpak-builder" \
     "$work/build" "$work/$APP_ID.yml"

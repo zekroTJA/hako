@@ -1,7 +1,8 @@
 # Flatpak manifest for Hako.
 #
-# The app binary is built outside the sandbox (with the toolchain pinned in rust-toolchain.toml)
-# and copied next to this file as `hako` before running flatpak-builder. `build.sh` does both;
+# The app binary is built in this runtime's SDK (with the toolchain pinned in rust-toolchain.toml,
+# so it links against the runtime's glibc) and copied next to this file as `hako` before running
+# flatpak-builder. `build.sh` does both;
 # the release workflow does the same in CI.
 app-id: de.zekro.hako
 runtime: org.freedesktop.Platform
