@@ -432,7 +432,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "hako-app"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "dirs",
  "hako-lib",
@@ -452,7 +452,7 @@ dependencies = [
 
 [[package]]
 name = "hako-lib"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "nucleo-matcher",
  "pulldown-cmark",
@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "hako-static"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "hako-wasm"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "hako-lib",
  "serde",
