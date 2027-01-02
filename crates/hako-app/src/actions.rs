@@ -10,6 +10,7 @@ use crate::config::{SpaceIcon, WorkspaceSettings};
 use crate::git::{self, Job};
 use crate::hotkeys::{Action, Hotkeys};
 use crate::live::{LinkKind, is_media};
+use crate::login;
 use crate::search::Results;
 use crate::workspace::{self, relative_url};
 
@@ -916,7 +917,7 @@ impl App {
                 }
                 Some("sync") => {
                     if let Some(i) = s.space_index(&root) {
-                        s.sync_now(i);
+                        s.sync_by_hand(i);
                     }
                 }
                 Some("settings") => s.open_space_settings(&root),
@@ -1040,6 +1041,10 @@ impl App {
         self.add.busy = false;
         self.add.name = TextEdit::new("");
         self.add.url = TextEdit::new("");
+        self.login.origin = None;
+        self.login.tried = false;
+        self.login.user = TextEdit::new("");
+        self.login.password = TextEdit::new("").secure();
         self.overlay = Overlay::Add { mode };
         match mode {
             AddMode::Create => tx.focus("add-name", false),
@@ -1185,10 +1190,100 @@ impl App {
             self.add.error = Some(format!("{} is already open", self.spaces[i].name()));
             return;
         }
+        // The login fields are for the server that asked; a url for another one starts over.
+        let origin = login::origin(&url);
+        if self.login.origin.is_some() && self.login.origin != origin {
+            self.login.origin = None;
+        }
+        if self.login.origin.is_some()
+            && let Err(e) = self.take_login()
+        {
+            self.add.error = Some(e.to_owned());
+            return;
+        }
         self.add.error = None;
         self.add.busy = true;
         if let Some(g) = &self.git {
             g.send(Job::Clone { url, dest });
+        }
+    }
+
+    /// Shows the login fields for `origin`, which git failed to log in to with `url`. Returns
+    /// what to tell the user.
+    pub fn login_asked(&mut self, origin: String, url: &str) -> String {
+        if self.login.origin.as_ref() != Some(&origin) {
+            self.login.user = TextEdit::new(login::url_user(url).unwrap_or_default());
+            self.login.tried = false;
+        }
+        self.login.password = TextEdit::new("").secure();
+        let host = login::host(&origin).to_owned();
+        let said = if self.login.tried {
+            format!("{host} didn't accept this login.")
+        } else {
+            format!("{host} needs a login.")
+        };
+        self.login.tried = false;
+        self.login.origin = Some(origin);
+        said
+    }
+
+    /// Asks for a login after syncing workspace `i` failed for want of one (`error`), unless the
+    /// user saw the dialog for this server since they last synced by hand. False if it doesn't.
+    pub fn sync_login(&mut self, i: usize, error: &str, tx: &mut Tx) -> bool {
+        let Some(url) = self.spaces[i].git.remote.clone() else {
+            return false;
+        };
+        let Some(origin) = login::origin(&url).filter(|_| login::needed(error)) else {
+            return false;
+        };
+        if !matches!(self.overlay, Overlay::None)
+            || !(self.login.tried || self.login.asked.insert(origin.clone()))
+        {
+            return false;
+        }
+        // The dialog says it needs one; only a refused login needs telling.
+        let refused = self.login.tried;
+        let said = self.login_asked(origin, &url);
+        self.login.message = refused.then_some(said);
+        self.overlay = Overlay::Login(self.spaces[i].ws.root.clone());
+        let field = if self.login.user.text.is_empty() { "login-user" } else { "login-password" };
+        tx.focus(field, false);
+        true
+    }
+
+    /// Syncs workspace `i` because the user asked to, which may ask for a login again.
+    pub fn sync_by_hand(&mut self, i: usize) {
+        if let Some(origin) = self.spaces[i].git.remote.as_deref().and_then(login::origin) {
+            self.login.asked.remove(&origin);
+        }
+        self.sync_now(i);
+    }
+
+    /// Hands the login typed in to git for the server that asked for it.
+    fn take_login(&mut self) -> Result<(), &'static str> {
+        let Some(origin) = self.login.origin.clone() else {
+            return Err("No server asked for a login");
+        };
+        let user = self.login.user.text.trim().to_owned();
+        let password = self.login.password.text.clone();
+        if let Some(e) = login::invalid(&user, &password) {
+            return Err(e);
+        }
+        login::remember(&origin, login::Login { user, password });
+        self.login.password = TextEdit::new("").secure();
+        self.login.tried = true;
+        Ok(())
+    }
+
+    /// The login dialog's "Log in": syncs the workspace at `root` with it.
+    pub fn log_in(&mut self, root: &Path) {
+        if let Err(e) = self.take_login() {
+            self.login.message = Some(e.to_owned());
+            return;
+        }
+        self.overlay = Overlay::None;
+        if let Some(i) = self.space_index(root) {
+            self.sync_by_hand(i);
         }
     }
 

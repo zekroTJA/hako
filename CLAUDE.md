@@ -34,6 +34,11 @@ The chat is in `crates/hako-app/src/chat` and `ui/chat.rs`:
   and only if write mode (`Chat::writing`, never kept in the config) is still on and the note hasn't changed since the question.
 - `page.rs` opens links from the user's question. Never open one from a note, a page or an answer: it could carry notes away.
 
+Git runs as the `git` command line (`src/git.rs`), with the user's own credential helpers first. After them it asks `login.rs`: this same
+binary started with `--git-credential`, which only hands over the HTTPS login the app passed in its environment, for the server it's
+for. Logins are asked for in the clone tab and in `Overlay::Login` (after a sync), and kept in the keychain once a server took
+one. The helper itself never uses the keychain.
+
 A markdown feature goes into `hako-lib` first, then into both `hako-app/src/live.rs` or `ui/editor.rs` and
 `hako-static/src/render.rs` with `style.css`. Paths like `src/demo.rs` below are in `crates/hako-app`, unless said otherwise.
 
@@ -105,6 +110,7 @@ holds notes with wiki links, tasks, an SVG embed, a code block and a bare URL, a
 | `table` | tables: aligned, wrapping, and one in a quote (which stays markdown) |
 | `images` | images side by side: sharing a row, with a set width, wrapping, inside text |
 | `spoilers` | spoilers (text in double pipes): plain, styled, wrapping, in other blocks, and around images |
+| `login` | the dialog asking for a git server's login after a sync |
 | `update` | the "new version" notification (scenes never check for updates themselves) |
 | `chat` | the chat before a model was picked |
 | `chat-answers` | a chat with two answers, using two of three workspaces |
@@ -161,6 +167,8 @@ Useful element keys:
   body). While a note has neither, it shows only while the pointer is on the header (`move` to `note-title` before a `tap`).
   `related-open-<target>` opens a related note and `related-x-<target>` removes it.
 - `sb-scroll` is the sidebar body; `sidebar-edge` is the strip to `drag` (`dx`) to change its width.
+- `login-user`, `login-password`, `login-go` and `login-cancel` are the fields and buttons for a git server's login (in the clone tab
+  once a clone failed for want of one, and in the `login` scene).
 - `welcome-open` opens the add-workspace dialog on its "Open folder" tab; `add-open` ("Choose folder…") then
   asks for the folder (answer it with `file-dialog`). The dialog's tabs are `add-mode-create`, `add-mode-clone`
   and `add-mode-open`, and `add-auto-commit` is its "Commit automatically" switch.

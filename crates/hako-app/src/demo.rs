@@ -134,6 +134,13 @@ pub const SCENES: &[Scene] = &[
         }
         s.refresh_embeds();
     }),
+    ("login", |s| {
+        demo(s, false);
+        let root = s.spaces[0].ws.root.clone();
+        s.login.origin = Some("https://git.example.com".to_owned());
+        s.login.user = rune::TextEdit::new("me");
+        s.overlay = Overlay::Login(root);
+    }),
     ("update", |s| {
         demo(s, false);
         s.updates.found(

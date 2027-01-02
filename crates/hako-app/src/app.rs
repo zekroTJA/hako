@@ -2,7 +2,7 @@
 //! auto-commit and sync, and the git worker's answers.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -286,6 +286,8 @@ pub enum Overlay {
     Add {
         mode: AddMode,
     },
+    /// The login a git server asked for while syncing the workspace at this path.
+    Login(PathBuf),
     Confirm(Confirm),
     Prompt {
         kind: PromptKind,
@@ -325,6 +327,21 @@ pub struct AddUi {
     pub busy: bool,
     /// "Commit automatically" for the workspace being added.
     pub auto_commit: bool,
+}
+
+/// The fields to log in to a git server over HTTPS: in the add dialog's clone tab, or in
+/// `Overlay::Login`.
+pub struct LoginUi {
+    /// The server that asked (`https://host`); the clone tab shows the fields while it's set.
+    pub origin: Option<String>,
+    pub user: TextEdit,
+    pub password: TextEdit,
+    /// Why it's asked, or what was wrong with the login typed in.
+    pub message: Option<String>,
+    /// A login was just sent, so failing again means the server refused it.
+    pub tried: bool,
+    /// Servers the dialog came up for during automatic syncs, so it doesn't come back each time.
+    pub asked: HashSet<String>,
 }
 
 /// A page of the settings dialog, picked in its sidebar.
@@ -440,6 +457,7 @@ pub struct App {
     /// What was last searched for in a note's find bar.
     pub find_last: String,
     pub add: AddUi,
+    pub login: LoginUi,
     pub settings: SettingsUi,
     pub graph: Graph,
     pub git: Option<git::Worker>,
@@ -515,6 +533,14 @@ impl App {
                 error: None,
                 busy: false,
                 auto_commit: true,
+            },
+            login: LoginUi {
+                origin: None,
+                user: TextEdit::new(""),
+                password: TextEdit::new("").secure(),
+                message: None,
+                tried: false,
+                asked: HashSet::new(),
             },
             settings: SettingsUi {
                 page: SettingsPage::General,
@@ -1201,6 +1227,7 @@ impl App {
                 pushed,
             } => {
                 busy_done(self, &root);
+                self.login.tried = false;
                 if let Some(i) = self.space_index(&root) {
                     self.spaces[i].git.error = None;
                     self.spaces[i].git.synced = Some(match (pulled, pushed) {
@@ -1225,6 +1252,8 @@ impl App {
             }
             Outcome::Cloned { dest } => {
                 self.add.busy = false;
+                self.login.tried = false;
+                self.login.origin = None;
                 match self.open_space(&dest) {
                     Ok(i) => {
                         self.apply_add_choices(&dest);
@@ -1258,9 +1287,37 @@ impl App {
                 if job == "restore" {
                     self.history.restoring = false;
                 }
+                if job == "login" {
+                    self.toast(
+                        format!(
+                            "Couldn't keep the login: {error}. Hako remembers it until it closes."
+                        ),
+                        true,
+                    );
+                    return;
+                }
                 if job == "clone" {
                     self.add.busy = false;
-                    self.add.error = Some(error);
+                    let origin = crate::login::origin(&self.add.url.text)
+                        .filter(|_| crate::login::needed(&error));
+                    self.add.error = match origin {
+                        Some(origin) => {
+                            // The fields say it needs one; only a refused login needs telling.
+                            let refused = self.login.tried;
+                            let url = self.add.url.text.clone();
+                            let said = self.login_asked(origin, &url);
+                            tx.focus(
+                                if self.login.user.text.is_empty() {
+                                    "login-user"
+                                } else {
+                                    "login-password"
+                                },
+                                false,
+                            );
+                            refused.then_some(said)
+                        }
+                        None => Some(error),
+                    };
                     return;
                 }
                 if job != "inspect" && job != "init" {
@@ -1268,6 +1325,9 @@ impl App {
                 }
                 if let Some(i) = self.space_index(&root) {
                     self.spaces[i].git.error = Some(error.clone());
+                    if job == "sync" && self.sync_login(i, &error, tx) {
+                        return;
+                    }
                 }
                 let label = match job {
                     "sync" => "Sync failed",

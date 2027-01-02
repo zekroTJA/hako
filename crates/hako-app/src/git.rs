@@ -7,6 +7,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
+use crate::login;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Job {
     /// Initialise a repository if the folder isn't one yet.
@@ -246,6 +248,13 @@ impl Worker {
                     if tx.send(outcome).is_err() {
                         break;
                     }
+                    if let Some(error) = login::take_error() {
+                        let _ = tx.send(Outcome::Failed {
+                            root: job.root().to_path_buf(),
+                            job: "login",
+                            error,
+                        });
+                    }
                     wake();
                 }
             })
@@ -360,6 +369,20 @@ fn run(job: &Job) -> Result<Outcome, String> {
 
 fn git(root: &Path) -> Command {
     let mut c = Command::new("git");
+    // Hako answers last, after the user's own credential helpers (`login.rs`).
+    if let Some(args) = login::helper_args() {
+        c.args(args);
+    }
+    // An askpass program that isn't there (the host's, named in a Flatpak's environment) only
+    // adds an error of its own to git's.
+    for var in ["GIT_ASKPASS", "SSH_ASKPASS"] {
+        if std::env::var_os(var).is_some_and(|p| {
+            let p = Path::new(&p);
+            p.is_absolute() && !p.exists()
+        }) {
+            c.env_remove(var);
+        }
+    }
     c.current_dir(root)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
@@ -410,11 +433,44 @@ fn ok_raw(c: Command) -> Result<String, String> {
 /// credential helper can hand out a stored OAuth token that has since expired (Git Credential
 /// Manager's generic provider doesn't check); git then erases it, and the retry gets a fresh
 /// one from the refresh token. Without this the first sync after a while always failed.
-fn ok_net(make: impl Fn() -> Command) -> Result<String, String> {
-    match ok(make()) {
-        Err(e) if auth_failed(&e) => ok(make()),
-        r => r,
+///
+/// A login Hako asked for (`login.rs`) is passed along for `url`'s server. Without one, a login
+/// kept in the keychain is tried after the first attempt failed for want of one, so the keychain
+/// isn't opened for remotes the user's own credentials serve.
+fn ok_net(url: &str, make: impl Fn() -> Command) -> Result<String, String> {
+    let attempt = |login: Option<&(String, login::Login)>| {
+        let mut c = make();
+        if let Some((origin, l)) = login {
+            login::pass(&mut c, origin, l);
+        }
+        match ok(c) {
+            Err(e) if auth_failed(&e) => {
+                let mut c = make();
+                if let Some((origin, l)) = login {
+                    login::pass(&mut c, origin, l);
+                }
+                ok(c)
+            }
+            r => r,
+        }
+    };
+    let mut used = login::known(url);
+    let mut r = attempt(used.as_ref());
+    if used.is_none()
+        && matches!(&r, Err(e) if login::needed(e))
+        && let Some(stored) = login::stored(url)
+    {
+        r = attempt(Some(&stored));
+        used = Some(stored);
     }
+    if let Some((origin, _)) = &used {
+        match &r {
+            Ok(_) => login::accepted(origin),
+            Err(e) if login::needed(e) => login::refused(origin),
+            Err(_) => {}
+        }
+    }
+    r
 }
 
 fn auth_failed(err: &str) -> bool {
@@ -612,16 +668,16 @@ fn has_commits(root: &Path) -> bool {
 /// Pulls with rebase (stashing anything uncommitted) and pushes. A conflicting rebase is
 /// aborted, leaving local work as it was, and reported.
 pub fn sync(root: &Path) -> Result<(bool, bool), String> {
-    if remote_url(root).is_none() {
+    let Some(url) = remote_url(root) else {
         return Err("No remote repository is set for this workspace".to_owned());
-    }
+    };
     let branch = branch(root)?;
-    ok_net(|| {
+    ok_net(&url, || {
         let mut c = git(root);
         c.args(["fetch", "-q", "origin"]);
         c
     })?;
-    let remote_has_branch = !ok_net(|| {
+    let remote_has_branch = !ok_net(&url, || {
         let mut c = git(root);
         c.args(["ls-remote", "--heads", "origin", &branch]);
         c
@@ -631,7 +687,7 @@ pub fn sync(root: &Path) -> Result<(bool, bool), String> {
     if remote_has_branch {
         if has_commits(root) {
             let before = head(root);
-            let pull = ok_net(|| {
+            let pull = ok_net(&url, || {
                 let mut c = git(root);
                 c.args(identity_args(root)).args([
                     "pull",
@@ -671,7 +727,7 @@ pub fn sync(root: &Path) -> Result<(bool, bool), String> {
             true
         };
         if ahead {
-            ok_net(|| {
+            ok_net(&url, || {
                 let mut c = git(root);
                 c.args(["push", "-q", "-u", "origin", &branch]);
                 c
@@ -704,7 +760,7 @@ pub fn clone(url: &str, dest: &Path) -> Result<(), String> {
     }
     let parent = dest.parent().ok_or("invalid destination")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    ok_net(|| {
+    ok_net(url, || {
         let mut c = git(parent);
         c.arg("clone").arg("-q").arg(url).arg(dest);
         c

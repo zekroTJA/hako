@@ -974,6 +974,10 @@ pub fn add_workspace(s: &App, t: &Theme, mode: AddMode) -> El {
                     .color(t.faint)
                     .wrap(),
                 );
+            if let Some(origin) = &s.login.origin {
+                let lead = format!("{} needs a login. ", crate::login::host(origin));
+                body = body.children(login_fields(s, t, &lead, |s, _| s.clone_space()));
+            }
         }
         AddMode::Open => {
             body = body.child(
@@ -1303,4 +1307,93 @@ pub fn prompt(t: &Theme, kind: &PromptKind, edit: &TextEdit) -> El {
                     })),
             ),
     )
+}
+
+/// The username and password fields for the server in `s.login`, with what they're for.
+fn login_fields(s: &App, t: &Theme, lead: &str, submit: fn(&mut App, &mut Tx)) -> [El; 3] {
+    [
+        field(
+            t,
+            "login-user",
+            "Username",
+            &s.login.user,
+            "Username",
+            |s| &mut s.login.user,
+        )
+        .on_submit(move |s: &mut App, tx: &mut Tx| submit(s, tx)),
+        field(
+            t,
+            "login-password",
+            "Password or access token",
+            &s.login.password,
+            "Password or access token",
+            |s| &mut s.login.password,
+        )
+        .on_submit(move |s: &mut App, tx: &mut Tx| submit(s, tx)),
+        text(format!(
+            "{lead}Use an access token where the server has them. Once it works, Hako keeps \
+             the login in this computer's keychain."
+        ))
+        .font(t.small())
+        .color(t.faint)
+        .wrap(),
+    ]
+}
+
+/// The login a git server asked for while syncing the workspace at `root`.
+pub fn login(s: &App, t: &Theme, root: &std::path::Path) -> El {
+    let host = s
+        .login
+        .origin
+        .as_deref()
+        .map_or("the server", crate::login::host);
+    let name = s
+        .space_index(root)
+        .map_or_else(|| path_label(root), |i| s.spaces[i].name().to_owned());
+    let mut body = col()
+        .w_full()
+        .padding(22.0)
+        .gap(12.0)
+        .child(header(t, &format!("Log in to {host}")))
+        .child(
+            text(format!("Syncing {name} needs a login for {host}."))
+                .font(t.ui())
+                .color(t.muted)
+                .wrap(),
+        )
+        .children(login_fields(s, t, "", |s, _| log_in(s)));
+    if let Some(m) = &s.login.message {
+        body = body.child(
+            text(m.clone())
+                .key("login-error")
+                .font(t.small())
+                .color(t.danger)
+                .wrap(),
+        );
+    }
+    body = body.child(
+        row()
+            .w_full()
+            .mt(6.0)
+            .gap(8.0)
+            .child(spacer())
+            .child(button(
+                t,
+                "login-cancel",
+                "Cancel",
+                false,
+                |s: &mut App, _| s.overlay = Overlay::None,
+            ))
+            .child(button(t, "login-go", "Log in", true, |s: &mut App, _| {
+                log_in(s)
+            })),
+    );
+    card(t, "login-dialog", 440.0).child(body)
+}
+
+fn log_in(s: &mut App) {
+    if let Overlay::Login(root) = &s.overlay {
+        let root = root.clone();
+        s.log_in(&root);
+    }
 }

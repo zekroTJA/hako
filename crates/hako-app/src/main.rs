@@ -18,6 +18,7 @@ mod history;
 mod hotkeys;
 mod lists;
 mod live;
+mod login;
 mod nav;
 mod theme;
 mod trash;
@@ -186,7 +187,7 @@ fn run_action(s: &mut App, action: Action, tx: &mut Tx) -> bool {
                 let sync = action == Action::Sync;
                 s.commit_now(i, String::new());
                 if sync {
-                    s.sync_now(i);
+                    s.sync_by_hand(i);
                 }
                 s.toast(
                     if sync { "Committing and syncing…" } else { "Committing…" },
@@ -245,6 +246,7 @@ fn run_windows_installer() {
 }
 
 fn main() {
+    login::run_if_asked();
     chat::engine::run_if_asked();
     #[cfg(windows)]
     run_windows_installer();

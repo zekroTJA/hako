@@ -843,7 +843,7 @@ fn git_footer(s: &App, t: &Theme) -> El {
                 if let Some(i) = s.active {
                     s.flush();
                     s.commit_now(i, String::new());
-                    s.sync_now(i);
+                    s.sync_by_hand(i);
                 }
             },
         ));
@@ -909,6 +909,7 @@ fn overlay(s: &App, t: &Theme, cx: &mut Cx<App>) -> Option<El> {
         Overlay::Add { mode } => dialogs::add_workspace(s, t, *mode),
         Overlay::Confirm(c) => dialogs::confirm(s, t, c),
         Overlay::Prompt { kind, edit } => dialogs::prompt(t, kind, edit),
+        Overlay::Login(root) => dialogs::login(s, t, root),
     };
     let _ = cx;
     Some(scrim(t, card, true))
